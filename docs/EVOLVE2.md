@@ -79,11 +79,12 @@ What the runs show, and what they do not:
    three-layer brain in generation 0, and its four-layer brains appeared from
    generation 9, six generations before three hops were asked. A rising layer
    count is not, by itself, a sign of adaptation.
-   *Update from evolve-3, twenty seeds per arm:* the five-seed comparison was
-   noise. Mutation alone took drift to 2.6 layers by the end, against 3.2
-   under this energy rule and 3.7 when survival ranks score (see
-   [EVOLVE3.md](EVOLVE3.md)): selection does grow brains deeper than mutation
-   alone.
+   *Update from evolve-3, twenty seeds per arm:* populations that recovered
+   from some era ended deeper (3.9 layers under this energy rule, 4.7 when
+   survival ranks score) than drift (2.6); populations that never recovered
+   were not clearly deeper than drift (2.8 and 3.2). Brains grow deep where
+   depth pays off; without that, depth here is mostly mutation
+   ([EVOLVE3.md](EVOLVE3.md)).
 3. **Evolving populations recovered more often than drifting ones, at this
    sample size not significantly.** Two of five evolving runs recovered from
    the step to two hops, none of the drifting runs did. A solving brain
@@ -105,10 +106,13 @@ What the runs show, and what they do not:
    checked; runs from now on also log every organism (`net_organisms*.jsonl`).
 5. **Selection can lose its best brains.** In seed 9, during the three-hop era,
    a brain at 0.99 or 1.00 appeared in generations 20, 22 and 23, and each time
-   the brain with the most energy was only at 0.56 to 0.67; the next
-   generation's best was at most 0.59. Survival ranks energy, and energy is
-   inherited energy plus this life's gain, so a new solver can be outranked.
-   The population settled on three-layer brains at about 0.6.
+   the brain with the most energy was only at 0.56 to 0.67. The solvers of
+   generations 20 and 23 were lost (the next generation's best was at most
+   0.59); the one of generation 22 survived, and its two children were the
+   pair lost in generation 23. Survival ranks energy, and energy is inherited
+   energy plus this life's gain, so a new solver can be outranked; evolve-3
+   traces these losses to the habitat (EVOLVE3.md). The population settled on
+   three-layer brains at about 0.6.
 6. **The three-hop era measures the curriculum as much as depth.** A four-layer
    brain from scratch learns three hops within 16,000 steps (the table above;
    within 8,000 to 10,000 in three of three seeds checked by the review), but

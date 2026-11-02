@@ -79,21 +79,29 @@ three-layer brains when the world asked for two hops, and eight of ten of them
 cracked it in the same generation; when the world asked for three hops, it did
 it again with four.
 
-Twenty seeds per arm, with the test fixed in advance
-([docs/EVOLVE3.md](docs/EVOLVE3.md)):
+Twenty seeds per arm ([docs/EVOLVE3.md](docs/EVOLVE3.md)). The planned
+primary test:
 
 - **Selection helps.** Evolving populations recovered from the step to two
-  hops in 6 of 20 runs, random survival in none (one-sided Fisher p = 0.010,
-  the planned primary test); from the step to three hops in 7 of 20 against
-  none.
-- **It grows brains deeper than mutation alone:** 3.7 layers on average by
-  the end, against 2.6 under random survival.
+  hops in 6 of 20 runs, random survival in none (one-sided Fisher p = 0.010).
+  A planned secondary test: from the step to three hops, 7 of 20 against none.
+
+Outside the plan, described rather than tested:
+
+- **What selection does at the first step is spread solvers.** Random
+  survival found a solving brain in 6 runs and spread it in none.
+- **Brains grow deep where depth pays off.** Populations that recovered ended
+  at 4.7 layers; those that never did were not clearly deeper than random
+  survival's 2.6.
 - **It is modest.** A single brain born with the right depth recovered from
-  the step to two hops in every run, on an eleventh of the compute. At three
-  hops the gap closes: 9 of 20 for that brain, 7 of 20 for evolution, which
-  was never told the depth.
-- **Hard eras are dangerous.** While every brain is at chance, a population
-  lives near starvation, and 4 of 40 evolving populations died out.
+  the step to two hops in every run, on an eleventh of the brain lives (an
+  eighth weighted by layers). At three hops: 9 of 20 for that brain, 7 of 20
+  for evolution ranked by score, 3 of 20 under the older energy rule.
+- **Hard eras are dangerous.** 4 of 40 evolving populations died out after the
+  world asked for three hops: some had settled on barren ground, others
+  starved while every brain was at chance.
+- **Random survival is not the same world with only survival changed:** it
+  ignores starvation, its habitat decays, and it hunts less.
 
 Diagnosis, method, all tests and limits: [docs/EVOLVE3.md](docs/EVOLVE3.md);
 the five-seed first round: [docs/EVOLVE2.md](docs/EVOLVE2.md).
@@ -215,8 +223,8 @@ expression world is not seeded.
    the work in a world that deepens: about a third of evolving populations
    recover from each new era, and a brain born with the right depth does
    better at the first step (docs/EVOLVE3.md).
-2. **Small and few.** K = 12, five seeds, one task; the expression-world
-   numbers come from single runs. Each organism is scored on 128 sequences, a
+2. **Small and few.** K = 12; five seeds for the paper, twenty for evolve-3;
+   one task family; the expression-world numbers come from single runs. Each organism is scored on 128 sequences, a
    standard error of about ±0.04.
 3. **Retention flatters itself.** Replayed examples score high because they
    were trained on. Held-out accuracy is the number that counts.

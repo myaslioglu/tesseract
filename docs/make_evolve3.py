@@ -51,7 +51,8 @@ def orgs_of(arm, s):
 runs = {arm: {s: r for s in SEEDS if (r := gens_of(arm, s)) is not None} for arm in ARMS}
 G = 30
 hops = [rec["hops"] for rec in runs["train2"][SEEDS[0]][:G]]
-eras = [(g0, g1) for g0, g1 in zip([0, 3, 15], [3, 15, 30])]
+starts = [g for g in range(G) if g == 0 or hops[g] != hops[g - 1]]
+eras = list(zip(starts, starts[1:] + [G]))           # [(0, 3), (3, 15), (15, 30)] for --eras 3,12,15
 
 
 def recovered(r, era):
@@ -111,8 +112,10 @@ print("secondary 4  solver retention (brains at >= %.2f that survive to reproduc
 for arm in ("evolve", "evolveE", "drift"):
     solvers = [o for s in SEEDS if (os_ := orgs_of(arm, s)) for o in os_ if o["acc"] >= SOLVER]
     kept = sum(o["survived"] for o in solvers)
-    print("    %-8s %4d of %4d (%.2f)%s" % (arm, kept, len(solvers), kept / max(1, len(solvers)),
-          "  (seeds with organism logs only)" if arm == "evolveE" else ""))
+    print("    %-8s %4d of %4d (%.2f); %.2f of these brains are from the one-hop era%s"
+          % (arm, kept, len(solvers), kept / max(1, len(solvers)),
+             np.mean([o["gen"] < eras[1][0] for o in solvers]) if solvers else float("nan"),
+             "  (energy rule: the 15 seeds with organism logs)" if arm == "evolveE" else ""))
 
 print("secondary 5  generations from the first solver to recovery (organism logs):")
 for arm in ("evolve", "evolveE", "drift"):
@@ -126,7 +129,7 @@ for arm in ("evolve", "evolveE", "drift"):
             first = next((g for g in range(g0, g1) if any(o["acc"] >= SOLVER for o in os_ if o["gen"] == g)), None)
             if first is None:
                 continue
-            rec = next((g for g in range(first, g1) if r[g]["mean_acc"] >= 0.9), None)
+            rec = next((g for g in range(first, min(g1, len(r))) if r[g]["mean_acc"] >= 0.9), None)
             out.append("-" if rec is None else str(rec - first))
     print("    %-8s %s" % (arm, " ".join(out) if out else "no solvers"))
 
@@ -163,11 +166,96 @@ for arm in ("evolve", "evolveE", "drift"):
     if out:
         print("    %-8s %s" % (arm, " | ".join(out)))
 
+print("  holm: the five tested secondaries (1, 2, 3), adjusted step-down")
+sec = {"three hops recovery": fisher_greater(table["evolve"][2], len(ev), table["drift"][2], len(dr)),
+       "last-3 two hops": perm_greater([last3(r, 1) for r in ev.values()], [last3(r, 1) for r in dr.values()]),
+       "last-3 three hops": perm_greater([last3(r, 2) for r in ev.values()], [last3(r, 2) for r in dr.values()]),
+       "score vs energy, two hops": fisher_greater(table["evolve"][1], len(ev), table["evolveE"][1], len(ee)),
+       "score vs energy, three hops": fisher_greater(table["evolve"][2], len(ev), table["evolveE"][2], len(ee))}
+adj = 0.0
+for i, (k, p) in enumerate(sorted(sec.items(), key=lambda t: t[1])):
+    adj = max(adj, min(1.0, (len(sec) - i) * p))
+    print("    %-30s raw %.4f  adjusted %.4f" % (k, p, adj))
+print("  primary comparison at other recovery thresholds (sensitivity):")
+for t in (0.7, 0.8, 0.9, 0.95):
+    a = sum(any(rec["mean_acc"] >= t for rec in r[eras[1][0]:eras[1][1]]) for r in ev.values())
+    b = sum(any(rec["mean_acc"] >= t for rec in r[eras[1][0]:eras[1][1]]) for r in dr.values())
+    print("    %.2f: evolve %2d vs drift %2d, Fisher p = %.4f" % (t, a, b, fisher_greater(a, len(ev), b, len(dr))))
+print("  energy rule vs drift: two hops %d/20 vs %d/20, p = %.4f; three hops %d/20 vs %d/20, p = %.4f"
+      % (table["evolveE"][1], table["drift"][1], fisher_greater(table["evolveE"][1], len(ee), table["drift"][1], len(dr)),
+         table["evolveE"][2], table["drift"][2], fisher_greater(table["evolveE"][2], len(ee), table["drift"][2], len(dr))))
+print("  finding vs spreading: runs where some brain reached %.2f in the era, and runs that recovered:" % SOLVER)
+for arm in ("evolve", "evolveE", "drift"):
+    rs = runs[arm].values()
+    found = [sum(any(rec["top_acc"] >= SOLVER for rec in r[g0:g1]) for r in rs) for g0, g1 in eras[1:]]
+    print("    %-8s two hops: found %2d, recovered %2d | three hops: found %2d, recovered %2d"
+          % (arm, found[0], table[arm][1], found[1], table[arm][2]))
+print("  depth at the last generation, populations alive at the end (rule: extinct runs are left out and counted):")
+depth = {}
+for arm in ("evolve", "evolveE", "drift"):
+    alive = {s: r for s, r in runs[arm].items() if len(r) == G}
+    got = {s: r[G - 1]["mean_layers"] for s, r in alive.items()}
+    rcv = [got[s] for s, r in alive.items() if recovered(r, 1) or recovered(r, 2)]
+    nev = [got[s] for s, r in alive.items() if not (recovered(r, 1) or recovered(r, 2))]
+    depth[arm] = (list(got.values()), nev)
+    print("    %-8s alive %2d of %d: %.2f layers | runs that recovered in some era %2d: %.2f | never recovered %2d: %.2f"
+          % (arm, len(got), len(runs[arm]), np.mean(list(got.values())), len(rcv),
+             np.mean(rcv) if rcv else float("nan"), len(nev), np.mean(nev) if nev else float("nan")))
+for arm in ("evolve", "evolveE"):
+    print("    %s vs drift: all alive p = %.4f; never-recovered runs only p = %.4f (one-sided permutation)"
+          % (arm, perm_greater(depth[arm][0], depth["drift"][0]), perm_greater(depth[arm][1], depth["drift"][1])))
+print("  lost minority solvers, and how many were below the energy floor (energy < 5):")
+for arm in ("evolve", "evolveE"):
+    lost = floor = 0
+    for s in SEEDS:
+        os_ = orgs_of(arm, s)
+        if os_ is None:
+            continue
+        for gen in sorted({o["gen"] for o in os_}):
+            row = [o for o in os_ if o["gen"] == gen]
+            solv = [o for o in row if o["acc"] >= SOLVER]
+            if solv and 2 * len(solv) < len(row):
+                gone = [o for o in solv if not o["survived"]]
+                lost += len(gone)
+                floor += sum(o["energy"] < 5 for o in gone)
+    print("    %-8s lost %3d, below the floor %3d" % (arm, lost, floor))
+gens = ties = 0
+for s in SEEDS:
+    os_ = orgs_of("evolve", s)
+    for gen in sorted({o["gen"] for o in os_}):
+        row = [o for o in os_ if o["gen"] == gen]
+        kept = [o for o in row if o["survived"]]
+        cut = [o for o in row if not o["survived"] and o["energy"] >= 5]
+        if kept and cut:
+            gens += 1
+            ties += min(o["pts"] for o in kept) == max(o["pts"] for o in cut)
+print("  score rule: generations where the survival cut falls inside a tie in points: %d of %d" % (ties, gens))
+print("  how drift differs: habitat fertility at generations 0 and 29 (populations alive at the end), hunts per run:")
+for arm in ("evolve", "evolveE", "drift"):
+    seeds = [s for s in SEEDS if orgs_of(arm, s)]
+    f0 = np.mean([np.mean([o["fert"] for o in orgs_of(arm, s) if o["gen"] == 0]) for s in seeds])
+    f29 = np.mean([np.mean([o["fert"] for o in orgs_of(arm, s) if o["gen"] == G - 1])
+                   for s in seeds if len(runs[arm][s]) == G])
+    hunts = [sum(rec["hunts"] for rec in r[:G]) for r in runs[arm].values()]
+    print("    %-8s fertility %.2f -> %.2f | hunts per run: median %.0f, range %d to %d"
+          % (arm, f0, f29, np.median(hunts), min(hunts), max(hunts)))
+print("  extinctions: run, generation of death, and the fertility the last generation lived on:")
+for arm in ("evolve", "evolveE"):
+    for s, r in runs[arm].items():
+        if len(r) < G:
+            os_ = orgs_of(arm, s)
+            fert = sorted({o["fert"] for o in os_ if o["gen"] == len(r) - 1}) if os_ else []
+            print("    %-8s seed %d died at generation %d (accuracy then %.2f; fertility %s)"
+                  % (arm, s, len(r), r[-1]["mean_acc"], " ".join("%.2f" % f for f in fert) or "not logged"))
+
 lives = {arm: np.mean([sum(rec["pop"] for rec in r[:G]) for r in rs.values()]) for arm, rs in runs.items()}
+layer_lives = {arm: np.mean([sum(rec["pop"] * rec["mean_layers"] for rec in r[:G]) for r in rs.values()])
+               for arm, rs in runs.items()}
 print("secondary 6  evolve vs one brain with 4 layers: recovered 2 hops %d/%d vs %d/%d, 3 hops %d/%d vs %d/%d;"
-      " brain lives per run %.0f vs %.0f"
+      " brain lives per run %.0f vs %.0f (%.1fx), weighted by layers %.0f vs %.0f (%.1fx)"
       % (table["evolve"][1], len(ev), table["train4"][1], len(t4), table["evolve"][2], len(ev),
-         table["train4"][2], len(t4), lives["evolve"], lives["train4"]))
+         table["train4"][2], len(t4), lives["evolve"], lives["train4"], lives["evolve"] / lives["train4"],
+         layer_lives["evolve"], layer_lives["train4"], layer_lives["evolve"] / layer_lives["train4"]))
 
 import matplotlib                                     # noqa: E402
 matplotlib.use("Agg")
