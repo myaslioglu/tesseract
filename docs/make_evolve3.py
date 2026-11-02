@@ -8,6 +8,11 @@ data/evolve3/<arm>-s<seed>.organisms.jsonl  one record per organism per generati
 Arms: evolve (--rank score), evolveE (--rank energy; seeds 7-11 are the
 evolve-2 runs in data/evolve2/, which have no organism logs), drift, train2,
 train4. Seeds 7 to 26.
+
+A population that dies out ends its log early. Such a run has not recovered
+in any era it did not reach 0.9 in, and its accuracy after extinction is 0:
+no living brain answers. The plan did not anticipate extinction; this is the
+rule applied.
 """
 import json
 from math import comb
@@ -56,7 +61,7 @@ def recovered(r, era):
 
 def last3(r, era):
     g1 = eras[era][1]
-    return float(np.mean([rec["mean_acc"] for rec in r[g1 - 3:g1]]))
+    return float(np.mean([r[g]["mean_acc"] if g < len(r) else 0.0 for g in range(g1 - 3, g1)]))
 
 
 def fisher_greater(a, n1, b, n2):
@@ -78,6 +83,7 @@ def perm_greater(x, y, reps=100_000, seed=0):
 
 
 print("seeds per arm:", {arm: len(rs) for arm, rs in runs.items()})
+print("extinct runs:", {arm: [s for s, r in rs.items() if len(r) < G] for arm, rs in runs.items()})
 table = {}
 for arm, rs in runs.items():
     table[arm] = {era: sum(recovered(r, era) for r in rs.values()) for era in (1, 2)}
@@ -124,6 +130,39 @@ for arm in ("evolve", "evolveE", "drift"):
             out.append("-" if rec is None else str(rec - first))
     print("    %-8s %s" % (arm, " ".join(out) if out else "no solvers"))
 
+print("\nEXPLORATORY (not in the plan)")
+print("  minority solvers: generations where some brains, but under half, are at >= %.2f:" % SOLVER)
+for arm in ("evolve", "evolveE", "drift"):
+    gens = keep_any = 0
+    pop_share, surv_share = [], []
+    for s in SEEDS:
+        os_ = orgs_of(arm, s)
+        if os_ is None:
+            continue
+        for gen in sorted({o["gen"] for o in os_}):
+            row = [o for o in os_ if o["gen"] == gen]
+            solv = [o for o in row if o["acc"] >= SOLVER]
+            if not solv or 2 * len(solv) >= len(row):
+                continue
+            gens += 1
+            keep_any += any(o["survived"] for o in solv)
+            pop_share.append(len(solv) / len(row))
+            surv_share.append(sum(o["survived"] for o in solv) / max(1, sum(o["survived"] for o in row)))
+    if gens:
+        print("    %-8s %3d generations; a solver kept in %3d (%.2f); solvers are %.2f of the population, %.2f of survivors"
+              % (arm, gens, keep_any, keep_any / gens, np.mean(pop_share), np.mean(surv_share)))
+print("  energy margin: brains below the cost of reproduction (energy < 5), and survivors' energy, per era:")
+for arm in ("evolve", "evolveE", "drift"):
+    out = []
+    for era, (g0, g1) in enumerate(eras):
+        rows = [o for s in SEEDS if (os_ := orgs_of(arm, s)) for o in os_ if g0 <= o["gen"] < g1]
+        if rows:
+            surv = [o["energy"] for o in rows if o["survived"]]
+            out.append("%d hop%s: %.2f starving, survivors %.1f" % (era + 1, "" if era == 0 else "s",
+                       np.mean([o["energy"] < 5 for o in rows]), np.mean(surv) if surv else float("nan")))
+    if out:
+        print("    %-8s %s" % (arm, " | ".join(out)))
+
 lives = {arm: np.mean([sum(rec["pop"] for rec in r[:G]) for r in rs.values()]) for arm, rs in runs.items()}
 print("secondary 6  evolve vs one brain with 4 layers: recovered 2 hops %d/%d vs %d/%d, 3 hops %d/%d vs %d/%d;"
       " brain lives per run %.0f vs %.0f"
@@ -141,8 +180,9 @@ g = np.arange(G)
 for arm, (color, ls, label) in ARMS.items():
     rs = list(runs[arm].values())
     for axis, key in ((ax, "mean_acc"), (bx, "mean_layers")):
-        a = np.array([[rec[key] for rec in r[:G]] for r in rs], dtype=float)
-        axis.plot(g, a.mean(0), ls, color=color, lw=1.4, label="%s, %d seeds" % (label, len(rs)))
+        dead = 0.0 if key == "mean_acc" else np.nan    # extinct: no brain answers, no depth
+        a = np.array([[r[t][key] if t < len(r) else dead for t in range(G)] for r in rs], dtype=float)
+        axis.plot(g, np.nanmean(a, 0), ls, color=color, lw=1.4, label="%s, %d seeds" % (label, len(rs)))
 for axis in (ax, bx):
     for g0, _ in eras[1:]:
         axis.axvline(g0 - 0.5, color="0.6", lw=0.6, ls=":")
