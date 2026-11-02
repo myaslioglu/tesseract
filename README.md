@@ -65,31 +65,38 @@ selection rides along. The next experiment follows from it: a task that one
 learner cannot crack alone, because it shifts, splits into niches, or needs
 more compute than one lineage gets.
 
-## evolve-2: a world that deepens
+## A world that deepens (evolve-2 and evolve-3)
 
-<p align="center"><img src="docs/img/evolve2_s8.png" width="560" alt="The best of five evolving runs over 30 generations: accuracy at each depth the world asks for, and the share of brains with each number of layers"></p>
+<p align="center"><img src="docs/img/evolve2_s8.png" width="560" alt="One of the evolving runs over 30 generations: accuracy at each depth the world asks for, and the share of brains with each number of layers"></p>
 
-In evolve-2 the world asks for one more hop of reasoning every few
-generations: find the node after the query, then the node after that, then
-the one after that. In this setting two hops needed three attention layers and
-three hops needed four, so a brain of the old depth stays at chance.
+Here the world asks for one more hop of reasoning every few generations: find
+the node after the query, then the node after that, then the one after that.
+In this setting two hops needed three attention layers and three hops needed
+four, so a brain of the old depth stays at chance.
 
-The run above is the best of five. When the world asked for two hops, the
-population had already drifted to three-layer brains, and eight of ten of them
-cracked it in the same generation; when it asked for three, it did it again
-with four. The other runs temper that picture:
+In the run above (the best of the first five), the population had drifted to
+three-layer brains when the world asked for two hops, and eight of ten of them
+cracked it in the same generation; when the world asked for three hops, it did
+it again with four.
 
-- depth grew just as much under random survival, because the mutation
-  operator alone pushes it up;
-- evolving populations recovered from the step to two hops in two of five
-  runs, random survival in none (one drifting run kept a solver and reached
-  0.76), which five seeds cannot call significant (p = 0.09);
-- in one run, selection lost three near-perfect brains in a row, because
-  survival ranks energy, not accuracy;
-- a single brain born with the right depth beat them all, on an eleventh of
-  the brain lives.
+Twenty seeds per arm, with the test fixed in advance
+([docs/EVOLVE3.md](docs/EVOLVE3.md)):
 
-Method, numbers, confounds and statistics: [docs/EVOLVE2.md](docs/EVOLVE2.md).
+- **Selection helps.** Evolving populations recovered from the step to two
+  hops in 6 of 20 runs, random survival in none (one-sided Fisher p = 0.010,
+  the planned primary test); from the step to three hops in 7 of 20 against
+  none.
+- **It grows brains deeper than mutation alone:** 3.7 layers on average by
+  the end, against 2.6 under random survival.
+- **It is modest.** A single brain born with the right depth recovered from
+  the step to two hops in every run, on an eleventh of the compute. At three
+  hops the gap closes: 9 of 20 for that brain, 7 of 20 for evolution, which
+  was never told the depth.
+- **Hard eras are dangerous.** While every brain is at chance, a population
+  lives near starvation, and 4 of 40 evolving populations died out.
+
+Diagnosis, method, all tests and limits: [docs/EVOLVE3.md](docs/EVOLVE3.md);
+the five-seed first round: [docs/EVOLVE2.md](docs/EVOLVE2.md).
 
 ## Run it
 
@@ -98,8 +105,8 @@ git clone https://github.com/myaslioglu/tesseract-alife && cd tesseract-alife
 python3 spore.py --selftest                         # no dependencies: gradients, learning, a child
 pip install numpy pillow
 python3 world_net.py --gens 12 --K 12 --steps 800   # evolve attention (about 6 min on one core)
-python3 world_net.py --gens 30 --eras 3,12,15 --momentum 0.9 --arch-mu 0.3 --max-layers 6
-                                                    # evolve-2: a world that deepens (about 40 min)
+python3 world_net.py --gens 30 --eras 3,12,15 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score
+                                                    # a world that deepens (about 40 min)
 python3 world.py --gens 80 --K 60                   # evolve programs on the boundary
 python3 fractal.py                                  # draw the colony into output/
 ```
@@ -204,12 +211,10 @@ expression world is not seeded.
 
 ## Honest limits
 
-1. **Selection is not yet doing the work** on the one-hop task; see finding 3.
-   In a world that deepens (evolve-2), evolving populations recovered from a
-   new era more often than drifting ones (two of five runs against none), but
-   five seeds cannot call that significant (p = 0.09), depth grew as much
-   without selection, and a brain born with the right depth did better than
-   either.
+1. **Selection does little on the one-hop task** (finding 3), and only some of
+   the work in a world that deepens: about a third of evolving populations
+   recover from each new era, and a brain born with the right depth does
+   better at the first step (docs/EVOLVE3.md).
 2. **Small and few.** K = 12, five seeds, one task; the expression-world
    numbers come from single runs. Each organism is scored on 128 sequences, a
    standard error of about ±0.04.

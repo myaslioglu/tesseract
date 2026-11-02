@@ -79,6 +79,11 @@ What the runs show, and what they do not:
    three-layer brain in generation 0, and its four-layer brains appeared from
    generation 9, six generations before three hops were asked. A rising layer
    count is not, by itself, a sign of adaptation.
+   *Update from evolve-3, twenty seeds per arm:* the five-seed comparison was
+   noise. Mutation alone took drift to 2.6 layers by the end, against 3.2
+   under this energy rule and 3.7 when survival ranks score (see
+   [EVOLVE3.md](EVOLVE3.md)): selection does grow brains deeper than mutation
+   alone.
 3. **Evolving populations recovered more often than drifting ones, at this
    sample size not significantly.** Two of five evolving runs recovered from
    the step to two hops, none of the drifting runs did. A solving brain
