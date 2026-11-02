@@ -9,8 +9,11 @@ authors:
     affiliation: "Istanbul University, School of Business"
     email: "murat@yaslioglu.com"
 version: "2.0.0"
-doi: "10.5281/zenodo.23831806"
+doi: "10.5281/zenodo.23887768"
 identifiers:
+  - type: doi
+    value: "10.5281/zenodo.23887768"
+    description: "Version 2.0.0, archived at Zenodo"
   - type: doi
     value: "10.5281/zenodo.23831806"
     description: "All versions (concept DOI); resolves to the newest"

@@ -37,8 +37,9 @@ born with the right depth still did better.
 > 512 MB memory cap. See [Containment](#containment). This is artificial-life
 > research in the line of Tierra and Avida.
 
-> **Versions.** This page describes the current code, version 2.0.0. The
-> version behind the [paper](paper/tesseract.pdf), 1.0.0, is archived at
+> **Versions.** This page describes the current code, version 2.0.0, archived
+> at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
+> The version behind the [paper](paper/tesseract.pdf), 1.0.0, is archived at
 > Zenodo as [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807)
 > (tag [`v1.0.0`](https://github.com/myaslioglu/tesseract-alife/tree/v1.0.0))
 > and kept on the branch
@@ -536,8 +537,9 @@ with the code exactly as the paper used it.
   keeps it as it stood when the paper went out: the same code, with the DOI
   written into the README, the paper and CITATION.cff and the name in LICENSE
   corrected.
-- **2.0.0** (this page): the world that deepens, from
-  [pull request #5](https://github.com/myaslioglu/tesseract-alife/pull/5)
+- **`v2.0.0`** (tag and release; this page): the world that deepens, archived
+  at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
+  It comes from [pull request #5](https://github.com/myaslioglu/tesseract-alife/pull/5)
   (evolve-2) and [pull request #6](https://github.com/myaslioglu/tesseract-alife/pull/6)
   (evolve-3). Every new flag defaults to the paper's world.
 
@@ -552,10 +554,11 @@ stands for every version and resolves to the newest.
 
 - The paper's results: version 1.0.0,
   [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807).
-- The world that deepens: version 2.0.0. Its DOI goes here once Zenodo
-  archives the release; until then, use the concept DOI.
+- The world that deepens: version 2.0.0,
+  [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
 
-GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff).
+GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff),
+which names version 2.0.0.
 
 ```bibtex
 @software{yaslioglu_tesseract_2026,
@@ -564,6 +567,15 @@ GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff).
   year    = {2026},
   version = {1.0.0},
   doi     = {10.5281/zenodo.23831807},
+  url     = {https://github.com/myaslioglu/tesseract-alife}
+}
+
+@software{yaslioglu_tesseract_v2_2026,
+  author  = {Ya{\c{s}}l{\i}o{\u{g}}lu, Muhsin Murat},
+  title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
+  year    = {2026},
+  version = {2.0.0},
+  doi     = {10.5281/zenodo.23887768},
   url     = {https://github.com/myaslioglu/tesseract-alife}
 }
 ```
