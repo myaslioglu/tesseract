@@ -192,9 +192,9 @@ all of that together.
 ## Limits
 
 - One task family, populations of twelve, thirty generations.
-- One planned primary test. Of the secondaries, three survive Holm's
-  correction; the exploratory results are descriptions, not tests of anything
-  planned.
+- One planned primary test. Of the five tested secondaries, two survive Holm's
+  correction (both at three hops); the exploratory results are descriptions,
+  not tests of anything planned.
 - Drift is not the same world with only survival changed (above). A lottery
   that respects the energy floor, and a world without hunting, would separate
   the parts.
