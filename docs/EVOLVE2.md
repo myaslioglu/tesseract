@@ -125,6 +125,9 @@ What the runs show, and what they do not:
    below the 0.16 to 0.27 of a brain that never solved anything: they answer
    at the current depth whatever the marker asks. Replay cannot keep the old skill, since the
    buffer turns over within a few generations.
+   *Update:* the fall is not tied to solving. One-hop accuracy also ended at
+   0.01 to 0.02 in three runs that never solved a new depth (evolve seeds 7
+   and 10, drift seed 10).
 8. **Evolution did not beat knowing the answer.** A single brain born with
    four layers solved two hops in every run, in three to five generations, on
    an eleventh of the population's brain lives (30 against 334 per run; about

@@ -110,62 +110,69 @@ the five-seed first round: [docs/EVOLVE2.md](docs/EVOLVE2.md).
 
 ### What the results add up to
 
-The paper ended on a prediction: evolution should matter where a single
+The paper's Discussion predicted that evolution should matter where a single
 learner cannot get there alone, for example when the task shifts. In a world
-that deepens, a learner of fixed depth cannot: the two-layer brain stayed at
-chance after the first era. There selection mattered, modestly, and a single
-learner given the right depth from birth still did better.
+that deepens, a learner whose depth stays too small cannot: the single
+two-layer brain stayed at chance after the first era. There selection
+mattered, modestly, and a single learner given the right depth from birth
+still did better.
 
-**Inheritance learns; selection keeps.** A child starts where its parent's
+**Inheritance learns; selection spreads.** A child starts where its parent's
 training ended, so a lineage learns the way one long-trained network does. On
 a task one learner can solve, that is enough: the brain trained alone was as
 fast as the population (finding 3). When the world outgrows the brain,
-selection starts to count, and its clearest effect is to keep a rare solver
-and spread it. At two hops, random survival produced a solving brain in 6 runs
-and a recovered population in none; under selection, 6 of the 8 runs that
-produced one recovered. At three hops selection also found solvers more often
-(in 8 runs, against none).
+selection starts to count, and its clearest effect is to spread a rare
+solver. At two hops, random survival produced a solving brain in 6 runs and a
+recovered population in none; of the runs that produced one, 6 of 8 recovered
+under ranking by score and 8 of 10 under the energy rule. At three hops
+selection also found solvers more often: in 8 runs under ranking by score and
+6 under the energy rule, against none.
 
 **Knowing the depth beats evolving it.** A single brain born with four layers
 recovered from the step to two hops in all 20 runs, on an eleventh of the
-brain lives; at three hops its lead shrank (9 against 7 of 20). What a
-population offers instead is that nobody has to choose the depth. Depth grew
-where it paid off: populations that recovered under ranking by points ended at
-4.7 layers on average, random survival at 2.6. Whether that beats a single
-brain that grows a layer whenever it stalls is open; no such arm has been run.
+brain lives; at three hops its lead shrank (9 against 7 of 20 for ranking by
+score). What a population offers instead is that nobody has to choose the
+depth. Populations that recovered under ranking by score ended at 4.7 layers
+on average; those that never recovered ended at 3.2, not clearly deeper than
+random survival's 2.6 (p = 0.13). Whether a population beats a single brain
+that grows a layer whenever it stalls is open; no such arm has been run.
 
 **What survival ranks is what gets selected.** Under the energy rule, survival
 ranked energy, which grows with a brain's points times the fertility of its
-ground. So a brain at 0.99 accuracy on barren ground starved, which no ranking
-would have prevented, and two perfect brains on poor ground were outranked by
-brains at 0.54 to 0.70 on rich ground. Alchian (1950, p. 214) said it of
-firms: survivors "may appear to be those having adapted themselves to the
-environment, whereas the truth may well be that the environment has adopted
-them." Ranking by points changed how solvers were lost: of those lost while
-still a minority, 17 of 20 had been outranked under the energy rule, 3 of 12
-under ranking by points, where the other 9 starved below the energy floor.
-Recovery did not differ significantly between the rules (points against
-energy: 6 against 8 of 20 at two hops, 7 against 3 at three; p = 0.84 and
-0.14).
+ground. In the rerun of evolve-2's seed 9 that evolve-3 diagnosed, a brain at
+0.99 accuracy on barren ground starved, which no ranking would have
+prevented, and two perfect brains on poor ground were outranked by brains at
+0.54 to 0.70 on rich ground. Alchian (1950, p. 214) made the point with plants
+and animals, as a model for firms: survivors "may appear to be those having
+adapted themselves to the environment, whereas the truth may well be that the
+environment has adopted them." Ranking by score changed how solvers were
+lost. Counting the solver brains lost while solvers were a minority, over all
+generations, 17 of 20 had been outranked under the energy rule (its 15 seeds
+with organism logs) and 3 of 12 under ranking by score, where the other 9
+starved below the energy floor. Recovery did not differ significantly between
+the rules (score against energy: 6 against 8 of 20 at two hops, 7 against 3
+at three; p = 0.84 and 0.14).
 
 **The floor that selects also kills.** Under selection a brain below the
-energy floor leaves no children. That is part of what makes selection strict,
-and it is how populations die: 4 of 40 evolving populations died out after the
-world asked for three hops, none under random survival, which ignores the
-floor. A sudden harder world is an evolutionary-rescue experiment
-(Gomulkiewicz and Holt 1995): a population must adapt before it starves. At
-three hops, 10 of the 40 recovered, 4 died out and 26 lived on without
-recovering.
+energy floor (5 units) leaves no children, and that is how populations die: 4
+of 40 evolving populations died out after the world asked for three hops,
+none under random survival, which ignores the floor. A sudden harder world is
+the setting of evolutionary rescue (Gomulkiewicz and Holt 1995): a population
+must adapt before it starves. At three hops, 10 of the 40 recovered, 4 died
+out and 26 lived on without recovering.
 
-**Brains learn the new depth and lose the old.** In the first round's runs
-that solved a new depth, accuracy on the depths asked before fell to 0.00 to
-0.06, below that of a brain that never solved anything: they answer at the
-current depth whatever the marker asks. Once the world stops asking for a
-skill, survival barely rewards it, and a replay memory of 32 examples turns
-over within a few generations. Asking for every depth at once was no cure:
-with one- and two-hop questions mixed in every batch, a three-layer brain
-stayed near chance on two hops for 8,000 steps. These populations did not
-escape catastrophic interference (McCloskey and Cohen 1989).
+**Old depths are lost.** Once the world stopped asking for a depth, accuracy
+on it fell. In the first round it fell to 0.00 to 0.06 in both runs that
+solved a new depth, whose brains answer at the current depth whatever the
+marker asks, and one-hop accuracy fell as low (0.01 to 0.02) in three runs
+that never solved one; the single two-layer brain ended at 0.17 to 0.24.
+Survival barely rewards a skill the world no longer asks for, and a replay
+memory of 32 examples turns over within a few generations. A design probe
+found no easy cure: with one- and two-hop questions mixed in every batch, a
+single three-layer brain trained from scratch stayed near chance on two hops
+for 8,000 steps (two seeds); the world itself was never run that way. These
+populations did not escape catastrophic interference (McCloskey and Cohen
+1989).
 
 **Lessons that travel.** Two from the paper, two from the deepening world:
 
@@ -173,11 +180,12 @@ escape catastrophic interference (McCloskey and Cohen 1989).
    makes everyone kin.
 2. An architecture search that reinitialises its mutants measures the cost of
    forgetting, not the value of the architecture.
-3. A survival rule that ranks resources earned selects the ground as well as
-   the brain.
+3. When survival ranks resources earned, a better brain on poorer ground can
+   lose.
 4. A control that differs in more than one way measures the bundle: random
-   survival here also skipped starvation, let its habitat decay and hunted
-   less.
+   survival here also skipped starvation, let its habitat decay further
+   (mean fertility 0.40 at the end, against 0.83 under ranking by score) and
+   hunted less.
 
 ### What these organisms could be used for
 
@@ -193,49 +201,51 @@ Nowlan 1987), and a world without hunting are small changes to `world_net.py`.
 
 **Capacity on demand.** `pill.morph()` adds a layer or width to a trained
 brain without changing one output, as Net2Net does for wider and deeper
-networks (Chen et al. 2016), and in the deepening world depth grew where it
-paid off. A system that must keep learning as its task gets harder in steps,
-such as longer chains of lookup, needs some way to add capacity without
-starting over; this is a small, exact one, with selection deciding which grown
-brains stay. Two cautions from the data: a brain given the right depth from
-the start did better, and growing did not protect old skills.
+networks (Chen et al. 2016). A learner whose task gets harder in steps, such
+as longer chains of lookup, can grow without starting over, and selection
+decides which grown brains stay. Two cautions from the data: a brain given
+the right depth from the start did better, and growing did not protect old
+skills.
 
-**A market in miniature.** Alchian (1950, p. 220) wrote that the economic
-counterparts of heredity, mutation and natural selection are imitation,
-innovation and positive profits. Tesseract has all three in a literal form: a
-hunt copies a rival's whole brain and takes a share of its energy, a mutation
-can add a layer, and an organism needs a minimum of energy to leave heirs.
-Income grows with ability and with the richness of one's ground, upkeep with
-the square of metabolic efficiency. That makes the system a laboratory for
-questions from evolutionary economics and organisational ecology (Nelson and
-Winter 1982; Hannan and Freeman 1977): what changes when survival ranks wealth
+**A market in miniature.** Alchian (1950, p. 220): "The economic counterparts
+of genetic heredity, mutations, and natural selection are imitation,
+innovation, and positive profits." Tesseract has rough counterparts of all
+three: a hunt copies a rival's whole brain and takes a share of its energy, a
+mutation can add a layer, and an organism needs a minimum of energy to leave
+heirs. Income grows with ability and with the richness of one's ground,
+upkeep with the square of metabolic efficiency. Questions from evolutionary
+economics and organisational ecology (Nelson and Winter 1982; Hannan and
+Freeman 1977) can be asked here: what changes when survival ranks wealth
 instead of performance, when a resource floor removes capable newcomers, how
 fast imitation spreads a capability. The mapping is an analogy, not a
 calibrated model of firms.
 
-**Teaching.** About 2,000 lines of Python; NumPy and Pillow are the only
-dependencies, and the spore needs neither. Every organism is a file a student
-can open. A course can show backpropagation written by hand and checked
-against finite differences, why induction needs a second attention layer,
-drift against selection, and why a kin rule longer than the coalescence time
-makes everyone kin. A methods course can take evolve-3 as a planned experiment
-with its flaws in view: the plan was committed 34 minutes after the control
-runs started, and says so; the rule for extinct populations is declared as a
-deviation; Holm's correction leaves two of the five secondary tests; and five
-seeds could not tell 2 recoveries from 0 (p = 0.22), where twenty seeds of the
-same rule gave 8 against 0 (p = 0.002). Nosek et al. (2018) make the general
-case for planning first.
+**Teaching.** The five programs are about 2,000 lines of Python that need only
+NumPy and Pillow (the analysis scripts add Matplotlib), and the spore needs
+neither. Every organism is a file a student can open. A course can show
+backpropagation written by hand and checked against finite differences, why
+induction needs a second attention layer, drift against selection, and why a
+kin rule longer than the coalescence time makes everyone kin. A methods course
+can take evolve-3 as a planned experiment with its flaws in view: the plan was
+committed 34 minutes after the control runs started, and says so; the rule
+for extinct populations is declared as a deviation; Holm's correction leaves
+two of the five secondary tests; and five seeds could not tell 2 recoveries
+from 0 (p = 0.22), where twenty seeds of the same rule gave 8 against 0
+(p = 0.002, outside the plan). Nosek et al. (2018) make the general case for
+planning first.
 
 **Self-replication in full view.** Autonomous replication is among the
-capabilities that evaluations of large language-model agents measure as a risk
-(Kinniment et al. 2023). These organisms replicate in the literal sense, but
-nothing about them is autonomous: an organism does nothing until the world, or
-a person, runs it; its children are written only into a directory the world or
-that person names; and no organism has network access
-([Containment](#containment)). That makes the system a place to watch, on a
-small scale, what happens once learners replicate: which variants spread, and
-what resource limits, kin rules and selection do to that. At d = 32 and K = 12
-its results say nothing about large models.
+capabilities that evaluations of large language-model agents measure as a
+risk (Kinniment et al. 2023). The spore is a self-replicating learner in the
+literal sense: one file that trains the network it carries and writes mutated
+copies of itself. The expression-world organisms copy themselves too; in the
+neural world, the world writes each child. Nothing here is autonomous: an
+organism does nothing until the world, or a person, runs it; it writes only
+its own genome and its children's files; and no organism's code opens a
+network connection ([Containment](#containment)). On this scale one can watch
+what happens once learners replicate: which variants spread, and what
+resource limits, kin rules and selection do to that. Brains of width 32 in
+populations of 12 say nothing about large models.
 
 ### Next
 
@@ -246,13 +256,14 @@ its results say nothing about large models.
   no selection.
 - Baldwin against Lamarck: children that start from their parent's birth
   weights.
-- Keeping old skills: all depths at once stalled learning, one at a time
-  erased the last; old questions at a low rate, or niches that keep asking
-  them, are untested.
-- A world that answers back: eras that begin when the population has mastered
-  the current depth, or tasks that evolve with the population as in POET
-  (Wang et al. 2019), in place of a clock set by hand.
-- More to choose from: larger populations and slower eras.
+- Keeping old skills: in a probe, mixing depths stalled a single brain, and in
+  the world one depth at a time erased the last; old questions at a low rate,
+  or niches that keep asking them, are untested.
+- A world that responds to the population: eras that begin when the
+  population has mastered the current depth, or tasks that evolve with it as
+  in POET (Wang et al. 2019), in place of a clock set by hand.
+- Larger populations and slower eras, which give selection more to choose
+  from.
 
 ### References
 
@@ -272,7 +283,7 @@ its results say nothing about large models.
   connectionist networks: the sequential learning problem. *Psychology of
   Learning and Motivation*, 24, 109–165.
 - Nelson, R. R., and Winter, S. G. (1982). *An Evolutionary Theory of Economic
-  Change*. Harvard University Press.
+  Change*. Belknap Press of Harvard University Press.
 - Nosek, B. A., Ebersole, C. R., DeHaven, A. C., and Mellor, D. T. (2018). The
   preregistration revolution. *PNAS*, 115(11), 2600–2606.
 - Wang, R., Lehman, J., Clune, J., and Stanley, K. O. (2019). Paired
@@ -329,7 +340,11 @@ become coastline.
 **Energy.** `gain = pts · fertility · eff^0.5`, `upkeep = 6 · eff²`. Nothing
 bounds `eff`; its optimum falls out of the curve,
 `eff* = (pts · fertility / 24)^(2/3)`. The `K / mean brood` organisms with the
-most energy survive and split their energy among their children.
+most energy survive and split their energy among their children. Below 5
+energy (the energy floor) an organism has no children. In the neural world,
+`--rank score` ranks the points earned this life instead; energy then only
+breaks ties, and the floor still holds. Random survival (`--control drift`)
+ignores the floor.
 
 **Growing a layer.** Architecture mutates in 2% of births: ±1 layer, ±1 MLP
 multiplier, or a new width. `morph()` keeps the old weights. An inserted block
