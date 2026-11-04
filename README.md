@@ -70,7 +70,8 @@ along an axis you cannot see from the inside.
 > **Versions.** This page describes the current code, version 2.0.0, archived
 > at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
 > The [paper](paper/tesseract.pdf), now in its second version, covers both
-> versions. Version 1.0.0, behind the paper's first version, is archived at
+> versions; release 2.0.1 archives it with the same code
+> ([10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156)). Version 1.0.0, behind the paper's first version, is archived at
 > Zenodo as [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807)
 > (tag [`v1.0.0`](https://github.com/myaslioglu/tesseract-alife/tree/v1.0.0))
 > and kept on the branch
@@ -728,7 +729,13 @@ the expression world in full.
   at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
   It comes from [pull request #5](https://github.com/myaslioglu/tesseract-alife/pull/5)
   (evolve-2) and [pull request #6](https://github.com/myaslioglu/tesseract-alife/pull/6)
-  (evolve-3). Every new flag defaults to version 1's world.
+    (evolve-3). Every new flag defaults to version 1's world.
+- **`v2.0.1`** (tag and release): the paper's second version, with the code
+  and data of 2.0.0, archived at Zenodo as
+  [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156). It was
+  cut by the release workflow (`.github/workflows/release.yml`), which tags a
+  branch and publishes a release on manual dispatch.
+
 
 If you use this code, please cite the software. Zenodo gives each version its
 own DOI, and a concept DOI,
@@ -739,9 +746,11 @@ stands for every version and resolves to the newest.
   [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807).
 - The world that deepens: version 2.0.0,
   [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
+- The paper's second version: version 2.0.1,
+  [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156).
 
 GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff),
-which names version 2.0.0.
+which names version 2.0.1.
 
 ```bibtex
 @software{yaslioglu_tesseract_2026,
@@ -757,9 +766,19 @@ which names version 2.0.0.
   author  = {Ya{\c{s}}l{\i}o{\u{g}}lu, Muhsin Murat},
   title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
   year    = {2026},
-  version = {2.0.0},
+    version = {2.0.0},
   doi     = {10.5281/zenodo.23887768},
   url     = {https://github.com/myaslioglu/tesseract-alife}
+}
+
+@software{yaslioglu_tesseract_v201_2026,
+  author  = {Ya{\c{s}}l{\i}o{\u{g}}lu, Muhsin Murat},
+  title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
+  year    = {2026},
+  version = {2.0.1},
+  doi     = {10.5281/zenodo.23963156},
+  url     = {https://github.com/myaslioglu/tesseract-alife},
+  note    = {Includes the second version of the paper}
 }
 ```
 
