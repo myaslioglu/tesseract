@@ -58,6 +58,34 @@ for arm, rs in runs.items():
         print("  hunts per run: %s" % [sum(rec["hunts"] for rec in r[:gens]) for r in rs])
         print("  deepest brain per run: %s" % [max(rec["max_layers"] for rec in r[:gens]) for r in rs])
 
+from itertools import combinations                    # noqa: E402
+from math import comb                                 # noqa: E402
+
+ev, dr = runs["evolve"], runs["drift"]
+print("\nevolve vs drift (exploratory: the settings were chosen after pilots)")
+for s, e in zip([0] + eras, eras + [gens]):
+    if s == 0:
+        continue
+    a = sum(any(rec["mean_acc"] >= 0.9 for rec in r[s:e]) for r in ev)
+    b = sum(any(rec["mean_acc"] >= 0.9 for rec in r[s:e]) for r in dr)
+    k, n1, n = a + b, len(ev), len(ev) + len(dr)
+    fisher = sum(comb(k, i) * comb(n - k, n1 - i) for i in range(a, min(k, n1) + 1)) / comb(n, n1)
+    x = [np.mean([rec["mean_acc"] for rec in r[e - 3:e]]) for r in ev]
+    y = [np.mean([rec["mean_acc"] for rec in r[e - 3:e]]) for r in dr]
+    pool, obs = x + y, np.mean(x) - np.mean(y)
+    splits = list(combinations(range(len(pool)), len(x)))
+    hits = sum(np.mean([pool[i] for i in c]) - np.mean([pool[i] for i in range(len(pool)) if i not in c])
+               >= obs - 1e-12 for c in splits)
+    print("  %d hops: recovered %d/%d vs %d/%d, one-sided Fisher p = %.3f; last-3 accuracy %.2f vs %.2f,"
+          " one-sided exact permutation p = %.3f (%d splits)"
+          % (hops[s], a, len(ev), b, len(dr), fisher, np.mean(x), np.mean(y), hits / len(splits), len(splits)))
+lives = {arm: np.mean([sum(rec["pop"] for rec in r[:gens]) for r in rs]) for arm, rs in runs.items()}
+print("brain lives per run: %s" % ", ".join("%s %.0f" % kv for kv in lives.items()))
+if "train2" in runs:
+    a2 = series(runs["train2"], "mean_acc")[:, eras[0]:]
+    print("one brain, 2 layers, after the first era: %.2f to %.2f in single generations, %.2f to %.2f"
+          " averaged over seeds" % (a2.min(), a2.max(), a2.mean(0).min(), a2.mean(0).max()))
+
 import matplotlib                                     # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt                       # noqa: E402

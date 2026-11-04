@@ -73,8 +73,10 @@ to two hops more often than drift.
 ## When the plan was committed
 
 Written afterwards, so a reader can judge the plan for themselves. The control
-runs (drift and the two single brains) were started with the code of commit
-2d7043c 34 minutes before the plan was committed (ff876c9). By then six of them
+runs (drift and the two single brains) were started with the code of commit 2d7043c 37 minutes before the plan was
+committed (ff876c9), and the first two evolve runs (seeds 7 and 8) 49 seconds
+before it. (An earlier version of this note said 34 minutes, the time since
+commit 0d72f5c.) By then six of them
 had finished (drift, one brain with 2 layers and one with 4, seeds 7 and 8);
 their logs had not been opened. No evolve run had finished. The plan was written
 knowing evolve-2's five-seed results, which the control runs with seeds 7 to 11
@@ -182,9 +184,9 @@ recovers in 9 of 20 runs, against 7 under ranking by score and 3 under the
 energy rule (10 of 40 for the two evolving arms together).
 
 "Selection" here is more than survival ranked by ability. Drift differs from
-the evolving arms in three ways at once: its lottery ignores the energy floor
-(68% of its brains in the two-hop era and 90% in the three-hop era end below
-it and live anyway), its habitat decays (mean fertility falls from 1.16 to 0.40,
+the evolving arms in three ways at once: its lottery ignores the energy floor (68% of its brains in the two-hop era and
+90% in the three-hop era end below it, and such brains make up 69% and 90% of
+its survivors), its habitat decays (mean fertility falls from 1.16 to 0.40,
 against 0.83 under evolve), and it hunts less (a median of 2 hunts
 per run against 12), and a hunt copies a whole brain. The comparison measures
 all of that together.

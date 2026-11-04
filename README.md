@@ -113,7 +113,7 @@ followed it. One head has to tag each position with its predecessor and a
 second has to read the tag, so depth is causal here, not decoration
 (Elhage et al. 2021; Olsson et al. 2022):
 
-| model, 800 steps (`python3 pill.py`) | held-out accuracy |
+| one brain, 800 steps of SGD with momentum 0.9 (`python3 pill.py`) | held-out accuracy |
 |---|---|
 | 2 layers, d = 32 | **1.00** |
 | 1 layer, d = 32 | 0.14 (copy a random earlier token: 1/7) |
@@ -122,8 +122,8 @@ second has to read the tag, so depth is causal here, not decoration
 `pill.make_hops`. The prefix lists the six edges of a path
 x0 → x1 → … → x6 as pairs in random order, a marker token says how many hops
 are asked, the query is a node x_j, and the answer is x_{j+k}. Each hop is one
-more lookup that depends on the one before it. One brain from scratch, width
-32, 16,000 steps (`python3 pill.py --hops`):
+more lookup that depends on the one before it. One brain from scratch, width 32, 16,000 steps of SGD with momentum 0.9
+(`python3 pill.py --hops`):
 
 | layers | 1 hop | 2 hops | 3 hops |
 |---|---|---|---|
@@ -254,8 +254,8 @@ while the hunting gene climbs from 0.05 to 0.40.
 
 **2. A layer born without forgetting.** Any change of shape used to wipe the
 brain, so every mutant raced its trained parents from random weights and
-starved. `pill.morph()` now grows a brain without changing one output
-(|Δ logit| < 1e-15): a new block starts as the identity, new width writes
+starved. `pill.morph()` now grows a brain without changing its outputs beyond rounding
+(exactly for a new layer, |Δ logit| < 1e-12 for a new width): a new block starts as the identity, new width writes
 zeros. Three-layer brains appeared in two of five runs, and in one the line
 lived to the end. Under selection the single one-layer brain that was born
 died; under random survival one lasted to the last generation.
@@ -294,7 +294,7 @@ none.
 *Figure 2. One evolving run (seed 8, the best of five): accuracy at each depth
 the world asks for, and the share of brains with each number of layers. The
 population had drifted to three-layer brains when the world asked for two
-hops, and eight of ten cracked it in the same generation; when the world
+hops, and its mean accuracy jumped to 0.84 in a single generation; when the world
 asked for three hops, it did it again with four layers.*
 
 **Design.** Four arms, five seeds each (7 to 11), K = 12, 800 steps per life:
@@ -323,8 +323,9 @@ What the runs showed:
 3. **Evolving populations recovered more often than drifting ones, not
    significantly at five seeds** (2 of 5 against 0 of 5, Fisher p = 0.22).
 4. **The jumps were simultaneous, not a sweep from one winner.** In seed 8 no
-   brain had solved two hops in generation 7; in generation 8 at least eight
-   of ten had, all children of five parents that had not.
+   brain had solved two hops in generation 7 (best 0.29); in generation 8 the
+   mean was 0.84 over ten brains, so at least eight had if the rest stayed at
+   0.29 or below, all children of five parents that had not.
 5. **Selection can lose its best brains.** In seed 9, brains at 0.99 or 1.00
    appeared in the three-hop era in generations 20, 22 and 23, and those of
    generations 20 and 23 were lost.
@@ -368,8 +369,8 @@ drift, one-sided Fisher exact test at the 0.05 level. Six secondary analyses
 were named in advance. The result would count against selection if evolve did
 not recover from the step to two hops more often than drift.
 
-The plan was committed after the control runs had started. They began 34
-minutes before it was committed; by then six of them had finished and their
+The plan was committed after the control runs had started. They began 37 minutes before it was committed, and the first two evolve runs
+49 seconds before; by then six control runs had finished and their
 logs had not been opened, and no evolve run had finished. The plan was written
 knowing evolve-2's five-seed results. Next time it goes in before any run
 starts.
@@ -438,7 +439,8 @@ they did not reach 0.9 in, and their accuracy after extinction counts as 0.
   (fertility 0.8 to 1.0) and starved while every brain was at chance.
 - **Random survival is not the same world with only survival changed.** Its
   lottery ignores the energy floor (68% of its brains in the two-hop era and
-  90% in the three-hop era end below it and live anyway), its habitat decays
+  90% in the three-hop era end below it, and such brains make up 69% and 90%
+  of its survivors), its habitat decays
   further (mean fertility from 1.16 to 0.40, against 0.83 under evolve), and
   it hunts less (a median of 2 hunts per run against 12).
 
@@ -495,12 +497,15 @@ single learner given the right depth from birth still did better.
 **Inheritance learns; selection spreads.** On a task one learner can solve,
 inheritance is enough: the brain trained alone was as fast as the population
 (section 3.1, finding 3). When the world outgrows the brain, selection starts
-to count, and its clearest effect is to spread a rare solver. At two hops,
+to count, and the evolving arms' clearest advantage is spreading a rare solver. At two hops,
 random survival produced a solving brain in 6 runs and a recovered population
 in none; of the runs that produced one, 6 of 8 recovered under ranking by
 score and 8 of 10 under the energy rule. At three hops selection also found
 solvers more often: in 8 runs under ranking by score and 6 under the energy
-rule, against none.
+rule, against none. "Selection" here is everything that separates the
+evolving arms from random survival: ranking, the energy floor, a habitat that
+decays less, and more hunting; a hunt copies a whole brain, so part of the
+spreading may be predation.
 
 **Knowing the depth beats evolving it.** A single brain born with four layers
 recovered from the step to two hops in all 20 runs, on an eleventh of the
@@ -628,7 +633,8 @@ backpropagation written by hand and checked against finite differences, why
 induction needs a second attention layer, drift against selection, and why a
 kin rule longer than the coalescence time makes everyone kin. A methods course
 can take evolve-3 as a planned experiment with its flaws in view: the plan was
-committed 34 minutes after the control runs started, and says so; the rule
+committed 37 minutes after the control runs started (and 49 seconds after
+the first evolve runs), and says so; the rule
 for extinct populations is declared as a deviation; Holm's correction leaves
 two of the five secondary tests; and five seeds could not tell 2 recoveries
 from 0 (p = 0.22), where twenty seeds of the same rule gave 8 against 0

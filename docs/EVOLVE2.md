@@ -96,10 +96,11 @@ What the runs show, and what they do not:
    solvers were lost, see 5. The one drifting case climbed for five
    generations and stopped short.
 4. **The jumps were simultaneous, not a sweep from one winner.** In seed 8 no
-   brain had solved two hops in generation 7 (best 0.29); in generation 8 at
-   least eight of ten had, all children of five parents that had not, in a
+   brain had solved two hops in generation 7 (best 0.29); in generation 8 the mean was 0.84 over ten brains, so at least eight had if
+   the rest stayed at 0.29 or below, all children of five parents that had not, in a
    population already nine-tenths three-layer. Seed 9 shows the same: best
-   0.31 in generation 5, at least five of twelve solving in generation 6.
+   0.31 in generation 5, at least five of twelve solving in generation 6 (reckoned the same way from
+   the mean; these runs have no organism logs).
    Children inherit trained weights, so relatives carry the same partly formed
    circuit and can cross the threshold in the same life. The logs of these
    runs hold population summaries only, so which lineages crossed cannot be
