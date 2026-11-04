@@ -1,0 +1,35 @@
+name: release
+
+# Tags a branch or commit and publishes a GitHub release from it, so a release
+# can be cut without pushing a tag from a local clone. Zenodo archives every
+# published release of this repository and gives it a DOI.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create, e.g. v2.0.1"
+        required: true
+      target:
+        description: "Branch or commit to tag"
+        required: true
+        default: master
+      notes:
+        description: "Release notes (Markdown)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" \
+            --title "$TAG" --notes "$NOTES"
