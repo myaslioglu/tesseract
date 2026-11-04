@@ -6,27 +6,36 @@
 \usepackage{amsmath}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{tabularx}
 \usepackage{microtype}
 \usepackage[hidelinks]{hyperref}
 \usepackage{titlesec}
 \usepackage{enumitem}
+\renewcommand{\ttfamily}{\fontencoding{OT1}\fontfamily{cmtt}\selectfont}
 
-\titlespacing*{\section}{0pt}{5pt}{2pt}
+\titlespacing*{\section}{0pt}{6pt}{2pt}
 \titlespacing*{\subsection}{0pt}{4pt}{1pt}
 \titleformat*{\section}{\normalsize\bfseries}
 \titleformat*{\subsection}{\normalsize\itshape}
 \setlength{\parskip}{0pt}
 \setlength{\abovecaptionskip}{3pt}
 \setlength{\belowcaptionskip}{0pt}
-\setlength{\textfloatsep}{6pt}
+\setlength{\textfloatsep}{8pt}
+\setlength{\dbltextfloatsep}{8pt}
+\setlist{nosep,leftmargin=1.2em}
 
-\newcommand{\zenodoDOI}{10.5281/zenodo.23831807}
+\newcommand{\doiOne}{10.5281/zenodo.23831807}
+\newcommand{\doiTwo}{10.5281/zenodo.23887768}
+\newcommand{\doiAll}{10.5281/zenodo.23831806}
+\newcommand{\doilink}[1]{\href{https://doi.org/#1}{doi:#1}}
 \newcommand{\repo}{\url{https://github.com/myaslioglu/tesseract-alife}}
+\newcommand{\flag}[1]{\mbox{\texttt{-{}-#1}}}
 
 \title{\vspace{-1.2em}\Large\bfseries Tesseract: Self-Replicating Code Organisms\\That Evolve Their Own Attention Layers\vspace{-0.4em}}
 \author{Muhsin Murat Ya\c{s}l{\i}o\u{g}lu\\
 \small School of Business, Istanbul University, Istanbul, T\"urkiye\\
-\small \href{mailto:murat@yaslioglu.com}{murat@yaslioglu.com} \quad ORCID \href{https://orcid.org/0000-0003-2464-5439}{0000-0003-2464-5439}}
+\small \href{mailto:murat@yaslioglu.com}{murat@yaslioglu.com} \quad ORCID \href{https://orcid.org/0000-0003-2464-5439}{0000-0003-2464-5439}\\[2pt]
+\small Version 2, November 2026}
 \date{\vspace{-1.6em}}
 
 \begin{document}
@@ -34,21 +43,34 @@
 
 \begin{abstract}
 \noindent Tesseract is an artificial-life system in which every organism is a
-file that carries its own genome. In the expression world the genome is an
-arithmetic program; in the neural world it is a small transformer with its
-weights, architecture and a replay memory. Organisms earn energy on a habitat
-drawn from the Mandelbrot set, reproduce with mutation, and may prey on foreign
-neighbours, taking their energy and their code or brain. The neural task is
-induction, which a one-layer transformer cannot learn (0.14 held-out accuracy
-against 1.00 for two layers). We report three results. First, a
-function-preserving morph lets the architecture mutate without erasing what
-was learned, and three-layer lineages then appear and persist. Second, a kin
-rule that looked 24 ancestors deep made predation impossible, because the
-whole population descends from one root; limiting kinship to parents and
-grandparents restores hunting. Third, against two controls (random survival,
-and a single brain trained alone) selection adds nothing measurable on this
-task. Code, runs and the original version are public.
+file that carries its own genome: an arithmetic program in one world, a small
+transformer with its weights, architecture and replay memory in the other.
+Organisms earn energy on a habitat drawn from the Mandelbrot set, reproduce
+with mutation, and may prey on foreign neighbours. We report the system's
+development from its original code in three steps. The first repaired it
+(version~1): a kin rule had made predation impossible by construction, a
+function-preserving morph lets a brain grow a layer without forgetting, and
+on an induction task a single brain trained alone learned as fast as the whole
+population, so selection added nothing measurable. The second built a world
+that deepens, asking for one more hop of reasoning every few generations,
+which a brain of fixed depth cannot follow. The third traced why selection
+lost its best brains (survival ranked energy, which rewards rich ground as
+well as ability), changed what survival ranks, and ran a planned comparison at
+twenty seeds per arm (version~2). Evolving populations recovered from the step
+to two hops in 6 of 20 runs and populations under random survival in none
+(one-sided Fisher exact $p=0.010$). In exploratory analyses, selection's
+effect at that step was to spread rare solvers rather than to find them, and
+populations that recovered had grown deeper. A single brain born with the
+right depth recovered in 20 of 20 runs, on an eleventh of the brain lives.
+Code, run records and both versions are archived.
 \end{abstract}
+
+\begingroup\renewcommand{\thefootnote}{}\footnotetext{This is the second version of this paper.
+The first reported the results of Section~\ref{sec:v1} alone and went out with
+code release 1.0.0 (\doilink{\doiOne}). This version adds
+Sections~\ref{sec:deepens} and~\ref{sec:twenty}, the version history of
+Section~\ref{sec:history}, and a discussion of both versions; it describes
+code release 2.0.0 (\doilink{\doiTwo}).}\endgroup
 
 \section{Introduction}
 Tierra and Avida showed that self-replicating programs competing for resources
@@ -61,17 +83,38 @@ between workers while it mutates hyperparameters \cite{pbt}. Learning within a
 lifetime can also steer evolution \cite{hinton}.
 
 Tesseract joins these lines in a deliberately small setting. An organism is a
-file. It reads its own genome, is scored by the environment, and writes mutated
+file. It reads its own genome, is scored by the environment, and has mutated
 children; in the neural world it carries a transformer \cite{vaswani} that it
 trains during its life and passes on. We chose induction because depth is
 causal there: copying the token that followed an earlier match needs one head
 that tags each position with its predecessor and a second that reads the tag
-\cite{elhage,olsson}. A population that loses its second layer should fail.
+\cite{elhage,olsson}. Chaining such lookups gives $k$-hop induction, where in
+our setting each further hop needed one more layer.
 
+The question that runs through both versions is when selection adds anything
+to learning that is already inherited. Version~1 answered it for one task:
+on induction, nothing measurable, because a single learner gets there as fast.
+Version~2 builds a task that one learner of fixed depth cannot follow, a world
+that asks for one more hop every few generations, and tests selection against
+random survival and against single brains of fixed depth. In order, the paper
+contributes:
+\begin{itemize}
+\item an audit of the original code: a kin rule that made predation
+  impossible, and an architecture search that measured the cost of
+  forgetting, repaired with a function-preserving morph (version~1);
+\item the control that changed the claim: on induction a single brain trained
+  alone is as fast as the population (version~1);
+\item a world that deepens, and a diagnosis of how a survival rule that ranks
+  energy loses its best brains (version~2);
+\item a planned test at twenty seeds per arm, reported with its deviations,
+  that separates selection from random survival but not from knowing the right
+  depth (version~2).
+\end{itemize}
 The contribution is less a success story than an audit: building the controls
-changed what we can claim. Section~\ref{sec:system} describes the system,
-Section~\ref{sec:results} three findings, and Section~\ref{sec:discussion}
-what they imply for evolving learners.
+changed what we can claim, twice. Section~\ref{sec:system} describes the
+system as it is now, Section~\ref{sec:history} the steps that led to it,
+Sections~\ref{sec:v1} to~\ref{sec:twenty} the results of each step, and
+Section~\ref{sec:discussion} what they imply.
 
 \section{System}\label{sec:system}
 \textbf{Organisms.} In the expression world each organism is a Python file
@@ -82,34 +125,85 @@ its expression on six integer lists (target: the sum of squares of the even
 entries) and, to reproduce, rewrites its own genome line with character-level
 mutations and writes the result to disk as a child. In the neural world the
 genome also holds an architecture (width $d$, MLP multiplier, layers $L$,
-learning rate), float32 weights and up to 32 replayed examples. Each
-generation an organism trains for 800 steps of clipped SGD on fresh batches
-plus its memory and is scored on 128 sequences it has never seen.
-Backpropagation is hand-written in NumPy and matches finite differences to
-$4\times10^{-10}$. A standard-library-only organism ($d=8$, 52 times slower)
-trains and rewrites itself on any machine with Python.
+learning rate), float32 weights and up to 32 replayed examples; there the
+world writes each child file. Each generation an organism trains for 800
+steps of clipped SGD on fresh batches plus its memory and is scored on 128
+sequences it has never seen. Backpropagation is hand-written in NumPy and
+matches finite differences to $4\times10^{-10}$. A standard-library-only
+organism, the spore ($d=8$, 52 times slower), trains and rewrites itself on
+any machine with Python.
 
-\textbf{Habitat and energy.} Fertility at $(c_r,c_i)$ is the Mandelbrot escape
-time scaled to $[0.35,2.75]$, or 0.30 inside the set, so only the boundary is
-rich \cite{mandelbrot}; the iteration cap grows by three per generation.
-Energy changes by $p f e^{1/2}-6e^2$ for score $p$ and fertility $f$, which
-puts the best efficiency at $e^*=(pf/24)^{2/3}$ with no bound on $e$. The
-$K/\bar b$ organisms with the most energy survive ($\bar b$ is the mean brood)
-and split their energy among their children.
+\textbf{Induction (version 1).} Eight distinct tokens from a vocabulary of 12
+are followed by a repeat of one of them; the target is the token that came
+after it. After 800 steps a two-layer model ($d=32$) reaches 1.00 held-out
+accuracy and a one-layer model 0.14, the score of copying a random earlier
+token (1/7).
 
-\textbf{Task.} Eight distinct tokens from a vocabulary of 12 are followed by a
-repeat of one of them; the target is the token that came after it. After 800
-steps a two-layer model ($d=32$) reaches 1.00 held-out accuracy and a
-one-layer model 0.14, the score of copying a random earlier token (1/7).
+\textbf{$k$-hop induction (version 2).} The prefix lists the six edges of a
+path $x_0\to x_1\to\dots\to x_6$ of distinct tokens as pairs in random order;
+a marker token says how many hops are asked; the query is a node $x_j$ and the
+target is $x_{j+k}$. For the path $a\to b\to\dots\to g$ and $k=2$:
+\[
+\underbrace{c\,d\;\; f\,g\;\; a\,b\;\; e\,f\;\; b\,c\;\; d\,e}_{\text{edges, shuffled}}\;\;
+\langle 2\rangle\;\; b \;\longrightarrow\; d .
+\]
+Each hop is one more lookup that depends on the one before it, and the pair
+that answers it can sit anywhere in the list. Table~\ref{tab:hops} shows what
+depth this took for one brain trained from scratch. That $k$ hops needed
+$k+1$ layers is a property of this width and budget, not a law: $k$-hop
+induction can be solved at a depth that grows like $\log k$ \cite{sanford}.
+
+\begin{table}[t]
+\centering\small
+\caption{$k$-hop induction, one brain from scratch per cell: $d=32$, 16{,}000
+SGD steps, held-out accuracy on 512 sequences.}
+\label{tab:hops}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+layers & 1 hop & 2 hops & 3 hops\\
+\midrule
+2 & 1.00 & 0.37 & 0.25\\
+3 & 1.00 & 1.00 & 0.64\\
+4 & 1.00 & 1.00 & 1.00\\
+5 & 1.00 & 1.00 & 1.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Eras.} A world that deepens (version~2) asks for one hop for 3
+generations, then two hops for 12, then three hops for 15. Each era asks only
+its own depth; the replay memory still holds questions of the previous era,
+marker and all. In this world each life runs SGD with momentum 0.9; the
+version-1 learner had none.
+
+\textbf{Habitat and energy.} Fertility $f$ at $(c_r,c_i)$ is the Mandelbrot
+escape time scaled to $[0.35,2.75]$, or 0.30 inside the set, so only the
+boundary is rich \cite{mandelbrot}; the iteration cap grows by three per
+generation. A neural organism's score in a life is $p=[24a]+[4r]$ for held-out
+accuracy $a$ and accuracy $r$ on its own replay memory (brackets: rounding),
+cut to 60\% in a generation in which it hunts. Its energy is what it inherited
+plus $pfe^{1/2}-6e^2$, which puts the best efficiency at
+$e^*=(pf/24)^{2/3}$ with no bound on $e$.
+
+\textbf{Survival.} Organisms are ranked, and the $K/\bar b$ best ranked
+($\bar b$ is the mean brood) that hold at least 5 energy survive; 5 is the
+cost of reproduction, and we call it the energy floor. Survivors split their
+energy among their children. Version~1 ranks by energy. Version~2 adds
+ranking by score (\flag{rank score}, Section~\ref{sec:twenty}), where energy
+only breaks ties and the floor still holds. Two controls replace survival.
+Under \emph{drift} the survivors are drawn by lottery from all organisms,
+ignoring the floor. Under \emph{train} a single brain lives every generation
+and has one child, without mutation.
 
 \textbf{Morph.} Architecture mutates in 2\% of births ($L\pm1$, MLP multiplier
-$\pm1$, or a new $d$). Instead of reinitialising, \texttt{morph()} embeds the
-old weights. An inserted block has $W_o=W_2=b_2=0$ and is therefore the
-identity on the residual stream, as with zero-initialised residual branches
-\cite{net2net,rezero}; new width reads from the stream but writes zeros into
-it, and $W_q$ is scaled by $\sqrt{d'/d}$ to keep the attention temperature.
-Growth leaves every logit unchanged ($|\Delta|<10^{-15}$); shrinking discards
-weights.
+$\pm1$, or a new $d$), with at most 3 layers; in the world that deepens, in
+30\% of births with at most 6 layers. Instead of reinitialising,
+\texttt{morph()} embeds the old weights. An inserted block has
+$W_o=W_2=b_2=0$ and is therefore the identity on the residual stream, as with
+zero-initialised residual branches \cite{net2net,rezero}; new width reads from
+the stream but writes zeros into it, and $W_q$ is scaled by $\sqrt{d'/d}$ to
+keep the attention temperature. Growth leaves every logit unchanged
+($|\Delta|<10^{-15}$); shrinking discards weights.
 
 \textbf{Predation.} With probability set by its diet gene an organism hunts:
 it pays 4 energy, takes 45\% of a neighbour's energy, adopts the neighbour's
@@ -123,9 +217,52 @@ least 0.10 (measured: siblings 0.06, second cousins 0.12, unrelated brains
 comparisons, comprehensions, calls to nine built-ins; no attributes, imports
 or assignment) and run in a subprocess with a 6\,s timeout and a 512\,MB
 address-space limit, so \texttt{c*10**9} dies of \texttt{MemoryError} and its
-owner starves. Organisms have no network access.
+owner starves. Organisms write only into one population directory, and no
+organism's code opens a network connection.
 
-\section{Results}\label{sec:results}
+\section{Development and versions}\label{sec:history}
+Table~\ref{tab:history} lists the steps. The original code is kept as tag
+\texttt{v0}. Each later step was developed on its own branch and merged by
+pull request, and each new switch defaults to the version-1 world: with
+default settings the current code reproduces the version-1 run of seed~7
+exactly. Version~1.0.0 is archived at Zenodo with this paper's first version
+and kept on the branch \texttt{archive/v1-paper}; version~2.0.0 is archived
+with the code and every run record of Sections~\ref{sec:deepens}
+and~\ref{sec:twenty}. A concept DOI (\doilink{\doiAll}) stands for all
+versions and resolves to the newest.
+
+\begin{table*}[t]
+\centering\small
+\caption{The steps from the original code to version 2.0.0. PR: pull request
+in the repository.}
+\label{tab:history}
+\begin{tabularx}{\textwidth}{@{}l X X l@{}}
+\toprule
+step & what changed & what was run & record\\
+\midrule
+\texttt{v0} & the original code & -- & tag \texttt{v0}\\
+evolve-1 & kin limited to parents and grandparents; a 2$\to$1-layer crash
+fixed; \texttt{morph()} instead of reinitialising; a memory limit; a spore
+that replicates; controls (\emph{drift}, \emph{train}) and seeds &
+induction, 3 arms $\times$ 5 seeds, 12 generations (Section~\ref{sec:v1}) &
+PRs 1--4; release 1.0.0, \doilink{\doiOne}\\
+evolve-2 & $k$-hop task, eras, momentum, architecture mutation at 30\% and up
+to 6 layers & a world that deepens, 4 arms $\times$ 5 seeds, 30 generations
+(Section~\ref{sec:deepens}) & PR 5\\
+evolve-3 & every organism logged; survival can rank score
+(\flag{rank score}) & a diagnosis; a planned test, 5 arms $\times$ 20 seeds
+(Section~\ref{sec:twenty}) & PR 6; release 2.0.0, \doilink{\doiTwo}\\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Version 1: induction}\label{sec:v1}
+evolve-1 started as a code review that found several of the original ideas not
+working as described. The repairs removed no rule and clamped no gene. Three
+of them became findings. All neural-world runs in this section use $K=12$, 800
+SGD steps per life and seeds 7 to 11; the expression world ran once, for 80
+generations with $K=60$.
+
 \subsection{The predator that never ate}
 The original rule required prey to share no ancestor among the last 24 lineage
 entries. Every organism descends from one root whose identifier stays in every
@@ -160,36 +297,383 @@ mean held-out accuracy in generations 4 to 6 (mean over seeds: evolve 4.4,
 drift 4.6, train 4.0), after 3{,}200 to 4{,}800 SGD steps; at generation 3 they
 stand at $0.82\pm0.11$, $0.83\pm0.10$ and $0.86\pm0.02$. A single brain
 trained alone is as fast as the population. Inherited trained weights carry
-the learning; on this task selection rides along.
+the learning; on this task selection rides along. The next experiment follows:
+a task that one learner cannot crack alone.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{fig_arms.pdf}
-\caption{Mean held-out accuracy of the population per generation, seeds
-7--11 (line: mean; band: $\pm1$ s.d.); $K=12$, 800 SGD steps per
-generation.}
+\caption{Version 1, induction. Mean held-out accuracy of the population per
+generation, seeds 7--11 (line: mean; band: $\pm1$ s.d.); $K=12$, 800 SGD steps
+per generation.}
 \label{fig:arms}
 \end{figure}
 
+\section{A world that deepens}\label{sec:deepens}
+\textbf{Design.} evolve-2 runs the eras of Section~\ref{sec:system}: one,
+two, then three hops over 30 generations, with momentum and architecture
+mutation at 30\%. Two design probes set these choices. With one- and two-hop
+questions mixed in every batch, a three-layer brain trained from scratch
+stayed near chance on two hops for 8{,}000 steps, so each era asks only its
+own depth. With the plain SGD of version~1, one hop took four generations;
+with momentum it takes one or none. Four arms, five seeds each (7 to 11),
+$K=12$, 800 steps per life: \emph{evolve} (the full world), \emph{drift}
+(survivors drawn by lottery), and a single brain with 2 or with 4 layers (no
+mutation, no selection). A run \emph{recovers} from a step when its
+population's mean accuracy on the new task reaches 0.9 within the era. The
+settings were chosen after pilot runs whose logs were not kept, so every test
+in this section is exploratory.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_hops.pdf}
+\caption{One evolving population (evolve-2, seed 8, the best of five). Top:
+population accuracy on questions of each depth; dotted lines mark where the
+world starts asking for two and three hops. Bottom: share of brains with each
+number of layers.}
+\label{fig:hops}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{evolve-2: runs that recovered, of five.}
+\label{tab:evolve2}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+arm & two hops & three hops\\
+\midrule
+evolve & 2 & 1\\
+drift (random survival) & 0 & 0\\
+one brain, 2 layers & 0 & 0\\
+one brain, 4 layers & 5 & 1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Results.} Table~\ref{tab:evolve2} counts the recoveries and
+Figure~\ref{fig:hops} follows one population. Seven observations:
+\begin{enumerate}
+\item \emph{The world outgrows a fixed brain.} The two-layer brain stayed
+  between 0.17 and 0.21 for the 27 generations after the first era.
+\item \emph{Depth grows with or without selection.} Layer mutation is a random
+  walk that spreads depth out; under drift mean depth ended at 3.7, against
+  3.4 under selection. A rising layer count is not by itself a sign of
+  adaptation.
+\item \emph{Evolving populations recovered more often than drifting ones, not
+  significantly at five seeds} (2 of 5 against 0 of 5, one-sided Fisher exact
+  $p=0.22$; on the mean accuracy of each era's last three generations, exact
+  permutation $p=0.09$ for two hops and $0.12$ for three).
+\item \emph{The jumps were simultaneous.} In seed 8 no brain had solved two
+  hops in generation 7 (best 0.29); in generation 8 at least eight of ten had,
+  all children of five parents that had not (Figure~\ref{fig:hops}). Children
+  inherit trained weights, so relatives carry the same partly formed circuit
+  and can cross the threshold in the same life.
+\item \emph{Selection can lose its best brains.} In seed 9, brains at 0.99 or
+  1.00 appeared in the three-hop era in generations 20, 22 and 23, and those
+  of generations 20 and 23 were lost.
+\item \emph{Brains lose the depths no longer asked.} In the two runs that
+  solved a new depth, accuracy on the old depths fell to 0.00 to 0.06.
+\item \emph{Evolution did not beat knowing the answer.} A single brain born
+  with four layers solved two hops in all five runs, in three to five
+  generations, on an eleventh of the population's brain lives (30 against 334
+  per run).
+\end{enumerate}
+Two questions remained: why were the best brains lost, and could five seeds
+separate selection from chance? Drift also differs from evolve in more than
+survival: it ignores the energy floor and hunts less (1 to 7 hunts per run,
+against 8 to 50), and a hunt copies a whole brain.
+
+\section{Why the best brains were lost, and twenty seeds}\label{sec:twenty}
+\subsection{Diagnosis}
+evolve-3 reran seed 9 of evolve-2 with every organism logged; the rerun
+reproduces the original run exactly over the 25 generations it covers.
+Table~\ref{tab:diagnosis} shows the two losses. The solver of generation 20
+lived on barren ground and ended its life with energy 3, below the cost of
+reproduction: it starved, and would have under any ranking. The pair of
+generation 23 lived on poorer ground than the survivors and was outranked by
+brains at 0.54 to 0.70 on ground with fertility 1.47 to 2.40. Inherited
+energy was small for everyone (2 to 11). Energy gained in a life is points
+times fertility, and fertility runs from 0.30 to 2.75, so a brain on rich
+ground with half the accuracy outranks a perfect brain on poor ground.
+
+\begin{table}[t]
+\centering\small
+\caption{Diagnosis: the solvers lost in seed 9 of evolve-2 (rerun with
+organism logs), against the survivors of the same generation. Rank by energy,
+of 14.}
+\label{tab:diagnosis}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{4}{c}{solver} & \multicolumn{2}{c}{survivors}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-7}
+gen. & acc. & fert. & energy & rank & acc. & fert.\\
+\midrule
+20 & 0.99 & 0.30 & 3 & 8 & 0.36--0.62 & 0.85--1.21\\
+23 & 1.00, 1.00 & 0.63 & 16, 15 & 6, 7 & 0.54--0.70 & 1.47--2.40\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The change.} With \flag{rank score} survival ranks the points a
+brain earned in this life, and energy only breaks ties. The habitat still
+feeds each brain's energy, and a brain below the energy floor still leaves no
+children. Only the second kind of loss, being outranked, can a change of
+ranking prevent.
+
+\subsection{Plan}
+Five arms, seeds 7 to 26 (20 per arm), every other setting as in evolve-2,
+every organism logged: \emph{evolve} (\flag{rank score}); \emph{evolve with
+the energy rule} (\flag{rank energy}, the rule of evolve-2, whose five runs
+are its seeds 7 to 11); \emph{drift}; and single brains with 2 and with 4
+layers. The primary test: recovery from the step to two hops, evolve against
+drift, one-sided Fisher exact test at the 0.05 level. Six secondary analyses
+were named in advance: three of them give the five tests of
+Table~\ref{tab:secondary}, and three are descriptive. Last-3 accuracy is the
+mean accuracy over an era's last three generations, compared by a one-sided
+permutation test with 100{,}000 random splits. The result would
+count against selection if evolve did not recover from the step to two hops
+more often than drift.
+
+The plan was committed after the control runs had started. They began 34
+minutes before it was committed; by then six of them had finished and their
+logs had not been opened, and no evolve run had finished. The plan was written
+knowing the five-seed results of evolve-2. In a planned design the plan goes
+in before any run starts \cite{nosek}; here it did not.
+
+\subsection{Results}
+Figure~\ref{fig:evolve3} and Table~\ref{tab:evolve3} give the outcome.
+\textbf{Primary test:} 6 of 20 evolving runs recovered from the step to two
+hops, against 0 of 20 under drift, one-sided Fisher exact $p=0.010$. At
+recovery thresholds of 0.8 and 0.95 instead of 0.9 the result holds
+($p=0.010$ and $0.024$); at 0.7 it does not (6 against 2, $p=0.12$). Of the
+five tested secondaries, two survive Holm's correction \cite{holm}, both at
+three hops (Table~\ref{tab:secondary}). A single brain born with four layers
+recovered from the step to two hops in 20 of 20 runs and from the step to
+three hops in 9 of 20, spending 30 brain lives per run against evolve's 330,
+an eleventh (an eighth when each life is weighted by its layers). Of the
+other descriptive analyses, solver retention (the share of brains at 0.95 or
+more that survive) did not measure what it was meant to: most solver brains
+came from the one-hop era, which every arm solves (43\% under evolve, 89\%
+under drift). The exploratory analyses below ask the intended question.
+
+\textbf{Deviation from the plan.} Four populations died out, all in the
+three-hop era. The plan did not say how to count them: they count as not
+recovered in any era they did not reach 0.9 in, and their accuracy after
+extinction counts as 0.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_evolve3.pdf}
+\caption{evolve-3, five arms, twenty seeds each. Left: mean accuracy on each
+era's task (a population that died out counts as 0). Right: mean number of
+layers (a population that died out leaves the average). Dotted lines mark the
+steps to two and three hops.}
+\label{fig:evolve3}
+\end{figure*}
+
+\begin{table*}[t]
+\centering\small
+\caption{evolve-3, twenty seeds per arm. Recovered: the population's mean
+accuracy on the era's task reached 0.9 within the era. Last 3: mean accuracy
+over the era's last three generations, averaged over runs.}
+\label{tab:evolve3}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& \multicolumn{2}{c}{recovered, of 20} & \multicolumn{2}{c}{last 3} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+arm & two hops & three hops & two hops & three hops & died out\\
+\midrule
+evolve, survival ranks score & 6 & 7 & 0.44 & 0.49 & 2\\
+evolve, survival ranks energy (the rule of version 1 and evolve-2) & 8 & 3 & 0.52 & 0.43 & 2\\
+drift (random survival) & 0 & 0 & 0.28 & 0.22 & 0\\
+one brain, 2 layers & 0 & 0 & 0.19 & 0.19 & 0\\
+one brain, 4 layers & 20 & 9 & 1.00 & 0.77 & 0\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\centering\small
+\caption{The five tested secondaries of the plan, one-sided; Holm: $p$ after
+Holm's step-down correction over the five.}
+\label{tab:secondary}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+comparison & result & $p$ & Holm\\
+\midrule
+\multicolumn{4}{@{}l}{\emph{evolve against drift}}\\
+\quad recovery, three hops & 7 vs.\ 0 of 20 & 0.004 & 0.017\\
+\quad last-3 accuracy, two hops & 0.44 vs.\ 0.28 & 0.022 & 0.066\\
+\quad last-3 accuracy, three hops & 0.49 vs.\ 0.22 & 0.001 & 0.007\\
+\multicolumn{4}{@{}l}{\emph{ranking by score against the energy rule}}\\
+\quad recovery, two hops & 6 vs.\ 8 of 20 & 0.84 & 0.84\\
+\quad recovery, three hops & 7 vs.\ 3 of 20 & 0.14 & 0.27\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Exploratory analyses}
+The following are descriptions, outside the plan, not tests of it.
+\begin{itemize}
+\item \emph{Finding a solver, and spreading it.} At two hops a brain at 0.95
+  or more appeared in 8 evolving runs, 10 under the energy rule and 6 under
+  drift; those runs went on to recover in 6, 8 and 0 cases. At three hops
+  solvers appeared in 8, 6 and 0 runs, and 7, 3 and 0 recovered.
+\item \emph{What the change of ranking changed.} Counting the solver brains
+  lost while solvers were a minority, over all generations, 17 of 20 had been
+  outranked under the energy rule (its 15 seeds with organism logs) and 3 of
+  12 under ranking by score, where the other 9 starved below the energy floor.
+  Points are coarse: in 341 of 480 generations under ranking by score the
+  survival cut fell inside a tie in points, and energy decided it.
+\item \emph{The energy rule against drift}: 8 against 0 of 20 at two hops
+  ($p=0.002$), 3 against 0 at three ($p=0.12$). evolve-2's comparison was right
+  in direction and short of seeds.
+\item \emph{Depth follows recovery.} Among populations alive at the end, depth
+  averaged 3.96 layers under evolve, 3.26 under the energy rule and 2.57 under
+  drift. Runs that recovered in some era ended at 4.72 and 3.92 layers; runs
+  that never recovered ended at 3.19 and 2.84, not clearly deeper than drift
+  (permutation $p=0.13$ and $0.27$).
+\item \emph{Extinction has two faces.} The two populations that died under the
+  energy rule had settled on barren ground (fertility 0.30) and died within
+  two generations of the step to three hops. The two that died under ranking
+  by score lived on ordinary ground (fertility 0.8 to 1.0) and starved while
+  every brain was at chance.
+\item \emph{Drift is not the same world with only survival changed.} Its
+  lottery ignores the energy floor (68\% of its brains in the two-hop era and
+  90\% in the three-hop era end below it and live anyway), its habitat decays
+  further (mean fertility from 1.16 to 0.40, against 0.83 under evolve), and
+  it hunts less (a median of 2 hunts per run against 12).
+\end{itemize}
+
 \section{Discussion}\label{sec:discussion}
+\subsection{Version 1}
 Tesseract's lineages are Lamarckian: a child starts where its parent's
 training ended, as in population-based training \cite{pbt}. When gradient
 descent can solve the task inside one lineage within a few generations,
-selection has nothing left to choose. Evolution should matter when a single
-learner cannot get there alone: tasks that shift, competing niches, or a
-compute budget too small for one lineage. Two lessons travel beyond this
-system. A kin-recognition window longer than the population's coalescence time
-makes everyone kin. And an architecture search that reinitialises its mutants
-measures the cost of forgetting, not the value of the architecture.
+selection has nothing left to choose. Two lessons of the repairs travel beyond
+this system. A kin-recognition window longer than the population's
+coalescence time makes everyone kin. And an architecture search that
+reinitialises its mutants measures the cost of forgetting, not the value of
+the architecture. What version~1 needed was a task that one learner cannot
+crack alone: one that shifts, splits into niches, or needs more compute than
+one lineage gets. Version~2 took the first.
 
-\textbf{Limitations.} Populations are small ($K=12$); the neural results come
-from five seeds and one task, the expression-world numbers from single runs;
-retention is measured on examples the organism trained on.
+\subsection{Version 2}
+In a world that deepens a learner whose depth stays too small cannot get
+there alone: the single two-layer brain stayed near chance after the first
+era. There selection mattered, modestly, and a single learner given the right
+depth from birth still did better.
 
-\textbf{Code and data.} \repo, archived at Zenodo
-(\href{https://doi.org/\zenodoDOI}{doi:\zenodoDOI}). Tag \texttt{v0} keeps the
-original code, and every number above can be regenerated with the commands in
-the README.
+\textbf{Inheritance learns; selection spreads.} On a task one learner can
+solve, inheritance is enough (Section~\ref{sec:v1}). When the world outgrows
+the brain, selection starts to count, and its clearest effect at the first
+step is to spread a rare solver: random survival produced a solving brain in
+6 runs and a recovered population in none, while selection turned most runs
+that produced one into recoveries. At three hops selection also found solvers
+more often (8 and 6 runs against none).
+
+\textbf{Knowing the depth beats evolving it.} A single brain born with four
+layers recovered from the first step in every run, on an eleventh of the brain
+lives; at three hops its lead shrank (9 against 7 of 20). What a population
+offers instead is that nobody has to choose the depth: populations that
+recovered grew deeper, and those that never recovered were not clearly deeper
+than drift. Whether a population beats a single brain that grows a layer
+whenever it stalls is open; no such arm has been run.
+
+\textbf{What survival ranks is what gets selected.} Ranking by energy rewards
+the richness of a brain's ground along with its ability, so brains at 0.54 to
+0.70 on rich ground outranked two perfect brains on poor ground. Alchian made the point
+with plants and animals, as a model for firms: survivors ``may appear to be
+those having adapted themselves to the environment, whereas the truth may
+well be that the environment has adopted them'' \cite[p.~214]{alchian}.
+Ranking by score changed how solvers were lost (outranked: 17 of 20 under the
+energy rule, 3 of 12 under ranking by score), but recovery did not differ
+significantly between the rules.
+
+\textbf{The floor that selects also kills.} Under selection a brain below the
+energy floor leaves no children, and that is how populations die: 4 of 40
+evolving populations died out after the world asked for three hops, none
+under random survival, which ignores the floor. A sudden harder world is the
+setting of evolutionary rescue \cite{rescue}: a population must adapt before
+it starves. At three hops 10 of the 40 recovered, 4 died out and 26 lived on
+without recovering.
+
+\textbf{Old depths are lost.} Once the world stopped asking for a depth,
+accuracy on it fell: to 0.00 to 0.06 in both evolve-2 runs that solved a new
+depth, whose brains answer at the current depth whatever the marker asks, and
+as low (0.01 to 0.02 at one hop) in three evolve-2 runs that never solved
+one. Survival
+barely rewards a skill the world no longer asks for, and a replay memory of
+32 examples turns over within a few generations. These populations did not
+escape catastrophic interference \cite{mccloskey}.
+
+\subsection{Uses}
+Tesseract is a laboratory for evolving learners: what survival ranks, the kin
+rule, the foreignness threshold, architecture mutation, the era schedule and
+both controls are command-line switches, every organism can be logged, and a
+thirty-generation world runs in about 40 minutes on one core. The morph gives
+capacity on demand, as Net2Net does \cite{net2net}: a learner whose task gets
+harder in steps can grow without starting over, though here a brain given the
+right depth from the start did better and growing did not protect old skills.
+The world is also a market in miniature. Alchian named the economic
+counterparts of heredity, mutation and selection ``imitation, innovation, and
+positive profits'' \cite[p.~220]{alchian}; a hunt copies a rival's brain, a
+mutation can add a layer, and an organism needs a minimum of energy to leave
+heirs, so questions of evolutionary economics and organisational ecology
+\cite{nelson,hannan} can be asked here as an analogy, not a calibrated model
+of firms. For teaching, every organism is a file a student can open, and
+evolve-3 is a planned experiment with its flaws in view. Finally, autonomous
+replication is among the capabilities that evaluations of language-model
+agents measure as a risk \cite{kinniment}. The spore is a self-replicating
+learner in the literal sense, at a scale where one can watch which variants
+spread and what resource limits, kin rules and selection do to them; nothing
+here is autonomous, and brains of width 32 in populations of 12 say nothing
+about large models.
+
+\subsection{Limitations}
+Populations are small ($K=12$) and the work uses one task family per version.
+Version~1 rests on five seeds and its expression-world numbers on single runs;
+retention is measured on examples the organism trained on. Each organism is
+scored on 128 sequences, a standard error of about $\pm0.04$. In version~2
+there is one planned primary test and two secondaries that survive
+correction; the plan was committed after the control runs had started. Drift
+differs from the evolving arms in survival, in the energy floor, in habitat
+decay and in hunting at once, so the comparison measures all four together.
+The world deepens on a clock set by hand, not in response to the population.
+Two survival rules were tried; larger populations, slower eras and a softer
+floor were not.
+
+\subsection{What comes next}
+To take ``selection'' apart: a lottery that respects the energy floor, and a
+world without hunting. To separate selection from search: a single brain that
+grows a layer with the morph whenever it stalls, and a population of random
+fixed depths with no selection. Baldwin against Lamarck: children that start
+from their parent's birth weights, not its trained ones \cite{hinton}. To keep
+old skills: old questions at a low rate, or niches that keep asking them. And a
+world that responds to the population, with eras that begin when the current
+depth is mastered or tasks that evolve with it, as in POET \cite{poet}.
+
+\section{Code and data}
+{\raggedright
+The repository is \repo.
+\begin{itemize}
+\item Original code: tag \texttt{v0}.
+\item Version 1.0.0, the code and runs of Section~\ref{sec:v1}:
+  \doilink{\doiOne}; branch \texttt{archive/v1-paper}.
+\item Version 2.0.0, the code and every run record of
+  Sections~\ref{sec:deepens} and~\ref{sec:twenty}: \doilink{\doiTwo}.
+\item Figures 1 to 3 and the numbers of Section~\ref{sec:v1}:
+  \texttt{python3 paper/make\_figure.py}.
+\item Every number of Sections~\ref{sec:deepens} and~\ref{sec:twenty}:
+  \texttt{python3 docs/make\_evolve2.py} and
+  \texttt{python3 docs/make\_evolve3.py}.
+\end{itemize}
+\par}
+Each run's settings are stored next to its records. A seed fixes every random
+draw in the neural world, though floating-point differences between machines
+can still nudge a run; the expression world is not seeded.
 
 \begingroup
 \footnotesize
@@ -208,11 +692,21 @@ the README.
 \bibitem{vaswani} A.~Vaswani et al. Attention is all you need. In \emph{NeurIPS}, 30, 2017.
 \bibitem{elhage} N.~Elhage et al. A mathematical framework for transformer circuits. \emph{Transformer Circuits Thread}, 2021.
 \bibitem{olsson} C.~Olsson et al. In-context learning and induction heads. arXiv:2209.11895, 2022.
+\bibitem{sanford} C.~Sanford, D.~Hsu, and M.~Telgarsky. Transformers, parallel computation, and logarithmic depth. In \emph{ICML}, 2024. arXiv:2402.09268.
 \bibitem{mandelbrot} B.~B. Mandelbrot. \emph{The Fractal Geometry of Nature}. W.~H. Freeman, 1982.
 \bibitem{net2net} T.~Chen, I.~Goodfellow, and J.~Shlens. Net2Net: accelerating learning via knowledge transfer. In \emph{ICLR}, 2016.
 \bibitem{rezero} T.~Bachlechner, B.~P. Majumder, H.~H. Mao, G.~W. Cottrell, and J.~McAuley. ReZero is all you need: fast convergence at large depth. In \emph{UAI}, PMLR 161:1352--1361, 2021.
 \bibitem{hamilton} W.~D. Hamilton. The genetical evolution of social behaviour.~I. \emph{J. Theoretical Biology}, 7(1):1--16, 1964.
 \bibitem{kingman} J.~F.~C. Kingman. The coalescent. \emph{Stochastic Processes and their Applications}, 13(3):235--248, 1982.
+\bibitem{nosek} B.~A. Nosek, C.~R. Ebersole, A.~C. DeHaven, and D.~T. Mellor. The preregistration revolution. \emph{PNAS}, 115(11):2600--2606, 2018.
+\bibitem{holm} S.~Holm. A simple sequentially rejective multiple test procedure. \emph{Scandinavian Journal of Statistics}, 6(2):65--70, 1979.
+\bibitem{alchian} A.~A. Alchian. Uncertainty, evolution, and economic theory. \emph{Journal of Political Economy}, 58(3):211--221, 1950.
+\bibitem{rescue} R.~Gomulkiewicz and R.~D. Holt. When does evolution by natural selection prevent extinction? \emph{Evolution}, 49(1):201--207, 1995.
+\bibitem{mccloskey} M.~McCloskey and N.~J. Cohen. Catastrophic interference in connectionist networks: the sequential learning problem. \emph{Psychology of Learning and Motivation}, 24:109--165, 1989.
+\bibitem{nelson} R.~R. Nelson and S.~G. Winter. \emph{An Evolutionary Theory of Economic Change}. Belknap Press of Harvard University Press, 1982.
+\bibitem{hannan} M.~T. Hannan and J.~Freeman. The population ecology of organizations. \emph{American Journal of Sociology}, 82(5):929--964, 1977.
+\bibitem{kinniment} M.~Kinniment et al. Evaluating language-model agents on realistic autonomous tasks. arXiv:2312.11671, 2023.
+\bibitem{poet} R.~Wang, J.~Lehman, J.~Clune, and K.~O. Stanley. Paired open-ended trailblazer (POET): endlessly generating increasingly complex and diverse learning environments and their solutions. arXiv:1901.01753, 2019.
 \end{thebibliography}
 \endgroup
 

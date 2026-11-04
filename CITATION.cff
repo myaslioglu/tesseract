@@ -19,7 +19,7 @@ identifiers:
     description: "All versions (concept DOI); resolves to the newest"
   - type: doi
     value: "10.5281/zenodo.23831807"
-    description: "Version 1.0.0, the version behind the paper"
+    description: "Version 1.0.0, behind the first version of the paper"
 date-released: "2026-11-02"
 license: MIT
 repository-code: "https://github.com/myaslioglu/tesseract-alife"
@@ -33,8 +33,7 @@ abstract: >-
   self-replicating organism. Version 2.0.0 adds a world that deepens: every few generations it asks for one more hop of
   reasoning (k-hop induction). It includes a planned twenty-seed comparison of
   evolution against random survival and against single brains of fixed depth,
-  with every run's data and the analysis scripts. Version 1.0.0 is the version
-  behind the paper.
+  with every run's data and the analysis scripts. Version 1.0.0 is behind the first version of the paper; its second version covers both.
 keywords:
   - artificial life
   - self-replication

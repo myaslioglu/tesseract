@@ -25,7 +25,7 @@ with mutation, and may prey on foreign neighbours. After the original code
 the repairs showed: predation had been impossible by construction, a
 function-preserving morph lets a brain grow a layer without forgetting, and on
 the one-hop task a single brain trained alone learns as fast as the whole
-population (version 1.0.0, the paper). **evolve-2** built a world that
+population (version 1.0.0, the first version of the paper). **evolve-2** built a world that
 deepens, asking for one more hop of reasoning every few generations, where a
 brain of fixed depth stays at chance. **evolve-3** traced why selection lost
 its best brains, changed what survival ranks, and tested evolution against
@@ -69,13 +69,14 @@ along an axis you cannot see from the inside.
 
 > **Versions.** This page describes the current code, version 2.0.0, archived
 > at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
-> The version behind the [paper](paper/tesseract.pdf), 1.0.0, is archived at
+> The [paper](paper/tesseract.pdf), now in its second version, covers both
+> versions. Version 1.0.0, behind the paper's first version, is archived at
 > Zenodo as [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807)
 > (tag [`v1.0.0`](https://github.com/myaslioglu/tesseract-alife/tree/v1.0.0))
 > and kept on the branch
 > [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper).
-> This code's default settings are still the paper's world: seed 7 reproduces
-> the paper's run exactly.
+> This code's default settings are still version 1's world: seed 7 reproduces
+> its run exactly.
 
 How to read this page. Section 2 describes the system as it is now and marks
 what each step added. Section 3 reports the steps in the order they happened.
@@ -106,7 +107,7 @@ organism, writes each child file.
 The brain (`pill.py`) is a causal transformer with hand-written
 backpropagation in NumPy, checked against finite differences (4e-10).
 
-**Induction (version 1).** The paper's task: eight distinct tokens from a
+**Induction (version 1).** Version 1's task: eight distinct tokens from a
 vocabulary of 12, then a repeat of one of them; predict the token that
 followed it. One head has to tag each position with its predecessor and a
 second has to read the tag, so depth is causal here, not decoration
@@ -138,8 +139,7 @@ log k (Sanford et al. 2024).
 **Eras and momentum (added in evolve-2).** `--eras 3,12,15` gives three
 generations of one hop, then twelve of two, then fifteen of three. Each era
 asks only its own depth; memory still replays old questions, marker and all.
-`--momentum 0.9` gives each life SGD with momentum; the paper's learner had
-none.
+`--momentum 0.9` gives each life SGD with momentum; the version-1 learner had none.
 
 ### 2.3 Habitat and energy
 
@@ -210,7 +210,7 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 | step | what it did | pull requests | version |
 |---|---|---|---|
 | v0 | the original code | – | tag `v0` |
-| evolve-1 | repairs, control arms, the paper's five-seed study | [#1](https://github.com/myaslioglu/tesseract-alife/pull/1) to [#4](https://github.com/myaslioglu/tesseract-alife/pull/4) | 1.0.0 (the paper) |
+| evolve-1 | repairs, control arms, the five-seed study of the paper's first version | [#1](https://github.com/myaslioglu/tesseract-alife/pull/1) to [#4](https://github.com/myaslioglu/tesseract-alife/pull/4) | 1.0.0 (paper, first version) |
 | evolve-2 | a world that deepens, five seeds per arm | [#5](https://github.com/myaslioglu/tesseract-alife/pull/5) | 2.0.0 |
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract-alife/pull/6) | 2.0.0 |
 
@@ -237,8 +237,8 @@ rule or clamping a gene ([pull request #1](https://github.com/myaslioglu/tessera
   latter, which is why the old table showed best below mean.
 - `fractal.py` now renders on any system, inside the repository.
 
-The paper ([PDF](paper/tesseract.pdf)) was built on this version
-(pull requests #2 to #4). Neural world: 12 generations, K = 12, 800 SGD steps
+The first version of the paper was built on this version (pull requests #2
+to #4); the current [paper](paper/tesseract.pdf) reports all three steps. Neural world: 12 generations, K = 12, 800 SGD steps
 per life, seeds 7 to 11, three arms (evolve, drift, train). Expression world:
 one 80-generation run with K = 60. It reports three findings.
 
@@ -286,8 +286,7 @@ world that keeps changing what the brains have to be.
 generations (one, two and three hops), with momentum and architecture
 mutation at 30% (section 2.4). Each era asks only its own depth: with one- and
 two-hop questions mixed in every batch, a three-layer brain stays near chance
-on two hops for 8,000 steps (`python3 docs/probes_evolve2.py mix`). With the
-paper's plain SGD one hop took four generations; with momentum it takes one or
+on two hops for 8,000 steps (`python3 docs/probes_evolve2.py mix`). With version 1's plain SGD one hop took four generations; with momentum it takes one or
 none.
 
 <p align="center"><img src="docs/img/evolve2_s8.png" width="560" alt="One of the evolving runs over 30 generations: accuracy at each depth the world asks for, and the share of brains with each number of layers"></p>
@@ -386,7 +385,7 @@ average.*
 | arm | recovered: two hops | recovered: three hops | died out |
 |---|---|---|---|
 | evolve, survival ranks score | 6 of 20 | 7 of 20 | 2 |
-| evolve, survival ranks energy (the paper's rule) | 8 of 20 | 3 of 20 | 2 |
+| evolve, survival ranks energy (version 1's rule) | 8 of 20 | 3 of 20 | 2 |
 | random survival (drift) | 0 of 20 | 0 of 20 | 0 |
 | one brain, 2 layers | 0 of 20 | 0 of 20 | 0 |
 | one brain, 4 layers | 20 of 20 | 9 of 20 | 0 |
@@ -487,7 +486,7 @@ compute budget too small for one lineage. Version 2 took the first.
 
 ### 4.2 Version 2: what the deepening world showed, and what it needs
 
-The paper predicted that evolution should matter where a single learner cannot
+The paper's first version predicted that evolution should matter where a single learner cannot
 get there alone, for example when the task shifts. In a world that deepens, a
 learner whose depth stays too small cannot: the single two-layer brain stayed
 at chance after the first era. There selection mattered, modestly, and a
@@ -659,7 +658,7 @@ python3 spore.py --selftest                         # no dependencies: gradients
 pip install numpy pillow
 python3 world_net.py --gens 30 --eras 3,12,15 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score
                                                     # a world that deepens (about 40 min on one core)
-python3 world_net.py --gens 12 --K 12 --steps 800   # the paper's world: evolve attention (about 6 min)
+python3 world_net.py --gens 12 --K 12 --steps 800   # version 1's world: evolve attention (about 6 min)
 python3 world.py --gens 80 --K 60                   # evolve programs on the boundary
 python3 fractal.py                                  # draw the colony into output/
 ```
@@ -685,7 +684,7 @@ Random survival adds `--control drift` (and no `--rank`), the single brains
 `--control train --layers 2` or `--layers 4`, the energy rule `--rank energy`.
 Run each in its own folder.
 
-### 5.3 Reproduce the paper (version 1.0.0)
+### 5.3 Reproduce version 1.0.0
 
 ```bash
 for s in 7 8 9 10 11; do
@@ -696,40 +695,41 @@ done
 python3 world.py --gens 80 --K 60 && python3 fractal.py
 ```
 
-The records of every run in the paper are in [data/neural/](data/neural/) and
-[data/expression/](data/expression/), and `python3 paper/make_figure.py`
-rebuilds Fig. 1 of the paper and its neural-world numbers from them. Each new
+The records of every version-1 run are in [data/neural/](data/neural/) and
+[data/expression/](data/expression/). `python3 paper/make_figure.py` rebuilds
+the paper's three figures from `data/`, and the neural-world numbers of
+version 1. Each new
 run writes `net_world*.jsonl` (one record per generation) and a
 `net_report*.md` table. A seed fixes every random draw in the neural world,
 though floating-point differences between machines can still nudge a run. The
 expression world is not seeded. The same commands run on
 [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper),
-with the code exactly as the paper used it. [docs/WORLD.md](docs/WORLD.md) has
+with the code exactly as the paper's first version used it. [docs/WORLD.md](docs/WORLD.md) has
 the expression world in full.
 
 ## 6. Versions and citation
 
 - **`v0`** (tag): the original code. What evolve-1 changed, and why, is in
   [pull request #1](https://github.com/myaslioglu/tesseract-alife/pull/1).
-- **`v1.0.0`** (tag and release): the version behind the paper, archived at
+- **`v1.0.0`** (tag and release): the version behind the paper's first version, archived at
   Zenodo as [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807).
   The branch
   [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper)
-  keeps it as it stood when the paper went out: the same code, with the DOI
+  keeps it as it stood when the paper's first version went out: the same code, with the DOI
   written into the README, the paper and CITATION.cff and the name in LICENSE
   corrected.
 - **`v2.0.0`** (tag and release; this page): the world that deepens, archived
   at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
   It comes from [pull request #5](https://github.com/myaslioglu/tesseract-alife/pull/5)
   (evolve-2) and [pull request #6](https://github.com/myaslioglu/tesseract-alife/pull/6)
-  (evolve-3). Every new flag defaults to the paper's world.
+  (evolve-3). Every new flag defaults to version 1's world.
 
 If you use this code, please cite the software. Zenodo gives each version its
 own DOI, and a concept DOI,
 [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806), that
 stands for every version and resolves to the newest.
 
-- The paper's results: version 1.0.0,
+- Version 1 (the paper's first version): version 1.0.0,
   [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807).
 - The world that deepens: version 2.0.0,
   [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
@@ -757,7 +757,10 @@ which names version 2.0.0.
 }
 ```
 
-The paper is in [paper/](paper/) ([PDF](paper/tesseract.pdf)). MIT licensed.
+The paper is in [paper/](paper/) ([PDF](paper/tesseract.pdf)). Its second
+version (November 2026) reports all three steps; its first version is on
+[`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper).
+MIT licensed.
 
 ## References
 
