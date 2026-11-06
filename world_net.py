@@ -23,6 +23,9 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
+       python3 world_net.py --reserve          # a survival instinct: hold back energy (the
+                                               # gene "hold"), persist yourself unmutated into
+                                               # the next generation instead of only spawning
 """
 import base64
 import io
@@ -58,6 +61,9 @@ MAX_HOPS = pill.MAXHOPS   # deepest era in a hop schedule; accuracy is logged at
 MOMENTUM = 0.0     # SGD momentum inside a life (--momentum); 0 is the paper's learner
 RANK = "energy"    # what survival ranks (--rank): energy (the paper), gain (this life's
                    # net gain, without inherited wealth), score (this life's points only)
+RESERVE = False    # --reserve: a survivor may hold back a fraction of its energy (the gene
+                   # "hold") and persist itself, unmutated, into the next generation instead
+                   # of spending everything on mutated children. Survival against search.
 RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
          "score": lambda r: (-r["pts"], -r["energy"])}
@@ -247,6 +253,8 @@ def mutate(g, rng):
     g["eff"] = round(float(np.clip(g["eff"] * np.exp(rng.normal(0, 0.07)), 0.02, 8.0)), 4)
     g["brood"] = int(max(1, min(3, g["brood"] + rng.choice([0, 0, 0, 1, -1]))))
     g["diet"] = round(float(np.clip(g["diet"] + rng.normal(0, 0.07), 0.0, 1.0)), 3)
+    if RESERVE:                                     # gated: no new draw when the flag is off
+        g["hold"] = round(float(np.clip(g.get("hold", 0.0) + rng.normal(0, 0.05), 0.0, 0.9)), 3)
     step = 0.004 if rng.random() > 0.08 else 0.05
     g["cr"] = round(g["cr"] + rng.normal(0, step), 7)
     g["ci"] = round(g["ci"] + rng.normal(0, step), 7)
@@ -346,7 +354,7 @@ def live(g, rng, text, steps, vocab, hops=0):
 
 
 def main():
-    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK
+    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK, RESERVE
     gens, K, pop0, steps, seed, control = 25, 12, 10, 800, 7, None
     eras, layers0 = [], None
     text = None
@@ -358,6 +366,8 @@ def main():
         RANK = sys.argv[sys.argv.index("--rank") + 1]
         if RANK not in RANKS:
             sys.exit("--rank is one of: %s" % ", ".join(RANKS))
+    if "--reserve" in sys.argv:           # a survival instinct: hold back energy, persist self
+        RESERVE = True
     if "--momentum" in sys.argv:
         MOMENTUM = float(sys.argv[sys.argv.index("--momentum") + 1])
     if "--arch-mu" in sys.argv:
@@ -408,6 +418,8 @@ def main():
     root = dict(SEED)
     if layers0:
         root["arch"] = dict(SEED["arch"], layers=layers0)
+    if RESERVE:
+        root["hold"] = 0.0                # the founder hoards nothing; selection may change it
     root["weights"] = encode_weights(
         pill.init_params(root["arch"], rng, vocab, seqlen_for(1 if eras else 0)))
     (cur / "n000-root.json").write_text(json.dumps(root), encoding="utf-8")
@@ -422,6 +434,7 @@ def main():
     CONFIG.write_text(json.dumps({
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
+        "reserve": RESERVE,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
         "net": text is not None}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
@@ -493,25 +506,36 @@ def main():
             survivors = [r for r in rows if r["energy"] >= COST][:n_surv]
         for r in rows:
             g = r["g"]
-            orgs.write(json.dumps({
+            rec_o = {
                 "gen": gen, "id": g["id"], "parent": g["parent"], "lineage": g["lineage"][-4:],
                 "d": g["arch"]["d"], "mlp": g["arch"]["mlp"], "layers": g["arch"]["layers"],
                 "lr": round(g["arch"]["lr"], 4), "acc": round(r["acc"], 3),
                 "acc_by_hop": [round(a, 3) for a in r["by_hop"]], "ret": round(r["ret"], 3),
                 "energy": r["energy"], "inherited": r["inherited"], "fert": r["fert"],
                 "gain": r["gain"], "pts": r["pts"], "eff": g["eff"], "brood": g["brood"], "diet": g["diet"],
-                "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors)}) + "\n")
+                "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors)}
+            if RESERVE:
+                rec_o["hold"] = round(g.get("hold", 0.0), 3)
+            orgs.write(json.dumps(rec_o) + "\n")
         orgs.flush()
         for r in [x for x in rows if x not in survivors]:
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
 
         nxt = POP / ("gen%03d" % (gen + 1))
         nxt.mkdir(exist_ok=True)
-        born = 0
+        born = renewed = 0
         for r in survivors:
-            kids = 1 if control == "train" else r["g"]["brood"]
+            g = r["g"]
+            kids = 1 if control == "train" else g["brood"]
+            pool = r["energy"]
+            if RESERVE and control != "train":
+                held = round(g.get("hold", 0.0) * r["energy"])
+                if held >= COST:                    # enough held back to live another generation
+                    write_child(g, held, nxt, rng, mutant=False)   # the same individual persists
+                    renewed += 1
+                    pool = r["energy"] - held
             for _ in range(kids):
-                write_child(r["g"], max(2, r["energy"] // (1 + kids)), nxt, rng,
+                write_child(g, max(2, pool // (1 + kids)), nxt, rng,
                             mutant=control != "train")
                 born += 1
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
@@ -536,6 +560,9 @@ def main():
                "two_plus": sum(1 for L in layers if L >= 2),
                "mean_eff": round(sum(r["g"]["eff"] for r in rows) / len(rows), 3),
                "fittest_arch": fittest["g"]["arch"]}
+        if RESERVE:
+            rec["mean_hold"] = round(sum(r["g"].get("hold", 0.0) for r in rows) / len(rows), 3)
+            rec["renewed"] = renewed
         hist.append(rec)
         log.write(json.dumps(rec) + "\n")
         log.flush()
