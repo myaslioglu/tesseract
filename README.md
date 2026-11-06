@@ -204,6 +204,12 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 - no sockets in organism code; only the environment may fetch a corpus
 - a child that mutates into nonsense dies instead of running
 
+For a second cage around the whole simulation, [docker/](docker/) runs it in a
+locked-down container: no network, a non-root user, a read-only image, an
+ephemeral RAM workspace, and capped processes, memory and CPU
+([docker/README.md](docker/README.md)). It is defence in depth — it narrows what
+the process can touch, not what the organisms do.
+
 ## 3. Development, in order
 
 **Table 1.** The steps, from the original code to version 2.0.0.
