@@ -53,6 +53,22 @@ starts = [g for g in range(G) if g == 0 or hops[g] != hops[g - 1]]
 eras = list(zip(starts, starts[1:] + [G]))          # [(0, 3), (3, 15), (15, 30)] for --eras 3,12,15
 TWO, THREE = 1, 2                                    # era indices: two hops, three hops
 
+# A log that ends early is an extinction only if its last generation left no survivor and no child.
+# Anything else is a failed run (killed or crashed); it must be rerun with the same seed first.
+failed = [(arm, s) for arm, rs in runs.items() for s, r in rs.items()
+          if len(r) < G and not (r[-1]["surv"] == 0 and r[-1]["born"] == 0)]
+if failed:
+    raise SystemExit("runs that ended early without dying out (failed; rerun them first): %s" % failed)
+
+
+def lived_outside(os_):
+    """For each organism record, whether it lived that generation on outside ground: iff it was born
+    outside, i.e. its parent's record one generation earlier shows side 1. A crosser is logged with
+    side 1 in the generation it crossed, but it lived that generation inside (capped fertility)."""
+    by = {(o["gen"], o["id"]): o for o in os_}
+    return {(o["gen"], o["id"]): bool((p := by.get((o["gen"] - 1, o["parent"]))) and p.get("side"))
+            for o in os_}
+
 
 def recovered(r, era):
     g0, g1 = eras[era]
@@ -139,7 +155,8 @@ for arm in ("C", "R", "F"):
             last = [o for o in os_ if o["gen"] == len(r) - 1] if os_ else []
             extra = ""
             if last and "side" in last[0]:
-                extra = " | outside %d of %d" % (sum(o["side"] for o in last), len(last))
+                lo = lived_outside(os_)
+                extra = " | lived outside %d of %d" % (sum(lo[(o["gen"], o["id"])] for o in last), len(last))
             print("  %s seed %d died at generation %d (accuracy then %.2f; fertility %s%s)"
                   % (arm, s, len(r), r[-1]["mean_acc"],
                      " ".join("%.2f" % f for f in sorted({o["fert"] for o in last})) or "not logged", extra))
@@ -182,8 +199,11 @@ for arm, gene, key in (("R", "hold", "mean_hold"), ("F", "push", "mean_push")):
               % (gene, np.mean(finals), np.mean([v > nh[G - 1] for v in finals])))
 
 if orgs["R"]:
-    print("  R renewals per era (all runs):", [sum(r[g].get("renewed", 0) for r in R.values() for g in range(g0, min(g1, len(r))))
-                                             for g0, g1 in eras])
+    # counted in the era in which the renewed individual lives (one generation after the decision;
+    # a renewal decided in the last generation never lives and is not counted)
+    print("  R renewed individuals living in each era (all runs):",
+          [sum(1 for os_ in orgs["R"].values() for o in os_ if o.get("renew") and g0 <= o["gen"] < g1)
+           for g0, g1 in eras])
     held = solv = chain = 0
     for s, os_ in orgs["R"].items():
         by_id = {(o["gen"], o["id"]): o for o in os_}
@@ -203,14 +223,18 @@ if orgs["R"]:
 if orgs["F"]:
     print("  F crossings per era (all runs):", [sum(r[g].get("crossed", 0) for r in F.values() for g in range(g0, min(g1, len(r))))
                                               for g0, g1 in eras])
+    lived = {s: lived_outside(os_) for s, os_ in orgs["F"].items()}
     for i, (g0, g1) in enumerate(eras):
-        rows = [o for os_ in orgs["F"].values() for o in os_ if g0 <= o["gen"] < g1]
-        out = [o for o in rows if o.get("side")]
-        ins = [o for o in rows if not o.get("side")]
+        rows = [(s, o) for s, os_ in orgs["F"].items() for o in os_ if g0 <= o["gen"] < g1]
+        out = [o for s, o in rows if lived[s][(o["gen"], o["id"])]]
+        ins = [o for s, o in rows if not lived[s][(o["gen"], o["id"])]]
+        crs = [o for o in ins if o.get("side")]          # crossed this generation (lived it inside)
         if rows:
-            print("  F era %d: share outside %.2f | accuracy outside %s, inside %s"
+            print("  F era %d: share that lived outside %.2f | accuracy outside %s, inside %s"
+                  " | crossers %d (accuracy %s; >= 0.80 by the gate)"
                   % (i + 1, len(out) / len(rows), "%.2f" % np.mean([o["acc"] for o in out]) if out else "-",
-                     "%.2f" % np.mean([o["acc"] for o in ins]) if ins else "-"))
+                     "%.2f" % np.mean([o["acc"] for o in ins]) if ins else "-", len(crs),
+                     "%.2f" % np.mean([o["acc"] for o in crs]) if crs else "-"))
 
 import matplotlib                                     # noqa: E402
 matplotlib.use("Agg")
@@ -237,12 +261,13 @@ for ax, arm, gene in ((a2, "R", "hold"), (a3, "F", "push")):
         ax.legend(frameon=False, fontsize=6.5)
     ax.set_ylabel("mean %s" % gene)
 if orgs["F"]:
+    lived = {s: lived_outside(os_) for s, os_ in orgs["F"].items()}
     share = []
     for t in range(G):
-        rows = [o for os_ in orgs["F"].values() for o in os_ if o["gen"] == t]
-        share.append(np.mean([bool(o.get("side")) for o in rows]) if rows else np.nan)
+        rows = [lived[s][(o["gen"], o["id"])] for s, os_ in orgs["F"].items() for o in os_ if o["gen"] == t]
+        share.append(np.mean(rows) if rows else np.nan)
     a4.plot(g, share, "-", color=style["F"][0], lw=1.3)
-a4.set_ylabel("share outside the frontier (F)")
+a4.set_ylabel("share living outside (F)")
 a4.set_ylim(0, 1)
 for ax in (a1, a2, a3, a4):
     for s in starts[1:]:

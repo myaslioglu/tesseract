@@ -74,15 +74,20 @@ Every arm runs evolve-3's evolve-arm settings: `--gens 30 --K 12 --steps 800
 | F | `--frontier` | new, `data/survival/frontier-s*` |
 
 C is reused because `world_net.py` and `pill.py` did not change between the
-code it ran (commit 0d72f5c) and this code with no flag (checked by `git diff`
-and by the parity anchor above). Not run here: both flags together, and arms
+code it ran (commit 0d72f5c) and the paper state (c67035c), by `git diff`. Every
+later change to `world_net.py` adds code that runs only under `--reserve` or
+`--frontier`; with no flag the logs are identical, checked at each commit and by
+the parity anchor above. The anchor ran with one BLAS thread, as the study does;
+how many threads C's runs used was not recorded. Not run here: both flags together, and arms
 that would separate the frontier's cap from its crossing.
 
 Definitions, as in evolve-3. A run *recovers* from a step when its population's
 mean accuracy on the era's task reaches 0.9 at some generation of that era.
 *Last-3 accuracy* is the mean over the era's last three generations. A
 population that dies out has not recovered in any era it did not reach 0.9 in,
-and its accuracy after extinction counts as 0.
+and its accuracy after extinction counts as 0. A log that ends early counts as an extinction
+only if its last generation left no survivor and no child; any other early end
+is a failed run, rerun with the same seed before the analysis.
 
 ### Primary test
 
@@ -110,19 +115,28 @@ these tests measure the two together.
 
 Recovery counts at each step and extinction counts (with Fisher p-values for
 orientation only); when and on what ground populations died out; brain lives
-per run (renewals add brains, so R may spend more compute); the mean of `hold`
-and `push` over generations against what mutation alone would produce (one
-lineage, no selection; an approximation, since the populations are small and
-coalesce fast); renewals per era, how often the renewed individual was a solver
-(≥ 0.95) and how often it renewed again; crossings per era, the share outside,
-and accuracy outside against inside.
+per run (renewals add brains, so R may spend more compute); the mean of `hold` and `push` over generations against what
+mutation alone would produce (one lineage, no selection). That reference is
+approximate and conservative: its 95% band is for one lineage, wider than for
+the mean of a population, and a renewed individual skips a mutation, so under R
+the gene drifts slightly less than the reference assumes. Renewals per era are
+counted in the era in which the renewed individual lives (the generation after
+the decision; a renewal decided in the last generation never lives), with how
+often it was a solver (≥ 0.95) when it held back and how often it renewed
+again. For the frontier, an organism *lived outside* in a generation if and only
+if it was born outside (its parent was outside): one that crosses is logged with
+its new side in the generation it crossed, but it lived that generation inside,
+on capped ground. Crossers are reported separately; crossings per era, the share
+living outside, and accuracy outside against inside.
 
 ### Power
 
 C's last-3 accuracy at three hops is bimodal (mean 0.49, standard deviation
 0.37). With 20 runs per arm, the primary test detects a shift of 0.1 with
-probability about 0.13, 0.2 with about 0.32, and 0.3 with about 0.49
-(resampled from C). This study can see only large effects. A result that is
+probability about 0.12, 0.2 with about 0.28, and 0.3 with about 0.56
+(simulation: 20 runs per arm drawn with replacement from C's values, the shift
+added to one arm and clipped to [0, 1], two-sided permutation test with 2,000
+splits, 1,000 trials per shift). This study can see only large effects. A result that is
 not significant means no large effect was found, not that there is none. No
 seeds will be added to this test after the fact.
 
@@ -135,10 +149,11 @@ as a deviation, with the reason.
 
 Four runs at a time (the machine has four cores), queued R7, F7, R8, F8, … so
 both arms advance together; about 9 to 10 hours in all. Each run has its own
-directory; its logs and settings are copied to `data/survival/`. While the
-runs go, only exit statuses are read. Finished logs may be pushed to the
-working branch as a backup without being opened. The analysis script runs once,
-after all 40 runs have finished.
+directory; its logs and settings are copied to `data/survival/`. While the runs go, only exit statuses are read; a run that exits with an error, or ends
+early without dying out, is rerun with the same seed. Finished logs may be pushed to the
+working branch as a backup without being opened. The analysis script runs once, after all 40 runs have finished. Before the first run the plan
+and script were reviewed independently; the changes that review led to are in a
+second commit, also made before any run.
 
 ## Limits known in advance
 
@@ -148,4 +163,7 @@ after all 40 runs have finished.
 - F bundles a poorer inside with a chance to escape it.
 - Both genes start at 0 and are clipped there, so they drift upward without
   selection; the neutral reference used to judge this is approximate.
+- Organism ids have four hex digits per generation; a collision (about 0.6
+  expected over the study) merges two records. It is old behaviour and the same
+  in every arm.
 - One task family, populations of twelve, thirty generations.
