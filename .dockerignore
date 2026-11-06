@@ -1,0 +1,20 @@
+# The image carries only the code the world needs. Data, docs, the paper, git
+# history and any local run output stay out of the build context.
+.git
+.github
+data
+docs
+paper
+output
+spores
+pop
+dead
+net_pop*
+net_dead*
+*.jsonl
+corpus.txt
+positions.jsonl
+report.md
+net_report*.md
+**/__pycache__
+*.pyc
