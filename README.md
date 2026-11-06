@@ -600,6 +600,13 @@ populations did not escape catastrophic interference (McCloskey and Cohen
 - Larger populations and slower eras, which give selection more to choose
   from.
 
+Two of these axes are now flags to experiment with, both off by default and
+both expressing a survival drive inside the world's rules: `--reserve` lets an
+organism hold back energy and persist itself unmutated into the next generation
+(survival against search), and `--frontier` adds a capability-gated frontier —
+scarce ground inside, rich ground outside, crossed only by a brain that gets
+good enough. See [docs/SURVIVAL.md](docs/SURVIVAL.md).
+
 ### 4.3 What the organisms could be used for
 
 **A laboratory for evolving learners.** Does selection add anything to

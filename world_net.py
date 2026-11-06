@@ -26,6 +26,9 @@ Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --reserve          # a survival instinct: hold back energy (the
                                                # gene "hold"), persist yourself unmutated into
                                                # the next generation instead of only spawning
+       python3 world_net.py --frontier         # a range-expansion frontier: scarce ground inside,
+                                               # rich ground outside; a brain that is smart enough
+                                               # (gene "push") may cross and reap the richer ground
 """
 import base64
 import io
@@ -51,6 +54,11 @@ UPKEEP = 6.0
 EFF_EXP = 0.5
 HUNT_COST = 4
 HUNT_SHARE = 0.45
+FR_CAP = 1.0       # --frontier, inside: fertility is capped here (scarce ground)
+FR_BONUS = 1.6     # --frontier, outside: fertility multiplied by this (rich ground)
+FR_TOLL = 4        # --frontier: energy paid to cross
+FR_GATE = 0.80     # --frontier: a crosser must reach this held-out accuracy ("smart enough")
+FR_TRY = 1         # --frontier: energy spent on a failed attempt (so push is not free)
 MAXITER_0 = 60
 MAXITER_STEP = 3
 KIN_DEPTH = 2      # kin = share a parent or grandparent; the whole tree is one family
@@ -64,6 +72,10 @@ RANK = "energy"    # what survival ranks (--rank): energy (the paper), gain (thi
 RESERVE = False    # --reserve: a survivor may hold back a fraction of its energy (the gene
                    # "hold") and persist itself, unmutated, into the next generation instead
                    # of spending everything on mutated children. Survival against search.
+FRONTIER = False   # --frontier: organisms start "inside" a confined region of scarce ground
+                   # (fertility capped at FR_CAP). A brain that reaches FR_GATE accuracy may
+                   # cross (gene "push", field "side") to the "outside", where ground is rich
+                   # (fertility times FR_BONUS). Capability-gated dispersal; purely in-world.
 RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
          "score": lambda r: (-r["pts"], -r["energy"])}
@@ -255,6 +267,8 @@ def mutate(g, rng):
     g["diet"] = round(float(np.clip(g["diet"] + rng.normal(0, 0.07), 0.0, 1.0)), 3)
     if RESERVE:                                     # gated: no new draw when the flag is off
         g["hold"] = round(float(np.clip(g.get("hold", 0.0) + rng.normal(0, 0.05), 0.0, 0.9)), 3)
+    if FRONTIER:                                    # gated: no new draw when the flag is off
+        g["push"] = round(float(np.clip(g.get("push", 0.0) + rng.normal(0, 0.05), 0.0, 1.0)), 3)
     step = 0.004 if rng.random() > 0.08 else 0.05
     g["cr"] = round(g["cr"] + rng.normal(0, step), 7)
     g["ci"] = round(g["ci"] + rng.normal(0, step), 7)
@@ -354,7 +368,7 @@ def live(g, rng, text, steps, vocab, hops=0):
 
 
 def main():
-    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK, RESERVE
+    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK, RESERVE, FRONTIER
     gens, K, pop0, steps, seed, control = 25, 12, 10, 800, 7, None
     eras, layers0 = [], None
     text = None
@@ -368,6 +382,8 @@ def main():
             sys.exit("--rank is one of: %s" % ", ".join(RANKS))
     if "--reserve" in sys.argv:           # a survival instinct: hold back energy, persist self
         RESERVE = True
+    if "--frontier" in sys.argv:          # a frontier: scarce ground inside, rich ground outside
+        FRONTIER = True
     if "--momentum" in sys.argv:
         MOMENTUM = float(sys.argv[sys.argv.index("--momentum") + 1])
     if "--arch-mu" in sys.argv:
@@ -420,6 +436,9 @@ def main():
         root["arch"] = dict(SEED["arch"], layers=layers0)
     if RESERVE:
         root["hold"] = 0.0                # the founder hoards nothing; selection may change it
+    if FRONTIER:
+        root["push"] = 0.0                # the founder never tries the frontier; it starts inside
+        root["side"] = 0
     root["weights"] = encode_weights(
         pill.init_params(root["arch"], rng, vocab, seqlen_for(1 if eras else 0)))
     (cur / "n000-root.json").write_text(json.dumps(root), encoding="utf-8")
@@ -434,7 +453,7 @@ def main():
     CONFIG.write_text(json.dumps({
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
-        "reserve": RESERVE,
+        "reserve": RESERVE, "frontier": FRONTIER,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
         "net": text is not None}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
@@ -480,11 +499,14 @@ def main():
             hunts += 1
 
         rows = []
+        crossed = 0
         for f in files:
             g = gmap[f]
             g, acc, ret, by_hop = live(g, rng, text, steps, vocab, hops)
             gmap[f] = g
             fert = fertility(g["cr"], g["ci"], maxiter)
+            if FRONTIER:                    # scarce ground inside the frontier, rich outside
+                fert = round(fert * FR_BONUS, 4) if g.get("side", 0) else min(fert, FR_CAP)
             pts = round(acc * 24) + round(ret * 4)
             if f in hunted:
                 pts = round(pts * 0.6)          # hunting costs foraging time
@@ -494,6 +516,17 @@ def main():
                          "energy": energy[f] + round(gain) - round(cost),
                          "inherited": energy[f], "fert": fert, "gain": round(gain) - round(cost),
                          "pts": pts})
+            # the frontier: an inside brain may try to cross; only a smart enough one, with the
+            # toll in hand, gets through. The rich ground pays from its next scoring on.
+            if (FRONTIER and control != "train" and g.get("side", 0) == 0
+                    and rng.random() < g.get("push", 0.0)):     # gated: no draw when off
+                r = rows[-1]
+                if acc >= FR_GATE and r["energy"] > FR_TOLL:
+                    g["side"] = 1                   # crossed: pays the toll, outside from now on
+                    r["energy"] -= FR_TOLL
+                    crossed += 1
+                else:
+                    r["energy"] = max(0, r["energy"] - FR_TRY)   # tried, not smart or rich enough
 
         rows.sort(key=RANKS[RANK])
         mean_brood = sum(r["g"]["brood"] for r in rows) / len(rows)
@@ -516,6 +549,9 @@ def main():
                 "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors)}
             if RESERVE:
                 rec_o["hold"] = round(g.get("hold", 0.0), 3)
+            if FRONTIER:
+                rec_o["push"] = round(g.get("push", 0.0), 3)
+                rec_o["side"] = g.get("side", 0)
             orgs.write(json.dumps(rec_o) + "\n")
         orgs.flush()
         for r in [x for x in rows if x not in survivors]:
@@ -563,6 +599,10 @@ def main():
         if RESERVE:
             rec["mean_hold"] = round(sum(r["g"].get("hold", 0.0) for r in rows) / len(rows), 3)
             rec["renewed"] = renewed
+        if FRONTIER:
+            rec["mean_push"] = round(sum(r["g"].get("push", 0.0) for r in rows) / len(rows), 3)
+            rec["outside"] = sum(1 for r in rows if r["g"].get("side", 0))
+            rec["crossed"] = crossed
         hist.append(rec)
         log.write(json.dumps(rec) + "\n")
         log.flush()
