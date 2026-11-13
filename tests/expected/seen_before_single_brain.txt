@@ -1,0 +1,13 @@
+brains of the two-hop era that did not hunt and whose parent had not solved two hops:
+how many ended their own life solving it, by depth
+  the evolving population      3 layers 15 of  609 | 4 or more  8 of 118
+  the energy rule (15 runs)    3 layers  6 of  276 | 4 or more 20 of  94
+  random survival              3 layers  5 of  570 | 4 or more 13 of 183
+  the three together           3 layers 26 of 1455 (1.8%) | 4 or more 41 of 395 (10.4%)
+
+lives of the two- and three-hop eras whose parent had solved the same task (hunters included):
+how many ended solving it again
+  the evolving population      780 of 858 (91%)
+  the energy rule (15 runs)    567 of 607 (93%)
+  random survival               57 of  66 (86%)
+  one brain born with 4 layers 247 of 247 (100%)

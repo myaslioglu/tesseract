@@ -6,6 +6,10 @@ copy, in a folder of its own, so the figures kept in the repository are not
 redrawn. tests/expected/ holds what each printed when the README, the notes in
 docs/ and the paper were last checked against it: a change there means the
 data or the analysis changed, and the write-ups with them.
+
+docs/seen_before_single_brain.py is checked the same way: it prints the two
+counts from evolve-3's logs that the single-brain study's plan cites, and
+draws nothing.
 """
 import importlib.util
 import os
@@ -20,7 +24,8 @@ EXPECTED = REPO / "tests" / "expected"
 SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8.png"],
            "docs/make_evolve3.py": ["docs/img/evolve3.png"],
            "paper/make_figure.py": ["paper/fig_arms.pdf", "paper/fig_hops.pdf", "paper/fig_evolve3.pdf",
-                                    "docs/img/arms.png"]}
+                                    "docs/img/arms.png"],
+           "docs/seen_before_single_brain.py": []}
 CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
 
 
@@ -45,7 +50,7 @@ class WriteUps(unittest.TestCase):
         copy = self.dir / script
         copy.write_text((REPO / script).read_text(encoding="utf-8"), encoding="utf-8")
         done = run(copy, cwd=self.dir)
-        if CAN_DRAW:
+        if CAN_DRAW or not SCRIPTS[script]:
             self.assertEqual(done.returncode, 0, done.stderr)
             for figure in SCRIPTS[script]:
                 self.assertTrue((self.dir / figure).exists(), "%s did not draw %s" % (script, figure))

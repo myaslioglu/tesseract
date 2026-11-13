@@ -736,7 +736,8 @@ timeout) and the neural world's rules and flags. It runs eleven small neural
 worlds and compares every organism with the records in `tests/golden/`: nine
 made with the code of version 2.0.0, and two for the single-brain controls
 `grow` and `line`, made when those were added. It reruns the three analysis
-scripts against the numbers kept in `tests/expected/`. The second command
+scripts, and the script behind two counts that the single-brain study's plan
+cites, against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. Both run on every pull request
 (`.github/workflows/tests.yml`). Records are compared exactly, except that a

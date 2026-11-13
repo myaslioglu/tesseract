@@ -2,18 +2,26 @@
 """Run the single-brain study (docs/SINGLE_BRAIN_STUDY.md): nine arms, seeds 7 to 26.
 
     python3 docs/run_single_brain.py            # four runs at a time; safe to start again
-    python3 docs/run_single_brain.py --backup   # also commit and push each finished run's logs, unopened
+    python3 docs/run_single_brain.py --backup   # also commit each finished run's logs, unopened, and push
 
 It refuses to start unless the plan, the planned analysis, this script and the
 two programs are committed as they stand: the plan comes before the runs.
 
 Each run goes in a folder of its own, runs/single_brain/<arm>-s<seed> (not kept
-in git), with one BLAS thread. When it exits 0 its logs and settings are
-copied, unopened, to data/single_brain/. A run that exits with an error is run
-again with the same seed, up to three times. Only exit statuses are read; they
-are noted in runs/single_brain/status.jsonl. A run whose logs are already in
-data/single_brain/ is skipped, so a batch cut short is resumed by starting
+in git), with one BLAS thread. When it exits 0 its settings and logs are
+copied, unopened, to data/single_brain/, the generation log last and in one
+move, so that a run whose generation log is there is a run kept whole. A run
+that exits with an error is run again with the same seed, up to three times;
+one that fails three times stops the study (the batch ends without its
+"done" mark) until the cause is found. Only exit statuses are read; they are
+noted in runs/single_brain/status.jsonl. A run whose generation log is already
+in data/single_brain/ is skipped, so a batch cut short is resumed by starting
 this again: unfinished runs start from scratch with the same seed.
+
+With --backup every finished run is committed at once and the commits are
+pushed at most every fifteen minutes and when the batch ends. A backup commit
+holds logs only and is marked [skip ci]: the tests have nothing new to check
+in it.
 """
 import json
 import os
@@ -45,7 +53,9 @@ SEEDS = range(7, 27)
 JOBS = [(arm, seed) for seed in SEEDS for arm in ARMS]          # every arm advances together
 ONE_THREAD = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 BACKUP = "--backup" in sys.argv
+PUSH_EVERY = 15 * 60                                    # seconds between two pushes of backups
 lock = threading.Lock()
+pushed_at = [0.0]
 
 
 def git(*args):
@@ -57,31 +67,39 @@ def note(**fields):
         fh.write(json.dumps(dict(fields, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))) + "\n")
 
 
+def push():
+    """Push the backup commits; the exit status of the last of up to five tries."""
+    for wait in (0, 2, 4, 8, 16):
+        time.sleep(wait)
+        done = git("push", "-q", "origin", "HEAD")
+        if done.returncode == 0:
+            break
+    pushed_at[0] = time.time()
+    return done.returncode
+
+
 def keep(name):
-    """Copy a finished run's logs and settings to data/single_brain/, unopened; with --backup, commit and push."""
+    """Copy a finished run's logs and settings to data/single_brain/, unopened; with --backup, commit (and push)."""
     kept = []
     with lock:
-        for made in (RUNS / name).glob("net_*"):
-            for prefix, suffix in (("net_world", ".jsonl"), ("net_organisms", ".organisms.jsonl"),
-                                   ("net_config", ".config.json")):
-                if made.is_file() and made.name.startswith(prefix):
-                    shutil.copy(made, DATA / (name + suffix))
-                    kept.append("data/single_brain/" + name + suffix)
+        for prefix, suffix in (("net_config", ".config.json"), ("net_organisms", ".organisms.jsonl"),
+                               ("net_world", ".jsonl")):                    # the generation log last
+            made = [p for p in (RUNS / name).glob(prefix + "*") if p.is_file()]
+            if len(made) != 1:
+                return len(kept), "no single %s file" % prefix, None
+            shutil.copy(made[0], DATA / (name + suffix + ".part"))
+            os.replace(DATA / (name + suffix + ".part"), DATA / (name + suffix))
+            kept.append("data/single_brain/" + name + suffix)
         if not BACKUP:
             return len(kept), None, None
         git("add", *kept)
         have = len(list(DATA.glob("*-s*.config.json")))
         done = git("commit", "-q", "-m",
-                   "Single-brain study: backup of a finished run's logs (not analysed)\n\n"
+                   "Single-brain study: backup of a finished run's logs (not analysed) [skip ci]\n\n"
                    "%s finished (exit 0); %d of %d runs are now in data/single_brain/. Copied\n"
                    "without analysis.%s" % (name, have, len(JOBS), os.environ.get("COMMIT_TRAILER", "")))
-        pushed = None
-        for wait in (0, 2, 4, 8, 16):
-            time.sleep(wait)
-            pushed = git("push", "-q", "origin", "HEAD")
-            if pushed.returncode == 0:
-                break
-        return len(kept), done.returncode, pushed.returncode
+        pushed = push() if time.time() - pushed_at[0] >= PUSH_EVERY else None
+        return len(kept), done.returncode, pushed
 
 
 def job(arm, seed):
@@ -117,5 +135,11 @@ if __name__ == "__main__":
     note(batch="started", commit=git("rev-parse", "HEAD").stdout.strip(), to_run=len(todo), of=len(JOBS))
     with ThreadPoolExecutor(4) as pool:                # four at a time
         list(pool.map(lambda j: job(*j), todo))
-    note(batch="finished")
+    left = [j for j in JOBS if not (DATA / ("%s-s%d.jsonl" % j)).exists()]
+    pushed = push() if BACKUP else None
+    note(batch="finished", not_kept=["%s-s%d" % j for j in left], push_exit=pushed)
+    if left:
+        sys.exit("%d runs are not kept; the study waits until the cause is found" % len(left))
+    if pushed:
+        sys.exit("every run is kept, but the last backups could not be pushed")
     (RUNS / "batch.done").write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
