@@ -7,7 +7,5 @@
  "train4": ["--gens", "6", "--steps", "30", "--seed", "7", "--eras", "2,2,2", "--momentum", "0.9", "--control", "train", "--layers", "4"],
  "learn":  ["--gens", "3", "--steps", "400", "--seed", "7", "--eras", "3", "--momentum", "0.9", "--control", "train"],
  "hunt":   ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "34", "--kin", "0", "--foreign", "0.0", "--arch-mu", "0.5", "--control", "drift"],
- "clone":  ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "36", "--kin", "0", "--foreign", "5.0", "--arch-mu", "0.0", "--control", "drift"],
- "grow":   ["--gens", "8", "--steps", "15", "--seed", "5", "--eras", "3,5", "--momentum", "0.9", "--max-layers", "5", "--control", "grow", "--patience", "1"],
- "line":   ["--gens", "6", "--steps", "15", "--seed", "5", "--eras", "2,4", "--momentum", "0.9", "--arch-mu", "0.5", "--max-layers", "6", "--layers", "3", "--control", "line"]
+ "clone":  ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "36", "--kin", "0", "--foreign", "5.0", "--arch-mu", "0.0", "--control", "drift"]
 }

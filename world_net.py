@@ -23,8 +23,6 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
-       python3 world_net.py --control grow     # one brain that adds a layer when it stops improving
-       python3 world_net.py --control line     # one lineage: each life a mutated child, no selection
        python3 world_net.py --seed 8 --out runs/s8    # a folder per run: several can run at once
        python3 world_net.py --help             # every flag
 """
@@ -65,9 +63,6 @@ MAX_HOPS = pill.MAXHOPS   # deepest era in a hop schedule; accuracy is logged at
 MOMENTUM = 0.0     # SGD momentum inside a life (--momentum); 0 is the paper's learner
 RANK = "energy"    # what survival ranks (--rank): energy (the paper), gain (this life's
                    # net gain, without inherited wealth), score (this life's points only)
-SINGLE = ("train", "grow", "line")   # --control: one brain at a time, never culled, never hunted
-GROW_GAIN = 0.05   # --control grow: a life is progress if it beats its era's best accuracy by more than this
-SOLVED = 0.9       # --control grow: ...or if it reaches this; a brain that has solved its task does not grow
 RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
          "score": lambda r: (-r["pts"], -r["energy"])}
@@ -300,38 +295,6 @@ def write_child(parent, energy, outdir, rng, mutant=True):
     return child["id"]
 
 
-# ---------------------------------------------------------------- growing (--control grow)
-class Stall:
-    """Has a brain stopped getting better?
-
-    A life is progress if its accuracy reaches SOLVED or beats the best of its
-    era so far by more than GROW_GAIN. After `patience` lives in a row without
-    progress a layer is due, and the count starts again. A new era starts the
-    count and the best afresh: the task has changed.
-    """
-
-    def __init__(self, patience):
-        self.patience, self.era = patience, None
-
-    def due(self, era, acc):
-        """Record a life in `era` that ended at accuracy `acc`; True if a layer is due now."""
-        if era != self.era:
-            self.era, self.best, self.idle = era, 0.0, 0
-        progress = acc >= SOLVED or acc > self.best + GROW_GAIN
-        self.best = max(self.best, acc)
-        self.idle = 0 if progress else self.idle + 1
-        if self.idle < self.patience:
-            return False
-        self.idle = 0
-        return True
-
-
-def grown(g, rng):
-    """A copy of a genome with one more attention layer, inserted as the identity (pill.morph)."""
-    new = dict(g["arch"], layers=g["arch"]["layers"] + 1)
-    return dict(g, arch=new, weights=encode_weights(pill.morph(decode_weights(g["weights"]), g["arch"], new, rng)))
-
-
 # ---------------------------------------------------------------- provenance
 def code_version():
     """Which code a run was made with, for its config file.
@@ -450,12 +413,8 @@ def options():
                    help="generations back that make two organisms kin (2: a shared parent or grandparent)")
     p.add_argument("--foreign", type=float, default=FOREIGN,
                    help="relative weight distance from which a brain is worth eating (0.10)")
-    p.add_argument("--control", choices=("train", "drift", "grow", "line"), default=None,
-                   help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery; "
-                        "grow: one brain that adds a layer when it stops improving; "
-                        "line: one lineage, each life a mutated child, no selection")
-    p.add_argument("--patience", type=int, default=2,
-                   help="with --control grow: lives in a row without progress before a layer is added (2)")
+    p.add_argument("--control", choices=("train", "drift"), default=None,
+                   help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery")
     p.add_argument("--net", action="store_true", help="draw the one-hop task from the letters of a real text")
     p.add_argument("--out", type=Path, default=ROOT, metavar="DIR",
                    help="the folder the run writes into (default: this program's own); "
@@ -483,9 +442,8 @@ def main():
     POP, DEAD = out / ("net_pop" + tag), out / ("net_dead" + tag)
     LOG, REPORT = out / ("net_world%s.jsonl" % tag), out / ("net_report%s.md" % tag)
     ORGS, CONFIG = out / ("net_organisms%s.jsonl" % tag), out / ("net_config%s.json" % tag)
-    if control in SINGLE:
-        pop0 = 1                     # one brain at a time: never culled, never hunted
-    stall = Stall(opt.patience) if control == "grow" else None
+    if control == "train":
+        pop0 = 1                     # one brain: never mutated, never culled, never hunted
 
     rng = np.random.default_rng(seed)
     for d in (POP, DEAD):
@@ -515,8 +473,7 @@ def main():
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
-        "net": text is not None, **({"patience": opt.patience} if control == "grow" else {}),
-        "code": code_version(),
+        "net": text is not None, "code": code_version(),
         "python": "%d.%d.%d" % sys.version_info[:3], "numpy": np.__version__,
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
@@ -580,7 +537,7 @@ def main():
         rows.sort(key=RANKS[RANK])
         mean_brood = sum(r["g"]["brood"] for r in rows) / len(rows)
         n_surv = max(3, min(len(rows), int(round(K / max(1.0, mean_brood)))))
-        if control in SINGLE:
+        if control == "train":
             survivors = rows
         elif control == "drift":                    # same world, survival by lottery
             survivors = [rows[i] for i in rng.permutation(len(rows))][:n_surv]
@@ -602,16 +559,12 @@ def main():
 
         nxt = POP / ("gen%03d" % (gen + 1))
         nxt.mkdir(exist_ok=True)
-        born = grew = 0
+        born = 0
         for r in survivors:
-            parent = r["g"]
-            kids = 1 if control in SINGLE else parent["brood"]
-            if control == "grow" and stall.due(hops, r["acc"]) and parent["arch"]["layers"] < MAX_LAYERS:
-                parent = grown(parent, rng)         # the same brain lives on, one layer deeper
-                grew += 1
+            kids = 1 if control == "train" else r["g"]["brood"]
             for _ in range(kids):
-                write_child(parent, max(2, r["energy"] // (1 + kids)), nxt, rng,
-                            mutant=control not in ("train", "grow"))
+                write_child(r["g"], max(2, r["energy"] // (1 + kids)), nxt, rng,
+                            mutant=control != "train")
                 born += 1
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
 
@@ -635,8 +588,6 @@ def main():
                "two_plus": sum(1 for L in layers if L >= 2),
                "mean_eff": round(sum(r["g"]["eff"] for r in rows) / len(rows), 3),
                "fittest_arch": fittest["g"]["arch"]}
-        if control == "grow":
-            rec["grew"] = grew                      # layers added after this life
         hist.append(rec)
         log.write(json.dumps(rec) + "\n")
         log.flush()
