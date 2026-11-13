@@ -13,5 +13,6 @@ net_report*.md
 paper/*.aux
 paper/*.log
 paper/*.out
+net_config*.json
 !data/**/*.jsonl
 !tests/golden/*.jsonl

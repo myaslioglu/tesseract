@@ -221,4 +221,6 @@ python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
 
 Drift adds `--control drift` (and no `--rank`), the single brains
 `--control train --layers 2` or `--layers 4`, the energy rule `--rank energy`.
-Run each in its own folder.
+Give each run a folder of its own with `--out`, for example
+`--out runs/evolve-s7` (added after these runs; before, each ran in a folder
+with its own copy of the two programs).

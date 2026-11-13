@@ -28,6 +28,13 @@ configs of the control runs predate the `rank` key; those runs rank nothing.
 Runs that end before generation 30 died out (`EXTINCTION` in the run's output):
 `evolve` seeds 11 and 23, `evolveE` seeds 22 and 26.
 
+One child is missing from `evolveE` seed 24. Thirteen were born in generation
+5; two of them drew the same id, the second file replaced the first, and
+generation 6 has twelve brains (parent `006-2099`, brood 3, has two children
+there). It is the only such loss in these runs: in every other change of
+generation, the next generation has as many brains as were born. The code now
+draws a new id instead (see the README, section 6).
+
 `diagnosis/evolve2-s9-rerun.*` is seed 9 of evolve-2 (energy rule) rerun for 25
 generations with every organism logged, code of commit 2d7043c. Its
 per-generation log matches `data/evolve2/evolve-s9.jsonl` exactly over those

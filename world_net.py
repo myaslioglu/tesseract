@@ -4,7 +4,7 @@
 
 Each organism's genome now contains:
   * arch     — d, mlp multiplier, layers, learning rate  (evolvable)
-  * weights  — the trained attention parameters, float32 (evolvable)
+  * weights  — the trained attention parameters, float64 (evolvable)
   * memory   — a replay buffer of past (sequence, answer) pairs (retention)
   * the usual economics: eff, brood, diet, mu, and a habitat coordinate
 
