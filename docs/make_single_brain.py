@@ -131,7 +131,7 @@ for arm in ["evolve", "train1", "train2", "train3", "train4", "train5", "train6"
 
 if {"grow", "evolve"} <= set(runs):
     print("\nPRIMARY  last-3 accuracy, two hops, the brain that grows against the population: "
-          "%.3f against %.3f, two-sided permutation p = %.4f" % compare("grow", "evolve", 1))
+          "%.3f against %.3f, two-sided permutation p = %.5f" % compare("grow", "evolve", 1))
 
 planned = [("the brain that grows against the population, three hops", "grow", "evolve", 2),
            ("the brain that grows against one born with 4 layers, two hops", "grow", "train4", 1),
@@ -145,7 +145,7 @@ for i, (name, (_, _, p)) in enumerate(sorted(tested, key=lambda t: t[1][2])):
     worst = max(worst, min(1.0, (len(tested) - i) * p))
     adjusted[name] = worst
 for n, (name, (ma, mb, p)) in enumerate(tested, start=1):
-    print("  %d. %-66s %.3f against %.3f, p = %.4f, Holm %.4f" % (n, name, ma, mb, p, adjusted[name]))
+    print("  %d. %-66s %.3f against %.3f, p = %.5f, Holm %.5f" % (n, name, ma, mb, p, adjusted[name]))
 
 print("\nDESCRIPTIVE (no test; Fisher's p for orientation only)")
 print("  recovery counts against the population and against one brain born with 4 layers:")

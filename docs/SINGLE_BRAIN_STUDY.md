@@ -1,9 +1,5 @@
 # Single-brain study: how far does one brain get where a population evolves?
 
-> **Draft.** The results of the pilot and of the parity anchor are still to be
-> filled in (the lines in capitals below), and the plan has not been reviewed.
-> No run of the study has been made. This note goes when the plan is final.
-
 This is the plan. It, the analysis script `docs/make_single_brain.py`, the
 script that starts the runs (`docs/run_single_brain.py`) and the code the new
 arms run are committed before any run of the study starts. Results will be
@@ -64,13 +60,27 @@ Two controls have been added for this, each off by default:
   [data/single_brain/pilot/](../data/single_brain/pilot/):
   - one brain born with three layers, seeds 101 to 108: it recovered from the
     step to two hops in 1 of 8 runs and from the step to three hops in none;
-  - PILOT_GROW
-  - PILOT_LINE
+  - the brain that grows (patience 2), seeds 101 to 104: it recovered from the
+    step to two hops in none of 4 runs (last-3 accuracy 0.22) and from the step
+    to three hops in 1 of 4. In every run it went on stalling, lived its first
+    life with four layers in generations 8 to 10, and had the six layers of
+    the cap by the end of the two-hop era;
+  - the mutated lineage born with four layers (no mutation of the
+    architecture), seeds 101 to 104: it recovered from the step to two hops in
+    4 of 4 runs, 5 to 8 generations after the step (the same brain left alone:
+    3 to 6), and from the step to three hops in none.
+- The hypotheses above were written before the last two pilots were read
+  (commit 84f0075 has them, with these lines still empty), and are left as
+  they were. The pilot of the brain that grows speaks against it at two hops.
 - The rule by which a brain grows (patience 2, a margin of 0.05, solved at
   0.9) was fixed before its pilot and was not changed after it.
 - Tiny runs of both controls, for the tests (`tests/golden/grow*`, `line*`):
   fifteen SGD steps a life, which teach nothing. They show the mechanics only.
-- PARITY_ANCHOR
+- Parity anchor: this code, at the study's settings, reproduces evolve-3's
+  single brain with four layers, seed 7, in full (30 generation records and
+  30 organism records), and its evolve arm, seed 7, over 6 generations (6
+  generation records and all 66 organism records). It reproduces published
+  data and carries no information about the new arms.
 - Not run at the study's settings before this plan: one brain with one, five or
   six layers; the brain that grows with patience 1 or 4; the lineage with
   mutation of the architecture.
@@ -197,5 +207,10 @@ made before any run.
   make L4 a member of a population.
 - In M and Ma the energy genes and the habitat mutate as in the population but
   do nothing: a single lineage ignores the energy floor.
+- If the brain that grows fails at two hops as it did in the pilot, the study
+  will not say why. Getting four layers late, getting them as identity layers
+  on a brain that has already trained shallow, and the choice of rule are not
+  separated: no arm grows on a fixed schedule, and none is born deep and then
+  grows. G1 and G4 vary only the patience.
 - The world deepens on a clock set by hand; one task family; thirty
   generations.
