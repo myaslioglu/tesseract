@@ -1,0 +1,40 @@
+name: tests
+
+# On every pull request and every push to master:
+#   quick    the test suite, on the oldest and the newest Python the README names
+#   archive  nine archived runs started again and compared, over their first
+#            generations, with the records in data/ (real 800-step lives: minutes)
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install numpy pillow matplotlib
+      - run: python -m unittest discover -s tests -v
+
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install numpy
+      - run: python -m unittest discover -s tests -p test_archive.py -v
+        env:
+          TESSERACT_ARCHIVE: "1"

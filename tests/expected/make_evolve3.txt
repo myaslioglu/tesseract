@@ -1,0 +1,68 @@
+seeds per arm: {'evolve': 20, 'evolveE': 20, 'drift': 20, 'train2': 20, 'train4': 20}
+extinct runs: {'evolve': [11, 23], 'evolveE': [22, 26], 'drift': [], 'train2': [], 'train4': []}
+evolve   recovered: 2 hops  6 of 20 | 3 hops  7 of 20 | last-3 accuracy 2 hops 0.44, 3 hops 0.49
+evolveE  recovered: 2 hops  8 of 20 | 3 hops  3 of 20 | last-3 accuracy 2 hops 0.52, 3 hops 0.43
+drift    recovered: 2 hops  0 of 20 | 3 hops  0 of 20 | last-3 accuracy 2 hops 0.28, 3 hops 0.22
+train2   recovered: 2 hops  0 of 20 | 3 hops  0 of 20 | last-3 accuracy 2 hops 0.19, 3 hops 0.19
+train4   recovered: 2 hops 20 of 20 | 3 hops  9 of 20 | last-3 accuracy 2 hops 1.00, 3 hops 0.77
+
+PRIMARY  recovery from the step to two hops, evolve vs drift: 6/20 vs 0/20, one-sided Fisher p = 0.0101
+secondary 1  three hops, evolve vs drift: 7/20 vs 0/20, Fisher p = 0.0042
+secondary 2  last-3 accuracy, two hops: evolve 0.442 vs drift 0.277, permutation p = 0.0219
+secondary 2  last-3 accuracy, three hops: evolve 0.488 vs drift 0.224, permutation p = 0.0013
+secondary 3  recovery, two hops, evolve vs energy rule: 6/20 vs 8/20, Fisher p = 0.8399
+secondary 3  recovery, three hops, evolve vs energy rule: 7/20 vs 3/20, Fisher p = 0.1367
+secondary 4  solver retention (brains at >= 0.95 that survive to reproduce):
+    evolve    922 of 1475 (0.63); 0.43 of these brains are from the one-hop era
+    evolveE   665 of 1089 (0.61); 0.43 of these brains are from the one-hop era  (energy rule: the 15 seeds with organism logs)
+    drift     478 of  677 (0.71); 0.89 of these brains are from the one-hop era
+secondary 5  generations from the first solver to recovery (organism logs):
+    evolve   5 0 2 3 3 1 - 2 1 4 4 3 - 3 - 2
+    evolveE  - 3 2 - 1 11 - 0 4 8 3 -
+    drift    - - - - - -
+
+EXPLORATORY (not in the plan)
+  minority solvers: generations where some brains, but under half, are at >= 0.95:
+    evolve    32 generations; a solver kept in  31 (0.97); solvers are 0.22 of the population, 0.43 of survivors
+    evolveE   23 generations; a solver kept in  20 (0.87); solvers are 0.23 of the population, 0.34 of survivors
+    drift     15 generations; a solver kept in  12 (0.80); solvers are 0.24 of the population, 0.26 of survivors
+  energy margin: brains below the cost of reproduction (energy < 5), and survivors' energy, per era:
+    evolve   1 hop: 0.01 starving, survivors 41.5 | 2 hops: 0.26 starving, survivors 15.2 | 3 hops: 0.27 starving, survivors 13.5
+    evolveE  1 hop: 0.01 starving, survivors 44.1 | 2 hops: 0.21 starving, survivors 17.7 | 3 hops: 0.22 starving, survivors 16.8
+    drift    1 hop: 0.05 starving, survivors 34.1 | 2 hops: 0.68 starving, survivors 2.6 | 3 hops: 0.90 starving, survivors -1.0
+  holm: the five tested secondaries (1, 2, 3), adjusted step-down
+    last-3 three hops              raw 0.0013  adjusted 0.0066
+    three hops recovery            raw 0.0042  adjusted 0.0166
+    last-3 two hops                raw 0.0219  adjusted 0.0657
+    score vs energy, three hops    raw 0.1367  adjusted 0.2733
+    score vs energy, two hops      raw 0.8399  adjusted 0.8399
+  primary comparison at other recovery thresholds (sensitivity):
+    0.70: evolve  6 vs drift  2, Fisher p = 0.1176
+    0.80: evolve  6 vs drift  0, Fisher p = 0.0101
+    0.90: evolve  6 vs drift  0, Fisher p = 0.0101
+    0.95: evolve  5 vs drift  0, Fisher p = 0.0236
+  energy rule vs drift: two hops 8/20 vs 0/20, p = 0.0016; three hops 3/20 vs 0/20, p = 0.1154
+  finding vs spreading: runs where some brain reached 0.95 in the era, and runs that recovered:
+    evolve   two hops: found  8, recovered  6 | three hops: found  8, recovered  7
+    evolveE  two hops: found 10, recovered  8 | three hops: found  6, recovered  3
+    drift    two hops: found  6, recovered  0 | three hops: found  0, recovered  0
+  depth at the last generation, populations alive at the end (rule: extinct runs are left out and counted):
+    evolve   alive 18 of 20: 3.96 layers | runs that recovered in some era  9: 4.72 | never recovered  9: 3.19
+    evolveE  alive 18 of 20: 3.26 layers | runs that recovered in some era  7: 3.92 | never recovered 11: 2.84
+    drift    alive 20 of 20: 2.57 layers | runs that recovered in some era  0: nan | never recovered 20: 2.57
+    evolve vs drift: all alive p = 0.0015; never-recovered runs only p = 0.1281 (one-sided permutation)
+    evolveE vs drift: all alive p = 0.0462; never-recovered runs only p = 0.2693 (one-sided permutation)
+  lost minority solvers, and how many were below the energy floor (energy < 5):
+    evolve   lost  12, below the floor   9
+    evolveE  lost  20, below the floor   3
+  score rule: generations where the survival cut falls inside a tie in points: 341 of 480
+  how drift differs: habitat fertility at generations 0 and 29 (populations alive at the end), hunts per run:
+    evolve   fertility 1.16 -> 0.83 | hunts per run: median 12, range 2 to 46
+    evolveE  fertility 1.14 -> 0.81 | hunts per run: median 13, range 2 to 50
+    drift    fertility 1.16 -> 0.40 | hunts per run: median 2, range 0 to 7
+  extinctions: run, generation of death, and the fertility the last generation lived on:
+    evolve   seed 11 died at generation 20 (accuracy then 0.18; fertility 0.82 0.86 0.88 0.99)
+    evolve   seed 23 died at generation 22 (accuracy then 0.18; fertility 0.88 0.90)
+    evolveE  seed 22 died at generation 16 (accuracy then 0.41; fertility 0.30)
+    evolveE  seed 26 died at generation 17 (accuracy then 0.14; fertility 0.30)
+secondary 6  evolve vs one brain with 4 layers: recovered 2 hops 6/20 vs 20/20, 3 hops 7/20 vs 9/20; brain lives per run 330 vs 30 (11.0x), weighted by layers 940 vs 120 (7.8x)

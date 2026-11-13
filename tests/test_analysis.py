@@ -1,0 +1,60 @@
+"""The numbers in the write-ups still come out of the archived runs.
+
+docs/make_evolve2.py, docs/make_evolve3.py and paper/make_figure.py print the
+numbers the write-ups quote and then draw the figures. Each is run here on a
+copy, in a folder of its own, so the figures kept in the repository are not
+redrawn. tests/expected/ holds what each printed when the README, the notes in
+docs/ and the paper were last checked against it: a change there means the
+data or the analysis changed, and the write-ups with them.
+"""
+import importlib.util
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import REPO, run
+
+EXPECTED = REPO / "tests" / "expected"
+SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8.png"],
+           "docs/make_evolve3.py": ["docs/img/evolve3.png"],
+           "paper/make_figure.py": ["paper/fig_arms.pdf", "paper/fig_hops.pdf", "paper/fig_evolve3.pdf",
+                                    "docs/img/arms.png"]}
+CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
+
+
+def numbers(stdout):
+    """What a script printed, without the lines that only say which figure it wrote."""
+    return [line for line in stdout.splitlines() if not line.startswith("wrote ")]
+
+
+class WriteUps(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        for folder in ("docs/img", "paper"):
+            (self.dir / folder).mkdir(parents=True)
+        os.symlink(REPO / "data", self.dir / "data")   # the scripts find data/ next to their own folder
+
+    def printed(self, script):
+        copy = self.dir / script
+        copy.write_text((REPO / script).read_text(encoding="utf-8"), encoding="utf-8")
+        done = run(copy, cwd=self.dir)
+        if CAN_DRAW:
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for figure in SCRIPTS[script]:
+                self.assertTrue((self.dir / figure).exists(), "%s did not draw %s" % (script, figure))
+        else:                                          # the numbers are printed before the first figure
+            self.assertIn("No module named 'matplotlib'", done.stderr)
+        return numbers(done.stdout)
+
+    def test_the_numbers_of_each_write_up_are_the_ones_recorded(self):
+        for script in SCRIPTS:
+            with self.subTest(script=script):
+                kept = (EXPECTED / (Path(script).stem + ".txt")).read_text(encoding="utf-8").splitlines()
+                self.assertEqual(self.printed(script), kept)
+
+
+if __name__ == "__main__":
+    unittest.main()
