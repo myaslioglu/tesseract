@@ -670,8 +670,8 @@ python3 world.py --gens 80 --K 60                   # evolve programs on the bou
 python3 fractal.py                                  # draw the colony into output/
 ```
 
-`--help` lists every flag of `world_net.py`, `world.py` and `pill.py`. A flag a
-program does not know stops the run.
+`--help` lists every flag of `world_net.py`, `world.py` and `pill.py`. In these
+three, a flag the program does not know, or one given twice, stops the run.
 
 ### 5.2 Reproduce version 2.0.0
 
@@ -739,7 +739,9 @@ made with the code of version 2.0.0, and two for the single-brain controls
 scripts against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. Both run on every pull request
-(`.github/workflows/tests.yml`).
+(`.github/workflows/tests.yml`). Records are compared exactly, except that a
+float may differ by one part in a billion: the last bits of a learning rate
+differ between processors.
 
 ## 6. Versions and citation
 
@@ -765,13 +767,17 @@ starts nine archived runs again and compares their first generations with
 - **After 2.0.1** (not yet released): the tests of section 5.4, `--out`,
   `--help`, and a config file that records the code behind each run. A flag a
   program does not know now stops the run; before, a mistyped flag was passed
-  over and the run went ahead in the default world. One fault is repaired:
+  over and the run went ahead in the default world. So does a flag given
+  twice; before, the first was taken. This page said weights were stored as
+  float32; they are and were float64. One fault is repaired:
   two children of one generation could draw the same 16-bit id, and the second
   file replaced the first. In the 3,558 generation changes of the archive that
   happened twice: in evolve-3, energy rule, seed 24 (13 born in generation 5,
   12 alive in generation 6) and in the expression-world run (59 born in
-  generation 57, 58 alive in generation 58). A child now draws again. What a
-  seed produces is otherwise unchanged; the tests hold the code to that.
+  generation 57, 58 alive in generation 58). A child now draws again, so
+  that one neural run goes a different way from generation 6 on; the code of
+  version 2.0.0 still reproduces it as archived. What a seed produces is
+  otherwise unchanged; the tests hold the code to that.
 
 
 If you use this code, please cite the software. Zenodo gives each version its

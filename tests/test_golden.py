@@ -42,5 +42,33 @@ class Golden(unittest.TestCase):
                 self.assertIsNone(first_difference(orgs, jsonl(GOLDEN / (name + ".organisms.jsonl"))))
 
 
+class Comparison(unittest.TestCase):
+    """first_difference: what counts as the same record."""
+    KEPT = [{"gen": 0, "pop": 10, "mean_acc": 0.172, "fittest_arch": {"layers": 2, "lr": 0.05698970063820635}}]
+
+    def fresh(self, **changes):
+        return [dict(self.KEPT[0], **changes)]
+
+    def test_the_last_bit_of_a_float_may_differ_between_processors(self):
+        """Seen with NumPy's AVX-512 kernels off: exp() rounds a learning rate the other way."""
+        arch = {"layers": 2, "lr": 0.05698970063820637}
+        self.assertIsNone(first_difference(self.fresh(fittest_arch=arch), self.KEPT))
+
+    def test_a_float_that_really_changed_is_reported(self):
+        arch = {"layers": 2, "lr": 0.05698970063820635 * (1 + 1e-6)}
+        self.assertIn("fittest_arch", first_difference(self.fresh(fittest_arch=arch), self.KEPT))
+        self.assertIn("mean_acc", first_difference(self.fresh(mean_acc=0.173), self.KEPT))
+
+    def test_counts_and_names_must_match_exactly(self):
+        self.assertIn("pop", first_difference(self.fresh(pop=11), self.KEPT))
+        self.assertIn("fittest_arch", first_difference(self.fresh(fittest_arch={"layers": 3, "lr": 0.05698970063820635}),
+                                                       self.KEPT))
+        self.assertIn("pop", first_difference([{k: v for k, v in self.KEPT[0].items() if k != "pop"}], self.KEPT))
+
+    def test_a_log_may_gain_a_field_but_not_lose_a_record(self):
+        self.assertIsNone(first_difference(self.fresh(new_field=1), self.KEPT))
+        self.assertIn("1 records now, 2 kept", first_difference(self.KEPT, self.KEPT * 2))
+
+
 if __name__ == "__main__":
     unittest.main()

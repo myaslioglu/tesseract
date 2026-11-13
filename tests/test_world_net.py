@@ -1,5 +1,7 @@
 """The neural world: its rules one at a time, then the program and its flags."""
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from helpers import GOLDEN, REPO, first_difference, jsonl, run
+from helpers import GOLDEN, REPO, first_difference, jsonl, own_folder, run
 
 sys.path.insert(0, str(REPO))
 import pill                                            # noqa: E402
@@ -30,11 +32,12 @@ def organism(*lineage):
 
 class Births(unittest.TestCase):
     def test_a_child_takes_the_first_id_drawn_when_it_is_free(self):
+        mine, fresh = np.random.default_rng(3), np.random.default_rng(3)
         with tempfile.TemporaryDirectory() as tmp:
-            first = "%03d-%04x" % (1, np.random.default_rng(3).integers(0, 0xFFFF))
-            born = world_net.write_child(founder(), 12, tmp, np.random.default_rng(3), mutant=False)
-            self.assertEqual(born, first)
-            self.assertEqual([p.name for p in Path(tmp).iterdir()], [first + ".json"])
+            born = world_net.write_child(founder(), 12, tmp, mine, mutant=False)
+            self.assertEqual(born, "001-%04x" % fresh.integers(0, 0xFFFF))
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], [born + ".json"])
+        self.assertEqual(mine.integers(0, 2 ** 32), fresh.integers(0, 2 ** 32), "a free id costs exactly one draw")
 
     def test_a_child_never_overwrites_another_child(self):
         """Ids are 16 random bits. Two children of one generation can draw the same one."""
@@ -113,13 +116,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(world_net.brain_distance(p, other), float("inf"))
 
     def test_a_task_drawn_from_text_still_has_one_right_answer(self):
-        text = "the quick brown fox jumps over the lazy dog " * 200
+        text = "abcdefghijkl" * 400                    # twelve letters, always in this order
         x, y, vocab = world_net.make_task(text, 300, np.random.default_rng(0))
         self.assertEqual((x.shape, vocab), ((300, 9), 12))
         for row, answer in zip(x, y):
             prefix, query = list(row[:-1]), row[-1]
             self.assertEqual(len(set(prefix)), 8)
             self.assertEqual(answer, prefix[prefix.index(query) + 1])
+            self.assertTrue(all((b - a) % 12 == 1 for a, b in zip(prefix, prefix[1:])),
+                            "the prefix does not follow the text: %s" % prefix)
 
 
 class Growing(unittest.TestCase):
@@ -195,6 +200,13 @@ class Program(unittest.TestCase):
         self.assertIn("--steps", done.stderr)
         self.assertNotIn("Traceback", done.stderr)
 
+    def test_a_flag_given_twice_stops_the_run(self):
+        """Which value is meant? The older code took the first, argparse would take the last."""
+        done = run(WORLD, ["--gens", "0", "--seed", "8", "--seed", "9", "--out", self.out])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--seed", done.stderr)
+        self.assertFalse((self.out / "net_config.json").exists(), "the run started anyway")
+
     def test_values_out_of_range_stop_the_run(self):
         for flags in (["--rank", "wealth"], ["--control", "lottery"], ["--eras", "3,0,5"], ["--eras", "1,1,1,1"]):
             with self.subTest(flags=flags):
@@ -254,8 +266,8 @@ class Program(unittest.TestCase):
         def git(*args):
             return subprocess.run(["git", "-C", str(REPO)] + list(args), capture_output=True, text=True)
 
-        head = git("rev-parse", "HEAD")
-        if head.returncode != 0:                       # an archive without its history
+        head = git("rev-parse", "HEAD") if shutil.which("git") else None
+        if head is None or head.returncode != 0:       # no git here, or an archive without its history
             self.assertIsNone(config["code"]["commit"])
             self.assertIsNone(config["code"]["committed"])
         else:
@@ -263,12 +275,25 @@ class Program(unittest.TestCase):
             changed = git("status", "--porcelain", "--", "pill.py", "world_net.py").stdout.strip()
             self.assertEqual(config["code"]["committed"], not changed)
         for name in ("pill.py", "world_net.py"):       # git's own name for the file's content
-            blob = subprocess.run(["git", "hash-object", "--no-filters", str(REPO / name)], capture_output=True, text=True)
-            if blob.returncode == 0:
-                self.assertEqual(config["code"][name], blob.stdout.strip())
+            data = (REPO / name).read_bytes()
+            self.assertEqual(config["code"][name], hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
         self.assertEqual(config["python"], "%d.%d.%d" % sys.version_info[:3])
         self.assertEqual(config["numpy"], np.__version__)
         self.assertRegex(config["started"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_run_inside_someone_elses_repository_claims_no_commit(self):
+        """Programs unpacked into an unrelated repository are not that repository's code."""
+        other = Path(self.tmp.name) / "other"
+        own_folder(other / "tesseract", "pill.py", "world_net.py")
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                      "commit", "-q", "--allow-empty", "-m", "unrelated"]):
+            subprocess.run(["git", "-C", str(other)] + args, check=True, capture_output=True)
+        done = run(other / "tesseract" / "world_net.py", ["--gens", "0", "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        code = json.loads((self.out / "net_config.json").read_text())["code"]
+        self.assertEqual((code["commit"], code["committed"]), (None, None))
+        self.assertEqual(len(code["world_net.py"]), 40)
 
 
 if __name__ == "__main__":

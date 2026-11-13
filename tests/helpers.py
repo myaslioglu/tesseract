@@ -1,5 +1,6 @@
 """Shared by the tests: where the repository is, and how to run a world."""
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -45,6 +46,26 @@ def neural_run(args, folder):
     return jsonl(next(folder.glob("net_world*.jsonl"))), jsonl(next(folder.glob("net_organisms*.jsonl")))
 
 
+def same(a, b):
+    """Equal, except that floats may differ in their last bits.
+
+    A library's exp() rounds differently from one processor to the next: with
+    NumPy's AVX-512 kernels off, a learning rate came out as ...637 where the
+    record says ...635. A relative difference under 1e-9 is that; anything a
+    changed draw or formula produces is far larger. Counts, names and the
+    shape of a record must match exactly.
+    """
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-9)
+    if isinstance(b, dict):
+        return isinstance(a, dict) and a.keys() == b.keys() and all(same(a[k], b[k]) for k in b)
+    if isinstance(b, list):
+        return isinstance(a, list) and len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def first_difference(fresh, kept):
     """None if `fresh` reproduces every kept record, key for key; otherwise a sentence naming the first that differs.
 
@@ -52,7 +73,7 @@ def first_difference(fresh, kept):
     without invalidating older records. It may not lose or change one.
     """
     for i, (a, b) in enumerate(zip(fresh, kept)):
-        diff = {k: (a.get(k, "<missing>"), b[k]) for k in b if a.get(k, "<missing>") != b[k]}
+        diff = {k: (a.get(k, "<missing>"), b[k]) for k in b if k not in a or not same(a[k], b[k])}
         if diff:
             where = "generation %s" % b.get("gen", "?") + (", organism %s" % b["id"] if "id" in b else "")
             return "record %d (%s) differs, as (now, kept): %s" % (i, where, diff)

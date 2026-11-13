@@ -326,6 +326,13 @@ def options():
     p.add_argument("--soup", type=int, default=20, help="organisms at the start (20)")
     p.add_argument("--kin", type=int, default=KIN_DEPTH,
                    help="generations back that make two organisms kin (2: a shared parent or grandparent)")
+    seen = set()
+    for word in sys.argv[1:]:                # a flag given twice: which value was meant is anyone's guess
+        flag = word.split("=", 1)[0]
+        if flag.startswith("--"):
+            if flag in seen:
+                p.error("%s is given twice" % flag)
+            seen.add(flag)
     return p.parse_args()
 
 

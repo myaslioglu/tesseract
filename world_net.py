@@ -336,9 +336,10 @@ def grown(g, rng):
 def code_version():
     """Which code a run was made with, for its config file.
 
-    The commit of the checkout this program sits in (None outside git), git's
-    own hash of the two files that decide a run (what `git hash-object` prints,
-    so it can be checked against any commit), and whether those two files are
+    git's own hash of the two files that decide a run (what `git hash-object`
+    prints, so it can be checked against any commit); the commit of the
+    checkout this program sits in, if that commit holds the two files (None
+    outside git, and in someone else's repository); and whether the files are
     the commit's own: False means the run was made with uncommitted changes.
     """
     code = {}
@@ -353,8 +354,12 @@ def code_version():
     commit = committed = None
     try:
         commit = git("rev-parse", "HEAD")
-        if commit:
-            committed = all(git("rev-parse", "HEAD:" + name) == blob for name, blob in code.items())
+        if commit:                                     # here in the commit's tree, or at its top (a copy in a subfolder)
+            held = {name: git("rev-parse", "HEAD:./" + name) or git("rev-parse", "HEAD:" + name) for name in code}
+            if all(held.values()):
+                committed = held == code
+            else:
+                commit = None                          # a repository that does not hold these programs
     except (OSError, subprocess.SubprocessError):      # no git on this machine
         commit = committed = None
     return dict(code, commit=commit, committed=committed)
@@ -460,6 +465,7 @@ def options():
     p.add_argument("--out", type=Path, default=ROOT, metavar="DIR",
                    help="the folder the run writes into (default: this program's own); "
                         "with a folder each, several runs can go at once")
+    pill.refuse_repeats(p, sys.argv[1:])
     return p.parse_args()
 
 

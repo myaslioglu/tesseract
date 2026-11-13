@@ -67,9 +67,13 @@ class Organism(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "macOS does not enforce the address-space limit")
     def test_an_organism_that_asks_for_too_much_memory_starves(self):
-        out = self.answers(self.organism(strategy="c*10**9"))
+        """800 MB: more than the 512 MB an organism may address, less than any machine has."""
+        path = self.organism(strategy="len([0]*10**8)")
+        out = self.answers(path)
         self.assertEqual(out["answers"], [None] * 6)
         self.assertEqual(world.score(out["answers"]), (0, 0))
+        with mock.patch.object(world, "resource", None):       # without the limit it would have answered
+            self.assertEqual(self.answers(path)["answers"], [10 ** 8] * 6)
 
     def test_an_organism_that_runs_too_long_is_stopped(self):
         path = self.organism(strategy="sum(range(10**10))")
@@ -136,6 +140,12 @@ class Program(unittest.TestCase):
         done = run(self.dir / "world.py", ["--gens", "1", "--soup", "3", "--Kx", "5"], cwd=self.dir)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--Kx", done.stderr)
+        self.assertFalse((self.dir / "world.jsonl").exists(), "the run started anyway")
+
+    def test_a_flag_given_twice_stops_the_run(self):
+        done = run(self.dir / "world.py", ["--gens", "1", "--gens", "2", "--soup", "3"], cwd=self.dir)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--gens", done.stderr)
         self.assertFalse((self.dir / "world.jsonl").exists(), "the run started anyway")
 
     def test_a_shortened_flag_stops_the_run(self):
