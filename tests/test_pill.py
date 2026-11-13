@@ -157,6 +157,11 @@ class Program(unittest.TestCase):
         rows = [line for line in done.stdout.splitlines() if line.strip().startswith("2 ")]
         self.assertEqual(len(rows[-1].split("|")), 4, "one row for two layers: the depth, then 1, 2 and 3 hops")
 
+    def test_a_mistyped_flag_stops_the_run(self):
+        done = run(REPO / "pill.py", ["--hopps"])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--hopps", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

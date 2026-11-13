@@ -135,6 +135,26 @@ class Program(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in REPO.iterdir() if p.name != "__pycache__"),
                          [n for n in self.before if n != "__pycache__"])
 
+    def test_a_mistyped_flag_stops_the_run(self):
+        """--arch_mu for --arch-mu used to be ignored: the run went ahead in the default world."""
+        done = run(WORLD, ["--gens", "0", "--arch_mu", "0.3", "--out", self.out])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--arch_mu", done.stderr)
+        self.assertFalse((self.out / "net_config.json").exists(), "the run started anyway")
+
+    def test_a_shortened_flag_stops_the_run(self):
+        """--step is not taken for --steps: a typo that happens to be a prefix is still a typo."""
+        done = run(WORLD, ["--gens", "0", "--step", "5", "--out", self.out])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--step", done.stderr)
+        self.assertFalse((self.out / "net_config.json").exists(), "the run started anyway")
+
+    def test_a_flag_without_its_value_stops_the_run(self):
+        done = run(WORLD, ["--gens", "0", "--out", self.out, "--steps"])
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--steps", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_values_out_of_range_stop_the_run(self):
         for flags in (["--rank", "wealth"], ["--control", "lottery"], ["--eras", "3,0,5"], ["--eras", "1,1,1,1"]):
             with self.subTest(flags=flags):

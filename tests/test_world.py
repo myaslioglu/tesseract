@@ -132,6 +132,18 @@ class Program(unittest.TestCase):
         self.assertEqual(len(jsonl(self.dir / "positions.jsonl")), sum(g["pop"] for g in gens))
         self.assertTrue((self.dir / "report.md").exists())
 
+    def test_a_mistyped_flag_stops_the_run(self):
+        done = run(self.dir / "world.py", ["--gens", "1", "--soup", "3", "--Kx", "5"], cwd=self.dir)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--Kx", done.stderr)
+        self.assertFalse((self.dir / "world.jsonl").exists(), "the run started anyway")
+
+    def test_a_shortened_flag_stops_the_run(self):
+        done = run(self.dir / "world.py", ["--gens", "1", "--soup", "3", "--ki", "2"], cwd=self.dir)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--ki", done.stderr)
+        self.assertFalse((self.dir / "world.jsonl").exists(), "the run started anyway")
+
 
 if __name__ == "__main__":
     unittest.main()

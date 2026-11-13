@@ -23,7 +23,9 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
+       python3 world_net.py --help             # every flag
 """
+import argparse
 import base64
 import io
 import json
@@ -348,44 +350,53 @@ def live(g, rng, text, steps, vocab, hops=0):
     return g, acc, ret, by_hop
 
 
+def eras_of(text):
+    """--eras 3,12,15: generations of 1 hop, then of 2, then of 3."""
+    eras = [int(n) for n in text.split(",")]
+    if not 1 <= len(eras) <= MAX_HOPS or min(eras) < 1:
+        raise argparse.ArgumentTypeError("takes 1 to %d positive era lengths, e.g. 4,12,16" % MAX_HOPS)
+    return eras
+
+
+def options():
+    """The command line. A flag it does not know stops the run: a mistyped flag
+    used to be passed over in silence, and the run went ahead in the default world."""
+    p = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="Organisms that carry a trained transformer in their genome. "
+                    "Without flags this is version 1's world; seed 7 reproduces its run.")
+    p.add_argument("--gens", type=int, default=25, help="generations (25)")
+    p.add_argument("--K", type=int, default=12, help="the population the world holds near (12)")
+    p.add_argument("--steps", type=int, default=800, help="SGD steps in one life (800)")
+    p.add_argument("--seed", type=int, default=7, help="fixes every random draw (7)")
+    p.add_argument("--eras", type=eras_of, default=[], metavar="N,N,N",
+                   help="a world that deepens: generations of 1 hop, then 2, then 3, e.g. 3,12,15")
+    p.add_argument("--rank", choices=list(RANKS), default=RANK,
+                   help="what survival ranks: energy, this life's gain, or this life's points (energy)")
+    p.add_argument("--momentum", type=float, default=MOMENTUM, help="SGD momentum inside a life (0)")
+    p.add_argument("--arch-mu", type=float, default=ARCH_MU,
+                   help="chance per birth that the architecture mutates (0.02)")
+    p.add_argument("--max-layers", type=int, default=MAX_LAYERS, help="cap on attention blocks (3)")
+    p.add_argument("--layers", type=int, default=None, help="the founding brain's depth (2)")
+    p.add_argument("--kin", type=int, default=KIN_DEPTH,
+                   help="generations back that make two organisms kin (2: a shared parent or grandparent)")
+    p.add_argument("--foreign", type=float, default=FOREIGN,
+                   help="relative weight distance from which a brain is worth eating (0.10)")
+    p.add_argument("--control", choices=("train", "drift"), default=None,
+                   help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery")
+    p.add_argument("--net", action="store_true", help="draw the one-hop task from the letters of a real text")
+    return p.parse_args()
+
+
 def main():
     global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK
-    gens, K, pop0, steps, seed, control = 25, 12, 10, 800, 7, None
-    eras, layers0 = [], None
+    opt = options()
+    gens, K, steps, seed, control = opt.gens, opt.K, opt.steps, opt.seed, opt.control
+    eras, layers0, pop0 = opt.eras, opt.layers, 10
+    KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS = opt.kin, opt.foreign, opt.arch_mu, opt.max_layers
+    MOMENTUM, RANK = opt.momentum, opt.rank
     text = None
-    if "--eras" in sys.argv:              # generations of 1 hop, then 2 hops, then 3: e.g. 4,12,16
-        eras = [int(n) for n in sys.argv[sys.argv.index("--eras") + 1].split(",")]
-        if not 1 <= len(eras) <= MAX_HOPS or min(eras) < 1:
-            sys.exit("--eras takes 1 to %d positive era lengths, e.g. 4,12,16" % MAX_HOPS)
-    if "--rank" in sys.argv:
-        RANK = sys.argv[sys.argv.index("--rank") + 1]
-        if RANK not in RANKS:
-            sys.exit("--rank is one of: %s" % ", ".join(RANKS))
-    if "--momentum" in sys.argv:
-        MOMENTUM = float(sys.argv[sys.argv.index("--momentum") + 1])
-    if "--arch-mu" in sys.argv:
-        ARCH_MU = float(sys.argv[sys.argv.index("--arch-mu") + 1])
-    if "--max-layers" in sys.argv:
-        MAX_LAYERS = int(sys.argv[sys.argv.index("--max-layers") + 1])
-    if "--layers" in sys.argv:            # the founding brain's depth
-        layers0 = int(sys.argv[sys.argv.index("--layers") + 1])
-    if "--gens" in sys.argv:
-        gens = int(sys.argv[sys.argv.index("--gens") + 1])
-    if "--K" in sys.argv:
-        K = int(sys.argv[sys.argv.index("--K") + 1])
-    if "--steps" in sys.argv:
-        steps = int(sys.argv[sys.argv.index("--steps") + 1])
-    if "--seed" in sys.argv:
-        seed = int(sys.argv[sys.argv.index("--seed") + 1])
-    if "--kin" in sys.argv:
-        KIN_DEPTH = int(sys.argv[sys.argv.index("--kin") + 1])
-    if "--foreign" in sys.argv:
-        FOREIGN = float(sys.argv[sys.argv.index("--foreign") + 1])
-    if "--control" in sys.argv:
-        control = sys.argv[sys.argv.index("--control") + 1]
-        if control not in ("train", "drift"):
-            sys.exit("--control is 'train' (one brain, no evolution) or 'drift' (random survival)")
-    if "--net" in sys.argv:
+    if opt.net:
         text = fetch_corpus()
         print("corpus: %s" % ("fetched %d chars" % len(text) if text else "synthetic"))
         if text:
