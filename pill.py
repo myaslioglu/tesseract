@@ -320,6 +320,18 @@ def train_online(p, arch, steps, lr, rng, bs=32, momentum=0.9, clip=1.0, batch=m
     return p, hist
 
 
+def refuse_repeats(parser, argv):
+    """Stop on a flag given twice: which value was meant is anyone's guess (the
+    programs once took the first; argparse, left alone, would take the last)."""
+    seen = set()
+    for word in argv:
+        flag = word.split("=", 1)[0]
+        if flag.startswith("--"):
+            if flag in seen:
+                parser.error("%s is given twice" % flag)
+            seen.add(flag)
+
+
 if __name__ == "__main__":
     import argparse
     import sys
@@ -331,6 +343,7 @@ if __name__ == "__main__":
     ap.add_argument("--steps", type=int, default=16000, help="with --hops: SGD steps per brain (16000)")
     ap.add_argument("--layers", type=lambda s: [int(v) for v in s.split(",")], default=[2, 3, 4, 5],
                     metavar="N,N", help="with --hops: the depths to try (2,3,4,5)")
+    refuse_repeats(ap, sys.argv[1:])
     opt = ap.parse_args()
 
     rng = np.random.default_rng(0)

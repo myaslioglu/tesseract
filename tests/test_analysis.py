@@ -9,6 +9,7 @@ data or the analysis changed, and the write-ups with them.
 """
 import importlib.util
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,7 +36,10 @@ class WriteUps(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         for folder in ("docs/img", "paper"):
             (self.dir / folder).mkdir(parents=True)
-        os.symlink(REPO / "data", self.dir / "data")   # the scripts find data/ next to their own folder
+        try:                                           # the scripts find data/ next to their own folder
+            os.symlink(REPO / "data", self.dir / "data")
+        except OSError:                                # no right to make links (Windows): a copy will do
+            shutil.copytree(REPO / "data", self.dir / "data")
 
     def printed(self, script):
         copy = self.dir / script

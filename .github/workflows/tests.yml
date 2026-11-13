@@ -1,7 +1,7 @@
 name: tests
 
 # On every pull request and every push to master:
-#   quick    the test suite, on the oldest and the newest Python the README names
+#   quick    the test suite, on the oldest Python the README names and on a current one
 #   archive  nine archived runs started again and compared, over their first
 #            generations, with the records in data/ (real 800-step lives: minutes)
 on:
@@ -15,6 +15,7 @@ permissions:
 jobs:
   quick:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +30,7 @@ jobs:
 
   archive:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
