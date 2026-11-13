@@ -7,14 +7,15 @@ tests/golden/cases.json names each run and its flags. For each, this writes
 <name>.jsonl (one record per generation) and <name>.organisms.jsonl (one
 record per organism per generation) into tests/golden/.
 
-The records kept there were made with the code of version 2.0.0, before any
-change the tests guard. They hold the neural world to its word: the same flags
+Nine of the records kept there were made with the code of version 2.0.0,
+before any change the tests guard; grow and line were recorded when those two
+controls were added. They hold the neural world to its word: the same flags
 and seed give the same organisms, generation by generation. Run this again
 only when a change to what a seed produces is intended, and say so in the
 commit. Otherwise a difference is a bug in the change, not in the record.
 
 The runs are small so the test is quick, and chosen to cover the code: each
-survival rule, both controls, eras, growth and loss of layers and width, a
+survival rule, every control, eras, growth and loss of layers and width, a
 brain that learns, hunts (hunt), and refusals of kin (score) and of clones
 (clone).
 """

@@ -1,4 +1,5 @@
-"""The neural world still produces, flag for flag and seed for seed, the organisms it produced in version 2.0.0.
+"""The neural world still produces, flag for flag and seed for seed, the organisms it produced in version 2.0.0
+(and, for the two controls added since, the organisms it produced when they were added).
 
 The records are in tests/golden/ (see tests/make_golden.py). Each run happens
 in a folder of its own, with copies of pill.py and world_net.py, the way the

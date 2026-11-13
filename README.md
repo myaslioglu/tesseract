@@ -732,9 +732,10 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
 The first command checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
-timeout) and the neural world's rules and flags. It runs nine small neural
-worlds and compares every organism with the records in `tests/golden/`, which
-were made with the code of version 2.0.0, and it reruns the three analysis
+timeout) and the neural world's rules and flags. It runs eleven small neural
+worlds and compares every organism with the records in `tests/golden/`: nine
+made with the code of version 2.0.0, and two for the single-brain controls
+`grow` and `line`, made when those were added. It reruns the three analysis
 scripts against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. Both run on every pull request
