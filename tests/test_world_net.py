@@ -36,6 +36,16 @@ class Births(unittest.TestCase):
             self.assertEqual(born, first)
             self.assertEqual([p.name for p in Path(tmp).iterdir()], [first + ".json"])
 
+    def test_a_child_never_overwrites_another_child(self):
+        """Ids are 16 random bits. Two children of one generation can draw the same one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            taken = "%03d-%04x" % (1, np.random.default_rng(3).integers(0, 0xFFFF))
+            (Path(tmp) / (taken + ".json")).write_text('{"id": "the first child"}')
+            born = world_net.write_child(founder(), 12, tmp, np.random.default_rng(3), mutant=False)
+            self.assertNotEqual(born, taken)
+            self.assertEqual(json.loads((Path(tmp) / (taken + ".json")).read_text()), {"id": "the first child"})
+            self.assertEqual(json.loads((Path(tmp) / (born + ".json")).read_text())["id"], born)
+
     def test_a_child_records_where_it_comes_from(self):
         parent = dict(founder(), id="007-beef", gen=7, lineage=["a%d" % i for i in range(24)])
         with tempfile.TemporaryDirectory() as tmp:

@@ -97,6 +97,21 @@ class Organism(unittest.TestCase):
         self.assertEqual(g["energy"], 15, "30 shared between the parent and one child")
         self.assertEqual(g["lineage"], ["g000-root", child.stem])
 
+    def test_a_child_never_overwrites_another_child(self):
+        """Ids are 16 random bits. Two children of one generation can draw the same one."""
+        organism = load(self.organism())
+        first_dir, second_dir = self.dir / "a", self.dir / "b"
+        first_dir.mkdir()
+        second_dir.mkdir()
+        random.seed(11)
+        first = organism.write_child(organism.genome(), 12, str(first_dir))
+        (second_dir / (first + ".py")).write_text("# the first child\n")
+        random.seed(11)                                # the same draws: the same id comes up again
+        second = organism.write_child(organism.genome(), 12, str(second_dir))
+        self.assertNotEqual(second, first)
+        self.assertEqual((second_dir / (first + ".py")).read_text(), "# the first child\n")
+        self.assertEqual(world.read_genome(second_dir / (second + ".py"))["id"], second)
+
 
 class Program(unittest.TestCase):
     """world.py as it is started from a shell, in a folder of its own."""

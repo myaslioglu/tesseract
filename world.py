@@ -194,16 +194,21 @@ def mutate(g):
 
 
 def write_child(parent, energy, outdir):
-    src = open(__file__, encoding="utf-8").read()
+    with open(__file__, encoding="utf-8") as fh:
+        src = fh.read()
     child = mutate(copy.deepcopy(parent))
     child["gen"] = parent["gen"] + 1
     child["parent"] = parent["id"]
     child["energy"] = max(2, energy)
-    child["id"] = "%03d-%04x" % (child["gen"], random.getrandbits(16))
+    while True:                # ids are 16 random bits: if another child has this one, draw again
+        child["id"] = "%03d-%04x" % (child["gen"], random.getrandbits(16))
+        path = os.path.join(outdir, child["id"] + ".py")
+        if not os.path.exists(path):
+            break
     child["lineage"] = (parent["lineage"] + [child["id"]])[-24:]
     blob = base64.b64encode(json.dumps(child, sort_keys=True).encode()).decode()
     text = re.sub(r'^_G = ".*"$', '_G = "%s"' % blob, src, count=1, flags=re.M)
-    with open(os.path.join(outdir, child["id"] + ".py"), "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
     return child["id"]
 

@@ -97,6 +97,18 @@ class Self(unittest.TestCase):
         self.assertRegex(done.stdout, r"child reads its own genome: s001-[0-9a-f]{6}, gen 1, parent s000-root")
         self.assertEqual(len(list((self.dir / "spores").glob("s001-*.py"))), 2)
 
+    def test_a_child_never_overwrites_another_child(self):
+        src, _ = spore.read_self(REPO / "spore.py")
+        g = spore.newborn(random.Random(1))
+        first_dir, second_dir = self.dir / "a", self.dir / "b"
+        first = os.path.basename(spore.spawn(g, src, random.Random(5), str(first_dir))[0])
+        second_dir.mkdir()
+        (second_dir / first).write_text("# the first child\n")
+        second = os.path.basename(spore.spawn(g, src, random.Random(5), str(second_dir))[0])
+        self.assertNotEqual(second, first)
+        self.assertEqual((second_dir / first).read_text(), "# the first child\n")
+        self.assertEqual(spore.read_self(second_dir / second)[1]["id"], second[:-3])
+
 
 if __name__ == "__main__":
     unittest.main()

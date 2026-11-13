@@ -280,9 +280,12 @@ def write_child(parent, energy, outdir, rng, mutant=True):
     child["gen"] = parent["gen"] + 1
     child["parent"] = parent["id"]
     child["energy"] = max(2, energy)
-    child["id"] = "%03d-%04x" % (child["gen"], rng.integers(0, 0xFFFF))
+    while True:                # ids are 16 random bits: if another child has this one, draw again
+        child["id"] = "%03d-%04x" % (child["gen"], rng.integers(0, 0xFFFF))
+        path = Path(outdir) / (child["id"] + ".json")
+        if not path.exists():
+            break
     child["lineage"] = (parent["lineage"] + [child["id"]])[-24:]
-    path = Path(outdir) / (child["id"] + ".json")
     path.write_text(json.dumps(child), encoding="utf-8")
     return child["id"]
 
