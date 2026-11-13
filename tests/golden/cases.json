@@ -1,0 +1,11 @@
+{
+ "v1":     ["--gens", "4", "--K", "8", "--steps", "40", "--seed", "7"],
+ "score":  ["--gens", "6", "--K", "8", "--steps", "30", "--seed", "7", "--eras", "2,2,2", "--momentum", "0.9", "--arch-mu", "0.3", "--max-layers", "6", "--rank", "score"],
+ "energy": ["--gens", "6", "--K", "8", "--steps", "30", "--seed", "8", "--eras", "2,2,2", "--momentum", "0.9", "--arch-mu", "0.3", "--max-layers", "6", "--rank", "energy"],
+ "gain":   ["--gens", "6", "--K", "8", "--steps", "30", "--seed", "9", "--eras", "2,2,2", "--momentum", "0.9", "--arch-mu", "0.3", "--max-layers", "6", "--rank", "gain"],
+ "drift":  ["--gens", "10", "--K", "8", "--steps", "12", "--seed", "7", "--eras", "3,3,4", "--momentum", "0.9", "--arch-mu", "1.0", "--max-layers", "6", "--control", "drift"],
+ "train4": ["--gens", "6", "--steps", "30", "--seed", "7", "--eras", "2,2,2", "--momentum", "0.9", "--control", "train", "--layers", "4"],
+ "learn":  ["--gens", "3", "--steps", "400", "--seed", "7", "--eras", "3", "--momentum", "0.9", "--control", "train"],
+ "hunt":   ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "34", "--kin", "0", "--foreign", "0.0", "--arch-mu", "0.5", "--control", "drift"],
+ "clone":  ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "36", "--kin", "0", "--foreign", "5.0", "--arch-mu", "0.0", "--control", "drift"]
+}

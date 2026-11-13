@@ -1,0 +1,138 @@
+"""The neural world: its rules one at a time, then the program and its flags."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from helpers import GOLDEN, REPO, first_difference, jsonl, run
+
+sys.path.insert(0, str(REPO))
+import pill                                            # noqa: E402
+import world_net                                       # noqa: E402
+
+WORLD = REPO / "world_net.py"
+
+
+def founder(vocab=pill.VOCAB, seqlen=pill.SEQLEN):
+    g = dict(world_net.SEED)
+    g["weights"] = world_net.encode_weights(pill.init_params(g["arch"], np.random.default_rng(0), vocab, seqlen))
+    return g
+
+
+def organism(*lineage):
+    return {"lineage": list(lineage)}
+
+
+class Births(unittest.TestCase):
+    def test_a_child_takes_the_first_id_drawn_when_it_is_free(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = "%03d-%04x" % (1, np.random.default_rng(3).integers(0, 0xFFFF))
+            born = world_net.write_child(founder(), 12, tmp, np.random.default_rng(3), mutant=False)
+            self.assertEqual(born, first)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], [first + ".json"])
+
+    def test_a_child_records_where_it_comes_from(self):
+        parent = dict(founder(), id="007-beef", gen=7, lineage=["a%d" % i for i in range(24)])
+        with tempfile.TemporaryDirectory() as tmp:
+            born = world_net.write_child(parent, 1, tmp, np.random.default_rng(0), mutant=False)
+            child = json.loads((Path(tmp) / (born + ".json")).read_text())
+        self.assertEqual((child["gen"], child["parent"]), (8, "007-beef"))
+        self.assertEqual(child["energy"], 2, "no child starts with less than 2")
+        self.assertEqual(child["lineage"], ["a%d" % i for i in range(1, 24)] + [born])
+
+    def test_mutation_always_leaves_a_brain_that_fits_its_architecture(self):
+        """Once, a mutation from two layers to one crashed the world (about one birth in 300)."""
+        rng = np.random.default_rng(1)
+        g = founder(pill.HOPVOCAB, pill.HOPLEN)
+        depths = set()
+        with mock.patch.object(world_net, "ARCH_MU", 1.0), mock.patch.object(world_net, "MAX_LAYERS", 6):
+            for _ in range(300):
+                g = world_net.mutate(g, rng)
+                arch = g["arch"]
+                self.assertTrue(pill.arch_ok(world_net.decode_weights(g["weights"]), arch), arch)
+                self.assertIn(arch["layers"], range(1, 7))
+                self.assertIn(arch["d"], (16, 24, 32, 48))
+                self.assertIn(arch["mlp"], (1, 2, 3))
+                depths.add(arch["layers"])
+        self.assertEqual(depths, {1, 2, 3, 4, 5, 6}, "the walk should have pressed against both ends")
+
+
+class Kin(unittest.TestCase):
+    """Prey must not be kin: a shared parent or grandparent."""
+
+    def test_siblings_and_cousins_are_kin(self):
+        self.assertTrue(world_net.kin(organism("root", "p", "a"), organism("root", "p", "b")))
+        self.assertTrue(world_net.kin(organism("g", "p1", "a"), organism("g", "p2", "b")))
+
+    def test_second_cousins_are_not(self):
+        self.assertFalse(world_net.kin(organism("gg", "g1", "p1", "a"), organism("gg", "g2", "p2", "b")))
+
+    def test_the_kin_flag_sets_how_far_back_kinship_reaches(self):
+        with mock.patch.object(world_net, "KIN_DEPTH", 0):
+            self.assertFalse(world_net.kin(organism("root", "p", "a"), organism("root", "p", "b")))
+        with mock.patch.object(world_net, "KIN_DEPTH", 3):
+            self.assertTrue(world_net.kin(organism("gg", "g1", "p1", "a"), organism("gg", "g2", "p2", "b")))
+
+
+class Rules(unittest.TestCase):
+    def test_eras_follow_one_another_and_the_last_runs_on(self):
+        asked = [world_net.era_at([3, 12, 15], g) for g in (0, 2, 3, 14, 15, 29, 40)]
+        self.assertEqual(asked, [1, 1, 2, 2, 3, 3, 3])
+        self.assertEqual(world_net.era_at([], 5), 0, "no eras: the one-hop task of version 1")
+
+    def test_fertility_is_poor_inside_the_set_and_far_from_it(self):
+        self.assertEqual(world_net.fertility(0.0, 0.0, 60), 0.30)      # never escapes
+        self.assertEqual(world_net.fertility(2.0, 2.0, 60), 0.35)      # escapes at once
+
+    def test_a_deeper_look_turns_frozen_ground_into_coastline(self):
+        """Just off the boundary a point escapes late: frozen at 60 iterations, rich at 400."""
+        self.assertEqual(world_net.fertility(-0.75, 0.01, 60), 0.30)
+        self.assertGreater(world_net.fertility(-0.75, 0.01, 400), 2.0)
+
+    def test_brain_distance_is_relative_and_shapes_must_match(self):
+        p = pill.init_params({"d": 16, "mlp": 1, "layers": 1}, np.random.default_rng(0))
+        self.assertEqual(world_net.brain_distance(p, p), 0.0)
+        bigger = {k: 1.1 * v for k, v in p.items()}
+        self.assertAlmostEqual(world_net.brain_distance(p, bigger), 0.1 / 1.05, places=12)
+        other = pill.init_params({"d": 16, "mlp": 1, "layers": 2}, np.random.default_rng(0))
+        self.assertEqual(world_net.brain_distance(p, other), float("inf"))
+
+    def test_a_task_drawn_from_text_still_has_one_right_answer(self):
+        text = "the quick brown fox jumps over the lazy dog " * 200
+        x, y, vocab = world_net.make_task(text, 300, np.random.default_rng(0))
+        self.assertEqual((x.shape, vocab), ((300, 9), 12))
+        for row, answer in zip(x, y):
+            prefix, query = list(row[:-1]), row[-1]
+            self.assertEqual(len(set(prefix)), 8)
+            self.assertEqual(answer, prefix[prefix.index(query) + 1])
+
+
+class Program(unittest.TestCase):
+    """world_net.py as it is started from a shell."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = Path(self.tmp.name) / "run"
+        self.addCleanup(self.tmp.cleanup)
+        self.before = sorted(p.name for p in REPO.iterdir())
+
+    def assertNothingNewBesideTheProgram(self):
+        self.assertEqual(sorted(p.name for p in REPO.iterdir() if p.name != "__pycache__"),
+                         [n for n in self.before if n != "__pycache__"])
+
+    def test_values_out_of_range_stop_the_run(self):
+        for flags in (["--rank", "wealth"], ["--control", "lottery"], ["--eras", "3,0,5"], ["--eras", "1,1,1,1"]):
+            with self.subTest(flags=flags):
+                done = run(WORLD, ["--gens", "0", "--out", self.out] + flags)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(flags[0], done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

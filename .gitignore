@@ -14,3 +14,4 @@ paper/*.aux
 paper/*.log
 paper/*.out
 !data/**/*.jsonl
+!tests/golden/*.jsonl
