@@ -23,15 +23,18 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
+       python3 world_net.py --seed 8 --out runs/s8    # a folder per run: several can run at once
        python3 world_net.py --help             # every flag
 """
 import argparse
 import base64
+import hashlib
 import io
 import json
 import random
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -292,6 +295,34 @@ def write_child(parent, energy, outdir, rng, mutant=True):
     return child["id"]
 
 
+# ---------------------------------------------------------------- provenance
+def code_version():
+    """Which code a run was made with, for its config file.
+
+    The commit of the checkout this program sits in (None outside git), git's
+    own hash of the two files that decide a run (what `git hash-object` prints,
+    so it can be checked against any commit), and whether those two files are
+    the commit's own: False means the run was made with uncommitted changes.
+    """
+    code = {}
+    for name in ("pill.py", "world_net.py"):
+        data = (ROOT / name).read_bytes()
+        code[name] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(ROOT)] + list(args), capture_output=True, text=True, timeout=20)
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit = committed = None
+    try:
+        commit = git("rev-parse", "HEAD")
+        if commit:
+            committed = all(git("rev-parse", "HEAD:" + name) == blob for name, blob in code.items())
+    except (OSError, subprocess.SubprocessError):      # no git on this machine
+        commit = committed = None
+    return dict(code, commit=commit, committed=committed)
+
+
 # ---------------------------------------------------------------- training
 def live(g, rng, text, steps, vocab, hops=0):
     """One organism's generation: train, then be measured.
@@ -385,6 +416,9 @@ def options():
     p.add_argument("--control", choices=("train", "drift"), default=None,
                    help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery")
     p.add_argument("--net", action="store_true", help="draw the one-hop task from the letters of a real text")
+    p.add_argument("--out", type=Path, default=ROOT, metavar="DIR",
+                   help="the folder the run writes into (default: this program's own); "
+                        "with a folder each, several runs can go at once")
     return p.parse_args()
 
 
@@ -403,9 +437,11 @@ def main():
             print("task letters: %s" % "".join(letter_stream(text)[0]))
 
     tag = "-" + control if control else ""
-    POP, DEAD = ROOT / ("net_pop" + tag), ROOT / ("net_dead" + tag)
-    LOG, REPORT = ROOT / ("net_world%s.jsonl" % tag), ROOT / ("net_report%s.md" % tag)
-    ORGS, CONFIG = ROOT / ("net_organisms%s.jsonl" % tag), ROOT / ("net_config%s.json" % tag)
+    out = opt.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    POP, DEAD = out / ("net_pop" + tag), out / ("net_dead" + tag)
+    LOG, REPORT = out / ("net_world%s.jsonl" % tag), out / ("net_report%s.md" % tag)
+    ORGS, CONFIG = out / ("net_organisms%s.jsonl" % tag), out / ("net_config%s.json" % tag)
     if control == "train":
         pop0 = 1                     # one brain: never mutated, never culled, never hunted
 
@@ -437,7 +473,9 @@ def main():
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
-        "net": text is not None}, indent=1), encoding="utf-8")
+        "net": text is not None, "code": code_version(),
+        "python": "%d.%d.%d" % sys.version_info[:3], "numpy": np.__version__,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
     orgs = open(ORGS, "w", encoding="utf-8")       # every organism, every generation
     t0 = time.time()

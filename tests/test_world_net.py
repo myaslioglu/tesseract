@@ -163,6 +163,47 @@ class Program(unittest.TestCase):
                 self.assertIn(flags[0], done.stderr)
                 self.assertNotIn("Traceback", done.stderr)
 
+    def test_out_puts_everything_in_the_folder_named(self):
+        done = run(WORLD, ["--gens", "2", "--K", "6", "--steps", "5", "--seed", "3", "--control", "drift",
+                           "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["net_config-drift.json", "net_dead-drift", "net_organisms-drift.jsonl",
+                          "net_pop-drift", "net_report-drift.md", "net_world-drift.jsonl"])
+        self.assertNothingNewBesideTheProgram()
+
+    def test_out_changes_where_a_run_is_written_not_the_run(self):
+        flags = json.loads((GOLDEN / "cases.json").read_text())["v1"]
+        done = run(WORLD, flags + ["--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(first_difference(jsonl(self.out / "net_world.jsonl"), jsonl(GOLDEN / "v1.jsonl")))
+        self.assertIsNone(first_difference(jsonl(self.out / "net_organisms.jsonl"),
+                                           jsonl(GOLDEN / "v1.organisms.jsonl")))
+
+    def test_a_run_records_which_code_made_it(self):
+        done = run(WORLD, ["--gens", "0", "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        config = json.loads((self.out / "net_config.json").read_text())
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(REPO)] + list(args), capture_output=True, text=True)
+
+        head = git("rev-parse", "HEAD")
+        if head.returncode != 0:                       # an archive without its history
+            self.assertIsNone(config["code"]["commit"])
+            self.assertIsNone(config["code"]["committed"])
+        else:
+            self.assertEqual(config["code"]["commit"], head.stdout.strip())
+            changed = git("status", "--porcelain", "--", "pill.py", "world_net.py").stdout.strip()
+            self.assertEqual(config["code"]["committed"], not changed)
+        for name in ("pill.py", "world_net.py"):       # git's own name for the file's content
+            blob = subprocess.run(["git", "hash-object", "--no-filters", str(REPO / name)], capture_output=True, text=True)
+            if blob.returncode == 0:
+                self.assertEqual(config["code"][name], blob.stdout.strip())
+        self.assertEqual(config["python"], "%d.%d.%d" % sys.version_info[:3])
+        self.assertEqual(config["numpy"], np.__version__)
+        self.assertRegex(config["started"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
 
 if __name__ == "__main__":
     unittest.main()
