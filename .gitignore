@@ -14,5 +14,6 @@ paper/*.aux
 paper/*.log
 paper/*.out
 net_config*.json
+runs/
 !data/**/*.jsonl
 !tests/golden/*.jsonl
