@@ -122,6 +122,46 @@ class Rules(unittest.TestCase):
             self.assertEqual(answer, prefix[prefix.index(query) + 1])
 
 
+class Growing(unittest.TestCase):
+    """--control grow: one brain that adds a layer when it stops getting better."""
+
+    def dues(self, patience, lives):
+        stall = world_net.Stall(patience)
+        return [stall.due(era, acc) for era, acc in lives]
+
+    def test_a_layer_is_due_after_two_lives_without_progress(self):
+        lives = [(2, 0.20), (2, 0.21), (2, 0.19), (2, 0.22), (2, 0.20)]
+        self.assertEqual(self.dues(2, lives), [False, False, True, False, True])
+
+    def test_a_life_that_beats_the_best_by_more_than_the_margin_starts_the_count_again(self):
+        lives = [(2, 0.20), (2, 0.21), (2, 0.30), (2, 0.31), (2, 0.32)]
+        self.assertEqual(self.dues(2, lives), [False, False, False, False, True])
+
+    def test_beating_the_best_by_exactly_the_margin_is_not_progress(self):
+        self.assertEqual(self.dues(1, [(2, 0.25), (2, 0.30)]), [False, True])
+
+    def test_a_brain_that_has_solved_its_task_is_never_due(self):
+        self.assertEqual(self.dues(1, [(2, 0.95), (2, 0.90), (2, 0.97), (2, 0.92)]), [False] * 4)
+
+    def test_a_new_era_starts_the_count_and_the_best_afresh(self):
+        lives = [(1, 1.00), (2, 0.20), (2, 0.20), (3, 0.03), (3, 0.03)]
+        self.assertEqual(self.dues(2, lives), [False, False, False, False, True])
+
+    def test_patience_one_grows_after_a_single_idle_life(self):
+        self.assertEqual(self.dues(1, [(2, 0.20), (2, 0.20), (2, 0.20)]), [False, True, True])
+
+    def test_growing_adds_one_layer_and_changes_no_output(self):
+        g = founder(pill.HOPVOCAB, pill.HOPLEN)
+        taller = world_net.grown(g, np.random.default_rng(0))
+        self.assertEqual((g["arch"]["layers"], taller["arch"]["layers"]), (2, 3))
+        self.assertEqual({k: v for k, v in taller["arch"].items() if k != "layers"},
+                         {k: v for k, v in g["arch"].items() if k != "layers"})
+        x, _ = pill.make_hops(64, np.random.default_rng(1), 1)
+        before = pill.forward(world_net.decode_weights(g["weights"]), x, 2, keep=False)[0]
+        after = pill.forward(world_net.decode_weights(taller["weights"]), x, 3, keep=False)[0]
+        self.assertTrue(np.array_equal(before, after))
+
+
 class Program(unittest.TestCase):
     """world_net.py as it is started from a shell."""
 
@@ -179,6 +219,32 @@ class Program(unittest.TestCase):
         self.assertIsNone(first_difference(jsonl(self.out / "net_world.jsonl"), jsonl(GOLDEN / "v1.jsonl")))
         self.assertIsNone(first_difference(jsonl(self.out / "net_organisms.jsonl"),
                                            jsonl(GOLDEN / "v1.organisms.jsonl")))
+
+    def organisms(self, flags):
+        done = run(WORLD, flags + ["--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return jsonl(next(self.out.glob("net_organisms*.jsonl")))
+
+    def test_a_growing_brain_is_one_brain_that_only_gets_deeper(self):
+        """Fifteen steps a life teach nothing, so with patience 1 it grows at every chance, up to the cap."""
+        orgs = self.organisms(["--control", "grow", "--patience", "1", "--gens", "8", "--steps", "15",
+                               "--seed", "5", "--eras", "8", "--momentum", "0.9", "--max-layers", "4"])
+        self.assertEqual([o["gen"] for o in orgs], list(range(8)), "one brain in each generation")
+        depths = [o["layers"] for o in orgs]
+        self.assertEqual(depths, sorted(depths), "a layer was lost")
+        self.assertEqual((depths[0], depths[-1]), (2, 4))
+        self.assertTrue(all(b - a in (0, 1) for a, b in zip(depths, depths[1:])), depths)
+        self.assertEqual({(o["d"], o["mlp"], o["lr"]) for o in orgs}, {(32, 2, 0.05)}, "only the depth may change")
+
+    def test_a_lineage_is_one_brain_at_a_time_and_every_birth_mutates_it(self):
+        orgs = self.organisms(["--control", "line", "--layers", "4", "--arch-mu", "0", "--gens", "6",
+                               "--steps", "15", "--seed", "5", "--eras", "6", "--momentum", "0.9"])
+        self.assertEqual([o["gen"] for o in orgs], list(range(6)), "one brain in each generation")
+        for parent, child in zip(orgs, orgs[1:]):
+            self.assertEqual(child["parent"], parent["id"])
+        self.assertEqual({o["layers"] for o in orgs}, {4}, "--arch-mu 0 keeps the architecture")
+        self.assertEqual(len({o["lr"] for o in orgs}), 6, "the learning rate drifts at every birth")
+        self.assertFalse(any(o["hunter"] for o in orgs))
 
     def test_a_run_records_which_code_made_it(self):
         done = run(WORLD, ["--gens", "0", "--out", self.out])
