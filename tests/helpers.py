@@ -21,11 +21,11 @@ def jsonl(path):
         return [json.loads(line) for line in fh]
 
 
-def run(script, args=(), cwd=None, stdin=None, timeout=1800):
+def run(script, args=(), cwd=None, stdin=None, timeout=1800, env=None):
     """Run a program with this interpreter; returns the finished process, whatever its exit code."""
     return subprocess.run([sys.executable, str(script)] + [str(a) for a in args], cwd=cwd, input=stdin,
                           capture_output=True, text=True, timeout=timeout,
-                          env=dict(os.environ, **ONE_THREAD))
+                          env=dict(os.environ, **ONE_THREAD, **(env or {})))
 
 
 def own_folder(folder, *programs):

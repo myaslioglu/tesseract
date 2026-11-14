@@ -3,7 +3,10 @@ name: tests
 # On every pull request and every push to master:
 #   quick    the test suite, on the oldest Python the README names and on a current one
 #   archive  nine archived runs started again and compared, over their first
-#            generations, with the records in data/ (real 800-step lives: minutes)
+#            generations, with the records in data/ (real 800-step lives: minutes);
+#            on a runner without AVX-512, which cannot reproduce the archive, the
+#            runs are made on a path every processor can take and compared with
+#            tests/portable/ (see tests/test_archive.py)
 on:
   pull_request:
   push:

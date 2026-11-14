@@ -744,8 +744,13 @@ run writes `net_world*.jsonl` (one record per generation),
 `net_organisms*.jsonl` (one per organism per generation), a `net_report*.md`
 table and `net_config*.json`: its settings, and the code that made it (the
 commit, and git's hash of `pill.py` and `world_net.py`). They go next to the
-program, or into the folder named with `--out`. A seed fixes every random draw in the neural world,
-though floating-point differences between machines can still nudge a run. The
+program, or into the folder named with `--out`. A seed fixes every random draw in the neural world.
+What the seed gives still depends on the processor. The archive was made on
+processors with AVX-512; on one without it the linear-algebra kernels round
+differently, and after a few hundred SGD steps the same seed has gone another
+way (the single brain with four layers, seed 7, ends its first life at 0.977
+with AVX-512 and at 0.945 or 0.953 without). A run made there is a run of the
+same world, but not the run in `data/`. The
 expression world is not seeded. The same commands run on
 [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper),
 with the code exactly as the paper's first version used it. [docs/WORLD.md](docs/WORLD.md) has
@@ -770,8 +775,11 @@ made with the code of version 2.0.0, two for the single-brain controls
 scripts, the single-brain study's analysis and the script behind two counts
 that its plan cites, against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
-`data/`, record for record. Both run on every pull request
-(`.github/workflows/tests.yml`). Records are compared exactly, except that a
+`data/`, record for record. A processor without AVX-512 cannot reproduce the
+archive (section 5.3): there the nine runs are made on a path every processor
+can take and compared with `tests/portable/`, the records this code produced
+on that path, and the test says which comparison it made. Both commands run
+on every pull request (`.github/workflows/tests.yml`). Records are compared exactly, except that a
 float may differ by one part in a billion: the last bits of a learning rate
 differ between processors.
 
