@@ -13,7 +13,9 @@ draws nothing. So is docs/make_single_brain.py, that study's planned analysis:
 tests/expected/make_single_brain.txt is what it printed the one time it was
 run for the study (its random splits are seeded). docs/seen_before_ranking.py
 does for the ranking study's plan what the first of these does for the
-single-brain study's.
+single-brain study's, and docs/make_ranking.py is that study's planned
+analysis: tests/expected/make_ranking.txt is what it printed the one time it
+was run for the study.
 """
 import importlib.util
 import os
@@ -31,7 +33,8 @@ SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8
                                     "docs/img/arms.png"],
            "docs/seen_before_single_brain.py": [],
            "docs/seen_before_ranking.py": [],
-           "docs/make_single_brain.py": ["docs/img/single_brain.png"]}
+           "docs/make_single_brain.py": ["docs/img/single_brain.png"],
+           "docs/make_ranking.py": ["docs/img/ranking.png"]}
 CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
 
 
