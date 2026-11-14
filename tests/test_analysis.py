@@ -11,7 +11,9 @@ docs/seen_before_single_brain.py is checked the same way: it prints the two
 counts from evolve-3's logs that the single-brain study's plan cites, and
 draws nothing. So is docs/make_single_brain.py, that study's planned analysis:
 tests/expected/make_single_brain.txt is what it printed the one time it was
-run for the study (its random splits are seeded).
+run for the study (its random splits are seeded). docs/seen_before_ranking.py
+does for the ranking study's plan what the first of these does for the
+single-brain study's.
 """
 import importlib.util
 import os
@@ -28,6 +30,7 @@ SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8
            "paper/make_figure.py": ["paper/fig_arms.pdf", "paper/fig_hops.pdf", "paper/fig_evolve3.pdf",
                                     "docs/img/arms.png"],
            "docs/seen_before_single_brain.py": [],
+           "docs/seen_before_ranking.py": [],
            "docs/make_single_brain.py": ["docs/img/single_brain.png"]}
 CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
 
