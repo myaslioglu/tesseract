@@ -23,6 +23,7 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
+       python3 world_net.py --control floor    # the lottery, but a brain below the energy floor starves
        python3 world_net.py --control grow     # one brain that adds a layer when it stops improving
        python3 world_net.py --control line     # one lineage: each life a mutated child, no selection
        python3 world_net.py --seed 8 --out runs/s8    # a folder per run: several can run at once
@@ -64,13 +65,16 @@ MAX_LAYERS = 3     # cap on attention blocks (--max-layers)
 MAX_HOPS = pill.MAXHOPS   # deepest era in a hop schedule; accuracy is logged at each depth
 MOMENTUM = 0.0     # SGD momentum inside a life (--momentum); 0 is the paper's learner
 RANK = "energy"    # what survival ranks (--rank): energy (the paper), gain (this life's
-                   # net gain, without inherited wealth), score (this life's points only)
+                   # net gain, without inherited wealth), score (this life's points only),
+                   # exact (those points before they are rounded)
+QUESTIONS = 128    # held-out questions a life's accuracy is measured on (--questions)
 SINGLE = ("train", "grow", "line")   # --control: one brain at a time, never culled, never hunted
 GROW_GAIN = 0.05   # --control grow: a life is progress if it beats its era's best accuracy by more than this
 SOLVED = 0.9       # --control grow: ...or if it reaches this; a brain that has solved its task does not grow
 RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
-         "score": lambda r: (-r["pts"], -r["energy"])}
+         "score": lambda r: (-r["pts"], -r["energy"]),
+         "exact": lambda r: (-r["exact"], -r["energy"])}
 
 SEED = {
     "id": "n000-root",
@@ -402,7 +406,7 @@ def live(g, rng, text, steps, vocab, hops=0):
                 vel[k] = MOMENTUM * vel[k] - arch["lr"] * scale * grad[k]
                 p[k] = p[k] + vel[k]
 
-    xh, yh, _ = task(text, 128, rng, hops)
+    xh, yh, _ = task(text, QUESTIONS, rng, hops)
     acc = pill.accuracy(p, arch, xh, yh)
     ret = 0.0
     mem = g.get("memory") or []
@@ -431,6 +435,14 @@ def eras_of(text):
     return eras
 
 
+def questions_of(text):
+    """--questions 1024: how many held-out questions measure a life."""
+    n = int(text)
+    if n < 8:
+        raise argparse.ArgumentTypeError("takes 8 or more: a life remembers eight of the questions it was asked")
+    return n
+
+
 def options():
     """The command line. A flag it does not know stops the run: a mistyped flag
     used to be passed over in silence, and the run went ahead in the default world."""
@@ -445,7 +457,10 @@ def options():
     p.add_argument("--eras", type=eras_of, default=[], metavar="N,N,N",
                    help="a world that deepens: generations of 1 hop, then 2, then 3, e.g. 3,12,15")
     p.add_argument("--rank", choices=list(RANKS), default=RANK,
-                   help="what survival ranks: energy, this life's gain, or this life's points (energy)")
+                   help="what survival ranks: energy, this life's gain, this life's points, "
+                        "or those points before rounding (energy)")
+    p.add_argument("--questions", type=questions_of, default=QUESTIONS, metavar="N",
+                   help="held-out questions a life's accuracy is measured on (128)")
     p.add_argument("--momentum", type=float, default=MOMENTUM, help="SGD momentum inside a life (0)")
     p.add_argument("--arch-mu", type=float, default=ARCH_MU,
                    help="chance per birth that the architecture mutates (0.02)")
@@ -455,8 +470,9 @@ def options():
                    help="generations back that make two organisms kin (2: a shared parent or grandparent)")
     p.add_argument("--foreign", type=float, default=FOREIGN,
                    help="relative weight distance from which a brain is worth eating (0.10)")
-    p.add_argument("--control", choices=("train", "drift", "grow", "line"), default=None,
+    p.add_argument("--control", choices=("train", "drift", "floor", "grow", "line"), default=None,
                    help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery; "
+                        "floor: that lottery, but a brain below the energy floor starves as under selection; "
                         "grow: one brain that adds a layer when it stops improving; "
                         "line: one lineage, each life a mutated child, no selection")
     p.add_argument("--patience", type=int, default=2,
@@ -470,12 +486,12 @@ def options():
 
 
 def main():
-    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK
+    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK, QUESTIONS
     opt = options()
     gens, K, steps, seed, control = opt.gens, opt.K, opt.steps, opt.seed, opt.control
     eras, layers0, pop0 = opt.eras, opt.layers, 10
     KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS = opt.kin, opt.foreign, opt.arch_mu, opt.max_layers
-    MOMENTUM, RANK = opt.momentum, opt.rank
+    MOMENTUM, RANK, QUESTIONS = opt.momentum, opt.rank, opt.questions
     text = None
     if opt.net:
         text = fetch_corpus()
@@ -520,6 +536,7 @@ def main():
     CONFIG.write_text(json.dumps({
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
+        "questions": QUESTIONS,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
         "net": text is not None, **({"patience": opt.patience} if control == "grow" else {}),
         "code": code_version(),
@@ -574,14 +591,16 @@ def main():
             gmap[f] = g
             fert = fertility(g["cr"], g["ci"], maxiter)
             pts = round(acc * 24) + round(ret * 4)
+            exact = acc * 24 + ret * 4          # the same points before rounding (--rank exact)
             if f in hunted:
                 pts = round(pts * 0.6)          # hunting costs foraging time
+                exact *= 0.6
             gain = max(0.0, pts * fert * (g["eff"] ** EFF_EXP))
             cost = UPKEEP * (g["eff"] ** 2)
             rows.append({"file": f, "g": g, "acc": acc, "ret": ret, "by_hop": by_hop,
                          "energy": energy[f] + round(gain) - round(cost),
                          "inherited": energy[f], "fert": fert, "gain": round(gain) - round(cost),
-                         "pts": pts})
+                         "pts": pts, "exact": exact})
 
         rows.sort(key=RANKS[RANK])
         mean_brood = sum(r["g"]["brood"] for r in rows) / len(rows)
@@ -590,6 +609,9 @@ def main():
             survivors = rows
         elif control == "drift":                    # same world, survival by lottery
             survivors = [rows[i] for i in rng.permutation(len(rows))][:n_surv]
+        elif control == "floor":                    # the lottery, among brains above the energy floor
+            fed = [r for r in rows if r["energy"] >= COST]
+            survivors = [fed[i] for i in rng.permutation(len(fed))][:n_surv]
         else:
             survivors = [r for r in rows if r["energy"] >= COST][:n_surv]
         for r in rows:

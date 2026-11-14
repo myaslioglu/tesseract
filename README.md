@@ -754,7 +754,7 @@ the expression world in full.
 ### 5.4 Tests
 
 ```bash
-python3 -m unittest discover -s tests                 # under a minute
+python3 -m unittest discover -s tests                 # a minute or two
 TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
@@ -762,10 +762,11 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
 The first command checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
-timeout) and the neural world's rules and flags. It runs eleven small neural
+timeout) and the neural world's rules and flags. It runs thirteen small neural
 worlds and compares every organism with the records in `tests/golden/`: nine
-made with the code of version 2.0.0, and two for the single-brain controls
-`grow` and `line`, made when those were added. It reruns the three analysis
+made with the code of version 2.0.0, two for the single-brain controls
+`grow` and `line` and two for `--rank exact` with `--questions` and for
+`--control floor`, each made when those were added. It reruns the three analysis
 scripts, the single-brain study's analysis and the script behind two counts
 that its plan cites, against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
@@ -811,6 +812,10 @@ differ between processors.
   otherwise unchanged; the tests hold the code to that. Two single-brain
   controls are new, `--control grow` and `--control line`, and so is the study
   run with them ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)).
+  Three more options, each off by default: `--questions N`, the number of
+  held-out questions a life's accuracy is measured on (128); `--rank exact`,
+  survival by this life's points before they are rounded; and `--control
+  floor`, random survival among the brains above the energy floor.
 
 
 If you use this code, please cite the software. Zenodo gives each version its

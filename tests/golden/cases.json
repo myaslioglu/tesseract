@@ -9,5 +9,7 @@
  "hunt":   ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "34", "--kin", "0", "--foreign", "0.0", "--arch-mu", "0.5", "--control", "drift"],
  "clone":  ["--gens", "5", "--K", "10", "--steps", "4", "--seed", "36", "--kin", "0", "--foreign", "5.0", "--arch-mu", "0.0", "--control", "drift"],
  "grow":   ["--gens", "8", "--steps", "15", "--seed", "5", "--eras", "3,5", "--momentum", "0.9", "--max-layers", "5", "--control", "grow", "--patience", "1"],
- "line":   ["--gens", "6", "--steps", "15", "--seed", "5", "--eras", "2,4", "--momentum", "0.9", "--arch-mu", "0.5", "--max-layers", "6", "--layers", "3", "--control", "line"]
+ "line":   ["--gens", "6", "--steps", "15", "--seed", "5", "--eras", "2,4", "--momentum", "0.9", "--arch-mu", "0.5", "--max-layers", "6", "--layers", "3", "--control", "line"],
+ "exact":  ["--gens", "6", "--K", "10", "--steps", "20", "--seed", "51", "--eras", "2,2,2", "--momentum", "0.9", "--arch-mu", "0.3", "--max-layers", "6", "--rank", "exact", "--questions", "512", "--kin", "0", "--foreign", "0.0"],
+ "floor":  ["--gens", "8", "--K", "8", "--steps", "40", "--seed", "11", "--eras", "4,4", "--momentum", "0.9", "--arch-mu", "0.5", "--max-layers", "6", "--control", "floor"]
 }

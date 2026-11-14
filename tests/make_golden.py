@@ -9,7 +9,8 @@ record per organism per generation) into tests/golden/.
 
 Nine of the records kept there were made with the code of version 2.0.0,
 before any change the tests guard; grow and line were recorded when those two
-controls were added. They hold the neural world to its word: the same flags
+controls were added, exact and floor (--rank exact with --questions, and
+--control floor) when those were. They hold the neural world to its word: the same flags
 and seed give the same organisms, generation by generation. Run this again
 only when a change to what a seed produces is intended, and say so in the
 commit. Otherwise a difference is a bug in the change, not in the record.

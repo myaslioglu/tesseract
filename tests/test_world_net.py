@@ -208,7 +208,8 @@ class Program(unittest.TestCase):
         self.assertFalse((self.out / "net_config.json").exists(), "the run started anyway")
 
     def test_values_out_of_range_stop_the_run(self):
-        for flags in (["--rank", "wealth"], ["--control", "lottery"], ["--eras", "3,0,5"], ["--eras", "1,1,1,1"]):
+        for flags in (["--rank", "wealth"], ["--control", "lottery"], ["--eras", "3,0,5"], ["--eras", "1,1,1,1"],
+                      ["--questions", "4"]):
             with self.subTest(flags=flags):
                 done = run(WORLD, ["--gens", "0", "--out", self.out] + flags)
                 self.assertNotEqual(done.returncode, 0)
@@ -257,6 +258,74 @@ class Program(unittest.TestCase):
         self.assertEqual({o["layers"] for o in orgs}, {4}, "--arch-mu 0 keeps the architecture")
         self.assertEqual(len({o["lr"] for o in orgs}), 6, "the learning rate drifts at every birth")
         self.assertFalse(any(o["hunter"] for o in orgs))
+
+    def generations(self, flags):
+        """The organisms of a run, generation by generation."""
+        gens = {}
+        for o in self.organisms(flags):
+            gens.setdefault(o["gen"], []).append(o)
+        return gens
+
+    def test_questions_sets_how_many_questions_measure_a_life(self):
+        """The accuracy survival sees is a count of right answers out of --questions."""
+        orgs = self.organisms(["--questions", "250", "--gens", "2", "--K", "6", "--steps", "5", "--seed", "3",
+                               "--eras", "2"])
+        self.assertTrue(all(abs(o["acc"] * 250 - round(o["acc"] * 250)) < 1e-6 for o in orgs))
+        self.assertTrue(any(abs(o["acc"] * 128 - round(o["acc"] * 128)) > 0.1 for o in orgs),
+                        "every accuracy is a count out of 128 as well: the test shows nothing")
+        self.assertTrue(all(abs(a * 128 - round(a * 128)) < 0.07 for o in orgs for a in o["acc_by_hop"]),
+                        "the accuracies logged at each depth are still measured on 128 questions")
+        self.assertEqual(json.loads((self.out / "net_config.json").read_text())["questions"], 250)
+
+    def test_a_life_is_measured_on_128_questions_unless_told(self):
+        orgs = self.organisms(["--gens", "2", "--K", "6", "--steps", "5", "--seed", "3", "--eras", "2"])
+        self.assertTrue(all(abs(o["acc"] * 128 - round(o["acc"] * 128)) < 0.07 for o in orgs))
+        self.assertEqual(json.loads((self.out / "net_config.json").read_text())["questions"], 128)
+
+    def test_rank_exact_ranks_the_points_before_they_are_rounded(self):
+        """The run kept as tests/golden/exact. Ranked by rounded points, brains that tie are told apart by their
+        energy; here a brain is kept ahead of a richer one with the same rounded points. A hunter's points are
+        cut to 0.6 before rounding too: here that costs a hunter its place."""
+        gens = self.generations(json.loads((GOLDEN / "cases.json").read_text())["exact"])
+
+        def exact(o, hunted=0.6):                      # from the log, where accuracy has three decimals
+            return (o["acc"] * 24 + o["ret"] * 4) * (hunted if o["hunter"] else 1.0)
+
+        passed_over = paid = 0
+        for g, brains in gens.items():
+            fed = [o for o in brains if o["energy"] >= world_net.COST]
+            kept = [o for o in brains if o["survived"]]
+            lost = [o for o in fed if not o["survived"]]
+            self.assertTrue(all(o in fed for o in kept), "generation %d: a starving brain survived" % g)
+            if kept and lost:
+                self.assertLessEqual(max(map(exact, lost)), min(map(exact, kept)) + 0.03,
+                                     "generation %d: a brain with more points was left behind" % g)
+                passed_over += any((a["pts"], a["energy"]) > (b["pts"], b["energy"]) for a in lost for b in kept)
+                paid += any(a["hunter"] and exact(a, hunted=1.0) > min(map(exact, kept)) + 0.03 for a in lost)
+        self.assertGreater(passed_over, 0, "ranking the rounded points would have kept the same brains: "
+                                           "the test shows nothing")
+        self.assertGreater(paid, 0, "no hunter lost its place to the penalty: the test shows nothing of it")
+
+    def test_the_floor_lottery_starves_the_hungry_and_draws_among_the_fed(self):
+        """--control floor: the run kept as tests/golden/floor."""
+        flags = json.loads((GOLDEN / "cases.json").read_text())["floor"]
+        K = int(flags[flags.index("--K") + 1])
+        gens = self.generations(flags)
+        starved = drawn = 0
+        for g, brains in gens.items():
+            fed = [o for o in brains if o["energy"] >= world_net.COST]
+            kept = [o for o in brains if o["survived"]]
+            lost = [o for o in fed if not o["survived"]]
+            self.assertTrue(all(o in fed for o in kept), "generation %d: a starving brain survived" % g)
+            brood = sum(o["brood"] for o in brains) / len(brains)
+            room = max(3, min(len(brains), int(round(K / max(1.0, brood)))))
+            self.assertEqual(len(kept), min(room, len(fed)), "generation %d" % g)
+            starved += len(brains) - len(fed)
+            if kept and lost:                          # a ranking would never leave the richer or the better behind
+                drawn += (max(o["energy"] for o in lost) > min(o["energy"] for o in kept)
+                          and max(o["pts"] for o in lost) > min(o["pts"] for o in kept))
+        self.assertGreater(starved, 0, "nobody was below the floor: the test shows nothing")
+        self.assertGreater(drawn, 0, "the survivors could have been ranked: the test shows nothing")
 
     def test_a_run_records_which_code_made_it(self):
         done = run(WORLD, ["--gens", "0", "--out", self.out])
