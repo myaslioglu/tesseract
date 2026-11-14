@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the ranking study (docs/RANKING_STUDY.md): 100 new runs of fifteen generations.
+"""Run the ranking study (docs/RANKING_STUDY.md): 140 new runs of fifteen generations.
 
     python3 docs/run_ranking.py            # four runs at a time; safe to start again
     python3 docs/run_ranking.py --backup   # also commit each finished run's logs, unopened, and push
@@ -42,6 +42,7 @@ SHARED = ["--gens", "15", "--K", "12", "--steps", "800", "--eras", "3,12,15", "-
           "--arch-mu", "0.3", "--max-layers", "6"]
 ARMS = {"evolve": (range(27, 47), ["--rank", "score"]),                      # seeds 7 to 26 are evolve-3's runs
         "exact": (range(7, 47), ["--rank", "exact", "--questions", "1024"]),
+        "exact128": (range(7, 47), ["--rank", "exact", "--questions", "128"]),
         "floor": (range(7, 47), ["--control", "floor", "--rank", "score"])}
 JOBS = [(arm, seed) for seed in range(7, 47) for arm, (seeds, _) in ARMS.items() if seed in seeds]   # arms advance together
 ONE_THREAD = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
@@ -58,6 +59,24 @@ def git(*args):
 def note(**fields):
     with lock, open(STATUS, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(dict(fields, at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))) + "\n")
+
+
+def machine():
+    """The processor, and the kernels the linear-algebra library picks for it. A seed fixes a run on one kind of
+    processor; on another kind the same seed can go another way, so the kind is noted each time the script starts."""
+    cpu, flags = "unknown", []
+    try:
+        for line in open("/proc/cpuinfo", encoding="utf-8"):
+            if line.startswith("model name") and cpu == "unknown":
+                cpu = line.split(":", 1)[1].strip()
+            if line.startswith("flags") and not flags:
+                flags = line.split(":", 1)[1].split()
+    except OSError:
+        pass
+    probe = subprocess.run([sys.executable, "-c", "import numpy; numpy.ones((8, 8)) @ numpy.ones((8, 8))"],
+                           capture_output=True, text=True, env=dict(os.environ, OPENBLAS_VERBOSE="2", **ONE_THREAD))
+    core = [line.split(":", 1)[1].strip() for line in probe.stderr.splitlines() if line.startswith("Core:")]
+    return {"cpu": cpu, "avx2": "avx2" in flags, "avx512f": "avx512f" in flags, "blas_core": core[0] if core else "unknown"}
 
 
 def push():
@@ -126,7 +145,7 @@ if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
     todo = [j for j in JOBS if not (DATA / ("%s-s%d.jsonl" % j)).exists()]
     note(batch="started", commit=git("rev-parse", "HEAD").stdout.strip(), to_run=len(todo), of=len(JOBS),
-         push_exit=push() if BACKUP else None)
+         push_exit=push() if BACKUP else None, **machine())
     with ThreadPoolExecutor(4) as pool:                # four at a time
         list(pool.map(lambda j: job(*j), todo))
     left = [j for j in JOBS if not (DATA / ("%s-s%d.jsonl" % j)).exists()]

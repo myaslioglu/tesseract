@@ -8,12 +8,14 @@
 data/ranking/<arm>-s<seed>.jsonl            one record per generation
 data/ranking/<arm>-s<seed>.organisms.jsonl  every brain, every generation
 Arms, fifteen generations each (one hop for 3, two hops for 12):
-  evolve   survival ranks points (--rank score): seeds 7 to 26 are the first fifteen
-           generations of evolve-3's evolve arm (data/evolve3/), seeds 27 to 46 are new
-  exact    survival ranks the points before rounding, accuracy measured on 1024 questions
-           (--rank exact --questions 1024), seeds 7 to 46
-  floor    random survival among the brains above the energy floor (--control floor), seeds 7 to 46
-  drift    random survival (evolve-3's drift arm, seeds 7 to 26): a reference, in no test
+  evolve    survival ranks points (--rank score): seeds 7 to 26 are the first fifteen
+            generations of evolve-3's evolve arm (data/evolve3/), seeds 27 to 46 are new
+  exact     survival ranks the points before rounding, accuracy measured on 1024 questions
+            (--rank exact --questions 1024), seeds 7 to 46
+  exact128  the same ranking with accuracy measured on 128 questions as in every other arm
+            (--rank exact), seeds 7 to 46
+  floor     random survival among the brains above the energy floor (--control floor), seeds 7 to 46
+  drift     random survival (evolve-3's drift arm, seeds 7 to 26): a reference, in no test
 
 Written before the data. The accuracy of a generation is the population's mean
 accuracy on the era's task on the questions survival does not see (acc_by_hop
@@ -43,12 +45,14 @@ G, STEP, COST, SOLVED = 15, 3, 5, 0.95                  # generations; the step 
 ERA = range(STEP, G)                                    # the two-hop era
 ARCHIVED, ADDED, SEEDS = range(7, 27), range(27, 47), range(7, 47)
 NAMES = {"evolve": "C, survival ranks points", "exact": "R, a reliable score ranked exactly",
-         "floor": "F, a lottery above the energy floor", "drift": "D, a lottery (evolve-3, reference)"}
+         "exact128": "X, 128 questions ranked exactly", "floor": "F, a lottery above the energy floor",
+         "drift": "D, a lottery (evolve-3, reference)"}
 SETTINGS = {"gens": G, "K": 12, "steps": 800, "eras": [3, 12, 15], "momentum": 0.9, "arch_mu": 0.3, "max_layers": 6,
             "founder_layers": 2, "kin": 2, "foreign": 0.1, "net": False}
-ARM = {"evolve": (None, "score", 128), "exact": (None, "exact", 1024), "floor": ("floor", "score", 128)}
-NEW = {"evolve": ADDED, "exact": SEEDS, "floor": SEEDS}  # the runs this study makes
-RANKED = ("evolve", "exact")                            # the arms in which survival ranks a score
+ARM = {"evolve": (None, "score", 128), "exact": (None, "exact", 1024), "exact128": (None, "exact", 128),
+       "floor": ("floor", "score", 128)}
+NEW = {"evolve": ADDED, "exact": SEEDS, "exact128": SEEDS, "floor": SEEDS}   # the runs this study makes
+RANKED = ("evolve", "exact", "exact128")                # the arms in which survival ranks a score
 
 
 def jsonl(path):
@@ -74,7 +78,7 @@ runs["evolve"], orgs["evolve"] = both(OLD, "evolve", ARCHIVED)
 runs["drift"], orgs["drift"] = both(OLD, "drift", ARCHIVED)
 if PILOT:
     print("PILOT: seeds outside the study's, to try this script. Nothing below is a result of the study.\n")
-    for arm in ("exact", "floor"):
+    for arm in ("exact", "exact128", "floor"):
         runs[arm], orgs[arm] = both(DATA, arm, range(100, 200))
 elif POWER:
     pass                                               # only the archived population is used
@@ -83,7 +87,7 @@ else:
         r, o = both(DATA, arm, seeds)
         runs.setdefault(arm, {}).update(r)
         orgs.setdefault(arm, {}).update(o)
-    want_seeds = {"evolve": SEEDS, "exact": SEEDS, "floor": SEEDS, "drift": ARCHIVED}
+    want_seeds = {"evolve": SEEDS, "exact": SEEDS, "exact128": SEEDS, "floor": SEEDS, "drift": ARCHIVED}
     short = {arm: sorted(set(want_seeds[arm]) - set(runs[arm])) for arm in want_seeds if set(runs[arm]) != set(want_seeds[arm])}
     if short:
         sys.exit("not every run is here; the analysis runs once, on all of them. Missing seeds: %s" % short)
@@ -206,7 +210,7 @@ if POWER:
     sys.exit(0)
 
 
-ORDER = [arm for arm in ("evolve", "exact", "floor", "drift") if runs.get(arm)]
+ORDER = [arm for arm in ("evolve", "exact", "exact128", "floor", "drift") if runs.get(arm)]
 print("runs per arm:", {arm: len(runs[arm]) for arm in ORDER})
 print("\n%-38s %-10s %-22s %-22s %-18s %s" % ("arm", "recovered", "last-3 accuracy", "as survival saw it", "a solver appeared", "died out"))
 for arm in ORDER:
@@ -227,7 +231,9 @@ if {"exact", "evolve"} <= set(ORDER):
           "%.3f against %.3f, two-sided permutation p = %.5f" % compare("exact", "evolve", last3, runs))
 
 planned = [("last-3 accuracy, the lottery above the floor against the points", "floor", "evolve", last3, runs),
-           ("generations to the first solver, the reliable score against the points", "exact", "evolve", wait, orgs)]
+           ("generations to the first solver, the reliable score against the points", "exact", "evolve", wait, orgs),
+           ("last-3 accuracy, 128 questions ranked exactly against the points", "exact128", "evolve", last3, runs),
+           ("last-3 accuracy, the reliable score against 128 questions ranked exactly", "exact", "exact128", last3, runs)]
 tested = [(name, compare(a, b, measure, source)) for name, a, b, measure, source in planned if {a, b} <= set(ORDER)]
 print("\nSECONDARY  two-sided permutation tests, Holm's correction over the %d:" % len(tested))
 adjusted, worst = {}, 0.0
@@ -235,18 +241,18 @@ for i, (name, (_, _, p)) in enumerate(sorted(tested, key=lambda t: t[1][2])):
     worst = max(worst, min(1.0, (len(tested) - i) * p))
     adjusted[name] = worst
 for n, (name, (ma, mb, p)) in enumerate(tested, start=1):
-    print("  %d. %-72s %.3f against %.3f, p = %.5f, Holm %.5f" % (n, name, ma, mb, p, adjusted[name]))
+    print("  %d. %-74s %.3f against %.3f, p = %.5f, Holm %.5f" % (n, name, ma, mb, p, adjusted[name]))
 
 print("\nDESCRIPTIVE (no test; Fisher's p for orientation only)")
 print("  counts of runs, against the points and against the lottery of evolve-3:")
-for arm in ("exact", "floor"):
+for arm in ("exact", "exact128", "floor"):
     if arm in ORDER:
         for what, count in (("recovered", lambda a: sum(recovered(r) for r in runs[a].values())),
                             ("a solver appeared", lambda a: sum(first_solver(o) is not None for o in orgs[a].values()))):
             out = ["%s %d of %d, p = %.3f" % (other, count(other), len(runs[other]),
                                               fisher_two_sided(count(arm), len(runs[arm]), count(other), len(runs[other])))
                    for other in ("evolve", "drift")]
-            print("    %-6s %-18s %2d of %2d | %s" % (arm, what, count(arm), len(runs[arm]), " | ".join(out)))
+            print("    %-8s %-18s %2d of %2d | %s" % (arm, what, count(arm), len(runs[arm]), " | ".join(out)))
 print("  generations (median, range; runs): from the step to recovery | to the first solver | from the first solver to recovery:")
 for arm in ORDER:
     out = []
@@ -256,7 +262,7 @@ for arm in ORDER:
     for t in ([v for v in rec if v is not None], [v for v in sol if v is not None], gap):
         out.append("%.1f (%d to %d; %d)" % (np.median(t), min(t), max(t), len(t)) if t else "none")
     lost = sum(a is None and b is not None for a, b in zip(rec, sol))
-    print("    %-7s %s | a solver appeared and the run did not recover: %d" % (arm, " | ".join(out), lost))
+    print("    %-8s %s | a solver appeared and the run did not recover: %d" % (arm, " | ".join(out), lost))
 
 
 def score(o):
@@ -286,11 +292,11 @@ for arm in ORDER:
             same.append(len(set(np.argsort(-x, kind="stable")[:kept]) & set(np.argsort(-y, kind="stable")[:kept])) / max(1, kept))
             chance.append(kept / len(brains))
             if arm in RANKED:                          # a lottery ranks nothing
-                key = [score(b) if arm == "exact" else b["pts"] for b in brains]
+                key = [b["pts"] if arm == "evolve" else score(b) for b in brains]
                 pairs += len(key) * (len(key) - 1) // 2
                 tied += sum(key[i] == key[j] for i in range(len(key)) for j in range(i + 1, len(key)))
     if n and sxx > 0 and syy > 0:
-        print("    %-7s %4d generations, %5d brains | reliability (its covariance with the unseen accuracy over its variance) %.2f"
+        print("    %-8s %4d generations, %5d brains | reliability (its covariance with the unseen accuracy over its variance) %.2f"
               " | r with the unseen accuracy %.2f | the top by it that are the top by the unseen: %.2f (by chance %.2f)"
               " | pairs tied on what survival ranked: %s"
               % (arm, gens, n, sxy / sxx, sxy / np.sqrt(sxx * syy), np.mean(same), np.mean(chance),
@@ -307,7 +313,7 @@ for arm in ORDER:
                 starved += b["energy"] < COST and not b["survived"]
                 passed += b["energy"] >= COST and not b["survived"]
     alive = [r[G - 1]["mean_layers"] for r in runs[arm].values() if len(r) == G]
-    print("    %-7s %4.1f%% | %5d and %5d | %5.0f | %.2f"
+    print("    %-8s %4.1f%% | %5d and %5d | %5.0f | %.2f"
           % (arm, 100 * below / n, starved, passed, np.mean([sum(rec["pop"] for rec in r) for r in runs[arm].values()]),
              np.mean(alive) if alive else float("nan")))
 if not PILOT and "evolve" in ORDER:
@@ -324,7 +330,8 @@ import matplotlib.pyplot as plt                       # noqa: E402
 
 plt.rcParams.update({"font.family": "serif", "font.size": 8, "axes.linewidth": 0.6,
                      "xtick.major.width": 0.6, "ytick.major.width": 0.6, "pdf.fonttype": 42})
-SHOW = {"evolve": ("#1f4e9c", "-"), "exact": ("#c0782f", "-"), "floor": ("#3b8a5a", "--"), "drift": ("0.45", ":")}
+SHOW = {"evolve": ("#1f4e9c", "-"), "exact": ("#c0782f", "-"), "exact128": ("#8a3b7a", "-."),
+        "floor": ("#3b8a5a", "--"), "drift": ("0.45", ":")}
 fig, (ax, bx) = plt.subplots(2, 1, figsize=(5.2, 3.6), sharex=True, gridspec_kw={"height_ratios": [1.6, 1]})
 g = np.arange(G)
 for arm, (color, ls) in SHOW.items():
@@ -345,7 +352,7 @@ bx.set_ylabel("share of runs\nwith a solver so far")
 bx.set_xlabel("generation (800 SGD steps each)")
 bx.set_xlim(0, G - 1)
 fig.legend(*ax.get_legend_handles_labels(), frameon=False, fontsize=6, ncol=2, loc="upper center")   # clear of the curves
-fig.tight_layout(pad=0.3, rect=(0, 0, 1, 0.91))
+fig.tight_layout(pad=0.3, rect=(0, 0, 1, 0.88))
 out = ROOT / "docs" / "img" / "ranking.png"
 fig.savefig(out, dpi=220, bbox_inches="tight", pad_inches=0.04)
 print("wrote", out.relative_to(ROOT))

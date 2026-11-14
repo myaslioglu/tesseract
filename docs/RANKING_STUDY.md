@@ -60,6 +60,11 @@ Three options have been added for this, each off by default:
   and the lottery above it may recover as the ranked population does. If the
   ranking is what spreads solvers, it should recover rarely, as random
   survival does. No direction is assumed.
+- **The exact ranking by itself** (arm X; written with the arm, after the
+  pilots were read). If the pilots' recoveries come from the longer test, X
+  should do as C does and R better than X. If they come from ranking exactly,
+  which leaves almost no ties for energy to break, X should do as R does.
+  Both may hold in part. No direction is assumed.
 
 ## What was seen before this plan
 
@@ -90,16 +95,29 @@ Three options have been added for this, each off by default:
   - A solver appears in 8 of 20 runs under selection and in 6 of 20 under
     random survival; 6 and 0 recover.
 - Pilot runs at the study's settings, on seeds outside the study's, kept in
-  [data/ranking/pilot/](../data/ranking/pilot/): the reliable score, seeds 101
-  and 102, and the lottery above the floor, seeds 101 and 102.
-  *(Their outcomes will be written here before the first run of the study.
-  The hypotheses above were written before they were read.)*
+  [data/ranking/pilot/](../data/ranking/pilot/); `python3 docs/make_ranking.py
+  --pilot` prints them:
+  - the reliable score, seeds 101 and 102: both recovered from the step to two
+    hops, 6 and 8 generations after it (last-3 accuracy 0.97). A solver
+    appeared 4 and 7 generations after the step. The two populations ended
+    with 3.96 layers on average; C's archived runs end the era with 2.77. In
+    the 11 generations without a solver the reliability of the accuracy
+    survival saw came out at 0.65, and 1.5% of the pairs of brains were tied;
+  - the lottery above the floor, seeds 101 and 102: neither recovered (last-3
+    accuracy 0.38). A solver appeared in one of them, 9 generations after the
+    step. 22.5% of the brains were below the floor.
+- The hypotheses above were written before the pilots were read (commit
+  ce5cbdb has them, with these lines still empty), and are left as they were.
+  The pilot of the reliable score speaks for an effect, on two seeds. Because
+  of it one arm, X, was added before any run of the study (Design), so that
+  an effect of R can be taken apart; X has had no pilot.
 - Tiny runs of the new options for the tests (`tests/golden/exact*`,
   `floor*`): twenty to forty SGD steps a life, which teach nothing. They show
   the mechanics only.
 - Parity anchor: this code, at the study's settings, seed 7, `--rank score`,
-  fifteen generations. *(To be compared with the first fifteen generations of
-  evolve-3's evolve arm, seed 7, before the first run of the study.)*
+  `--gens 15`, reproduces the first fifteen generations of evolve-3's evolve
+  arm, seed 7, in full (15 generation records and all 170 organism records).
+  It reproduces published data and carries no information about the new arms.
 - Not run at the study's settings before this plan: any run with
   `--questions`, `--rank exact` or `--control floor` other than the pilots.
 
@@ -114,6 +132,7 @@ generations ask one hop and twelve ask two; the third era does not begin.
 |---|---|---|
 | C, survival ranks points | `--rank score` | seeds 7 to 26: the first fifteen generations of evolve-3's evolve arm, reused (`data/evolve3/evolve-s*`); seeds 27 to 46: new, `data/ranking/evolve-s*` |
 | R, a reliable score ranked exactly | `--rank exact --questions 1024` | new, `data/ranking/exact-s*` |
+| X, 128 questions ranked exactly | `--rank exact --questions 128` | new, `data/ranking/exact128-s*` |
 | F, a lottery above the energy floor | `--control floor --rank score` | new, `data/ranking/floor-s*` |
 | D, a lottery (reference, in no test) | `--control drift` | the first fifteen generations of evolve-3's drift arm, seeds 7 to 26, reused |
 
@@ -126,8 +145,13 @@ could see only large effects.
 R changes two things together, the number of questions and the rounding,
 because either alone leaves the other's error in place: at 1024 questions the
 error of a measurement and the error of rounding to a 24th are about the same
-size (0.012 each). In F `--rank score` does not change who survives a lottery;
-it sets which brain the log calls the fittest.
+size (0.012 each). X changes the rounding alone: the test keeps its 128
+questions and its reliability, but its result is ranked as it is, which
+leaves few ties for energy to break. C against X is therefore the exact
+ranking by itself, and X against R the longer test by itself, under one
+ranking rule. X was added after the pilots were read (above); the draft of
+this plan (commit ce5cbdb) had C, R and F. In F `--rank score` does not
+change who survives a lottery; it sets which brain the log calls the fittest.
 
 C's seeds 7 to 26 are reused because the code they ran (commit 0d72f5c) and
 the code of this study differ only in changes that leave that arm alone:
@@ -152,7 +176,8 @@ with the same seed before the analysis.
 ### Primary test
 
 **R against C, last-3 accuracy at two hops**, two-sided permutation test on
-the difference in means (100,000 random splits), at the 0.05 level.
+the difference in means (100,000 random splits), at the 0.05 level. It is the
+primary test of the draft, fixed before the pilots were read.
 
 Why this test: it asks whether selection in this world is limited by the
 quality of its measurement, which is the one of the two questions that has not
@@ -169,12 +194,18 @@ forty seeds would have seen a difference of 0.2 with probability about 0.75.
 
 ### Secondary tests
 
-Two-sided permutation tests, Holm's correction over the two:
+Two-sided permutation tests, Holm's correction over the four:
 
 1. F against C, last-3 accuracy at two hops (what the ranking adds to the
    floor);
 2. R against C, generations from the step to the first solver, a run without a
-   solver counting as the era's twelve (where a reliable score could act).
+   solver counting as the era's twelve (where a reliable score could act);
+3. X against C, last-3 accuracy at two hops (the exact ranking by itself);
+4. R against X, last-3 accuracy at two hops (the longer test by itself).
+
+Tests 3 and 4 came with X, after the pilots. They are what tells a longer
+test from an exact ranking if R differs from C; if it does not, they say
+little.
 
 ### Descriptive, no test
 
@@ -215,11 +246,13 @@ as a deviation, with the reason.
 
 ## Procedure
 
-`python3 docs/run_ranking.py --backup` runs the 100 new runs four at a time
+`python3 docs/run_ranking.py --backup` runs the 140 new runs four at a time
 (the machine has four cores), queued by seed so that every arm advances
-together: about forty core-hours, ten hours in all. The script refuses to
+together: about forty-five core-hours, eleven or twelve hours in all. The script refuses to
 start unless this plan, the analysis script, itself and the two programs are
 committed as they stand, and every run's settings file records the commit.
+Each time it starts it notes the processor and the kernels the
+linear-algebra library picks for it (Limits).
 Each run has its own directory (`--out`); when it exits 0 its settings and
 logs are copied to `data/ranking/`, the generation log last, so that a run
 whose generation log is there is a run kept whole. While the runs go, only
@@ -236,7 +269,7 @@ started again, every kept file is compared with the file in its run folder,
 byte for byte, if the run folders survived, and unpushed backups are pushed.
 Runs that were going start from scratch with the same seed.
 
-The analysis script runs once, after all 100 runs are kept. Before that, two
+The analysis script runs once, after all 140 runs are kept. Before that, two
 checks that read no result: every kept file is compared with the file in its
 run folder, and the script is tried from its first line to its figure on a
 made-up data set (the pilot's logs under the study's names, in a scratch
@@ -250,9 +283,10 @@ for all) and stops if a check fails.
   at three hops, where the two measurements already agree better before a
   solver exists (0.77), is not asked.
 - R is a reliable score, not only a longer test: more questions and no
-  rounding together, and they are not separated. Its exact ranking also
-  leaves few ties for energy to break, so the ground a brain stands on counts
-  for less in who survives; and the energy a life earns comes from points
+  rounding together. X takes the two apart as far as one arm can; a longer
+  test under rounded points is not run. An exact ranking also leaves few ties
+  for energy to break, so the ground a brain stands on counts for less in who
+  survives, in R and in X; and in R the energy a life earns comes from points
   rounded from the more exact accuracy. The reliability of 0.89 is a
   projection from evolve-3's logs; what R's score reaches is reported.
 - F against C changes the ranking and nothing else in the rules, but a
@@ -270,3 +304,11 @@ for all) and stops if a check fails.
   a given size would do, not what size to expect.
 - Hunting, the habitat and the clock of the eras are as in evolve-3; none is
   varied.
+- A seed fixes a run on one kind of processor. The archive was made, and this
+  study is run, on processors with AVX-512; without it the linear-algebra
+  kernels round differently and the same seed goes another way after a few
+  hundred SGD steps (found while this plan was written: on such a machine the
+  comparison of `tests/test_archive.py` fails, and forcing those kernels here
+  reproduces its numbers). Every run then is a run of the same world, but not
+  the run the archive holds. If the machine is replaced by another kind while
+  the study runs, that is reported, with the runs made on each.
