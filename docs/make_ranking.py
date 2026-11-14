@@ -48,6 +48,7 @@ SETTINGS = {"gens": G, "K": 12, "steps": 800, "eras": [3, 12, 15], "momentum": 0
             "founder_layers": 2, "kin": 2, "foreign": 0.1, "net": False}
 ARM = {"evolve": (None, "score", 128), "exact": (None, "exact", 1024), "floor": ("floor", "score", 128)}
 NEW = {"evolve": ADDED, "exact": SEEDS, "floor": SEEDS}  # the runs this study makes
+RANKED = ("evolve", "exact")                            # the arms in which survival ranks a score
 
 
 def jsonl(path):
@@ -284,14 +285,16 @@ for arm in ORDER:
             kept = sum(b["survived"] for b in brains)
             same.append(len(set(np.argsort(-x, kind="stable")[:kept]) & set(np.argsort(-y, kind="stable")[:kept])) / max(1, kept))
             chance.append(kept / len(brains))
-            key = [score(b) if arm == "exact" else b["pts"] for b in brains]
-            pairs += len(key) * (len(key) - 1) // 2
-            tied += sum(key[i] == key[j] for i in range(len(key)) for j in range(i + 1, len(key)))
+            if arm in RANKED:                          # a lottery ranks nothing
+                key = [score(b) if arm == "exact" else b["pts"] for b in brains]
+                pairs += len(key) * (len(key) - 1) // 2
+                tied += sum(key[i] == key[j] for i in range(len(key)) for j in range(i + 1, len(key)))
     if n and sxx > 0 and syy > 0:
         print("    %-7s %4d generations, %5d brains | reliability (its covariance with the unseen accuracy over its variance) %.2f"
               " | r with the unseen accuracy %.2f | the top by it that are the top by the unseen: %.2f (by chance %.2f)"
-              " | pairs tied on what survival ranked: %.1f%%"
-              % (arm, gens, n, sxy / sxx, sxy / np.sqrt(sxx * syy), np.mean(same), np.mean(chance), 100 * tied / max(1, pairs)))
+              " | pairs tied on what survival ranked: %s"
+              % (arm, gens, n, sxy / sxx, sxy / np.sqrt(sxx * syy), np.mean(same), np.mean(chance),
+                 "%.1f%%" % (100 * tied / max(1, pairs)) if arm in RANKED else "nothing is ranked"))
 print("  the two-hop era: brains below the energy floor | of those that did not survive, below the floor and above it"
       " | brain lives a run | layers at generation %d (mean of runs alive)" % (G - 1))
 for arm in ORDER:
@@ -338,11 +341,11 @@ ax.text((STEP + G - 1) / 2, 1.07, "2 hops", ha="center", fontsize=7, color="0.35
 ax.set_ylim(0, 1.12)
 ax.set_ylabel("mean accuracy, this era")
 bx.set_ylim(0, 1.0)
-bx.set_ylabel("runs with a solver so far")
+bx.set_ylabel("share of runs\nwith a solver so far")
 bx.set_xlabel("generation (800 SGD steps each)")
 bx.set_xlim(0, G - 1)
-ax.legend(frameon=False, fontsize=6, loc="center right")
-fig.tight_layout(pad=0.3)
+fig.legend(*ax.get_legend_handles_labels(), frameon=False, fontsize=6, ncol=2, loc="upper center")   # clear of the curves
+fig.tight_layout(pad=0.3, rect=(0, 0, 1, 0.91))
 out = ROOT / "docs" / "img" / "ranking.png"
 fig.savefig(out, dpi=220, bbox_inches="tight", pad_inches=0.04)
 print("wrote", out.relative_to(ROOT))
