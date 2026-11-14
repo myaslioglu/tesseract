@@ -4,6 +4,10 @@
     python3 docs/run_ranking.py            # four runs at a time; safe to start again
     python3 docs/run_ranking.py --backup   # also commit each finished run's logs, unopened, and push
 
+Four runs go at a time, as the plan says; RANKING_WORKERS=N sets another number
+(a run does not depend on how many others are going: its own folder, its seed,
+one BLAS thread).
+
 It refuses to start unless the plan, the planned analysis, this script and the
 two programs are committed as they stand: the plan comes before the runs.
 
@@ -47,6 +51,7 @@ ARMS = {"evolve": (range(27, 47), ["--rank", "score"]),                      # s
 JOBS = [(arm, seed) for seed in range(7, 47) for arm, (seeds, _) in ARMS.items() if seed in seeds]   # arms advance together
 ONE_THREAD = {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 BACKUP = "--backup" in sys.argv
+WORKERS = max(1, int(os.environ.get("RANKING_WORKERS") or "4"))   # runs at a time; the plan says four
 PUSH_EVERY = 15 * 60                                    # seconds a push waits after the last one
 lock = threading.Lock()
 pushed_at = [0.0]
@@ -145,8 +150,8 @@ if __name__ == "__main__":
     DATA.mkdir(parents=True, exist_ok=True)
     todo = [j for j in JOBS if not (DATA / ("%s-s%d.jsonl" % j)).exists()]
     note(batch="started", commit=git("rev-parse", "HEAD").stdout.strip(), to_run=len(todo), of=len(JOBS),
-         push_exit=push() if BACKUP else None, **machine())
-    with ThreadPoolExecutor(4) as pool:                # four at a time
+         push_exit=push() if BACKUP else None, workers=WORKERS, **machine())
+    with ThreadPoolExecutor(WORKERS) as pool:                # four, unless RANKING_WORKERS says another number
         list(pool.map(lambda j: job(*j), todo))
     left = [j for j in JOBS if not (DATA / ("%s-s%d.jsonl" % j)).exists()]
     pushed = push() if BACKUP else None
