@@ -277,6 +277,21 @@ folder). Before it computes anything the script itself checks every new run
 (its three files, its arm's settings, committed code, the same two programs
 for all) and stops if a check fails.
 
+### Review
+
+The single-brain study's plan, scripts and code were reviewed independently
+before its runs. This study's were not. A reviewer was started; it was stopped
+by a usage limit before it reported, and stopped again, after it had been
+resumed, to spare the quota, so nothing of it is used. The study goes ahead
+without that review. What was done instead: the code of the new options has
+its own tests (golden records for each, and deliberate faults put in one at a
+time, which the tests noticed); the pilots; the parity anchor; and the
+analysis script was tried from its first line to its figure on made-up data,
+which found and removed two faults. A flaw found in the plan, the analysis
+script or the runner after the runs have started is reported as a deviation,
+with what it changed; a flaw in the two programs the runs ran means that the
+runs concerned are made again.
+
 ## Limits known in advance
 
 - One step, two hops, and twelve generations after it. Whether the same holds
