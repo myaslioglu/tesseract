@@ -1,0 +1,75 @@
+"""The numbers in the write-ups still come out of the archived runs.
+
+docs/make_evolve2.py, docs/make_evolve3.py and paper/make_figure.py print the
+numbers the write-ups quote and then draw the figures. Each is run here on a
+copy, in a folder of its own, so the figures kept in the repository are not
+redrawn. tests/expected/ holds what each printed when the README, the notes in
+docs/ and the paper were last checked against it: a change there means the
+data or the analysis changed, and the write-ups with them.
+
+docs/seen_before_single_brain.py is checked the same way: it prints the two
+counts from evolve-3's logs that the single-brain study's plan cites, and
+draws nothing. So is docs/make_single_brain.py, that study's planned analysis:
+tests/expected/make_single_brain.txt is what it printed the one time it was
+run for the study (its random splits are seeded). docs/seen_before_ranking.py
+does for the ranking study's plan what the first of these does for the
+single-brain study's.
+"""
+import importlib.util
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import REPO, run
+
+EXPECTED = REPO / "tests" / "expected"
+SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8.png"],
+           "docs/make_evolve3.py": ["docs/img/evolve3.png"],
+           "paper/make_figure.py": ["paper/fig_arms.pdf", "paper/fig_hops.pdf", "paper/fig_evolve3.pdf",
+                                    "docs/img/arms.png"],
+           "docs/seen_before_single_brain.py": [],
+           "docs/seen_before_ranking.py": [],
+           "docs/make_single_brain.py": ["docs/img/single_brain.png"]}
+CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
+
+
+def numbers(stdout):
+    """What a script printed, without the lines that only say which figure it wrote."""
+    return [line for line in stdout.splitlines() if not line.startswith("wrote ")]
+
+
+class WriteUps(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        for folder in ("docs/img", "paper"):
+            (self.dir / folder).mkdir(parents=True)
+        try:                                           # the scripts find data/ next to their own folder
+            os.symlink(REPO / "data", self.dir / "data")
+        except OSError:                                # no right to make links (Windows): a copy will do
+            shutil.copytree(REPO / "data", self.dir / "data")
+
+    def printed(self, script):
+        copy = self.dir / script
+        copy.write_text((REPO / script).read_text(encoding="utf-8"), encoding="utf-8")
+        done = run(copy, cwd=self.dir)
+        if CAN_DRAW or not SCRIPTS[script]:
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for figure in SCRIPTS[script]:
+                self.assertTrue((self.dir / figure).exists(), "%s did not draw %s" % (script, figure))
+        else:                                          # the numbers are printed before the first figure
+            self.assertIn("No module named 'matplotlib'", done.stderr)
+        return numbers(done.stdout)
+
+    def test_the_numbers_of_each_write_up_are_the_ones_recorded(self):
+        for script in SCRIPTS:
+            with self.subTest(script=script):
+                kept = (EXPECTED / (Path(script).stem + ".txt")).read_text(encoding="utf-8").splitlines()
+                self.assertEqual(self.printed(script), kept)
+
+
+if __name__ == "__main__":
+    unittest.main()

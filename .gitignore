@@ -13,4 +13,10 @@ net_report*.md
 paper/*.aux
 paper/*.log
 paper/*.out
+net_config*.json
+runs/
 !data/**/*.jsonl
+!tests/golden/*.jsonl
+data/single_brain/*.part
+data/ranking/*.part
+!tests/portable/**/*.jsonl

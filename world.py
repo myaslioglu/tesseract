@@ -21,7 +21,9 @@ brood (children), diet (hunger). Predators eat neighbours' energy and code.
 Mutation never escapes the strategy expression: AST is whitelisted first.
 
 Usage:  python3 world.py --gens 80 --K 30
+        python3 world.py --help
 """
+import argparse
 import base64
 import json
 import random
@@ -194,16 +196,21 @@ def mutate(g):
 
 
 def write_child(parent, energy, outdir):
-    src = open(__file__, encoding="utf-8").read()
+    with open(__file__, encoding="utf-8") as fh:
+        src = fh.read()
     child = mutate(copy.deepcopy(parent))
     child["gen"] = parent["gen"] + 1
     child["parent"] = parent["id"]
     child["energy"] = max(2, energy)
-    child["id"] = "%03d-%04x" % (child["gen"], random.getrandbits(16))
+    while True:                # ids are 16 random bits: if another child has this one, draw again
+        child["id"] = "%03d-%04x" % (child["gen"], random.getrandbits(16))
+        path = os.path.join(outdir, child["id"] + ".py")
+        if not os.path.exists(path):
+            break
     child["lineage"] = (parent["lineage"] + [child["id"]])[-24:]
     blob = base64.b64encode(json.dumps(child, sort_keys=True).encode()).decode()
     text = re.sub(r'^_G = ".*"$', '_G = "%s"' % blob, src, count=1, flags=re.M)
-    with open(os.path.join(outdir, child["id"] + ".py"), "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
     return child["id"]
 
@@ -310,17 +317,29 @@ def score(answers):
     return right * CASE_PTS + (ALL_PTS if right == len(EXPECTED) else 0), right
 
 
+def options():
+    """The command line. A flag it does not know stops the run instead of being passed over."""
+    p = argparse.ArgumentParser(allow_abbrev=False,
+                                description="Organisms that are programs, living on the Mandelbrot set.")
+    p.add_argument("--gens", type=int, default=80, help="generations (80)")
+    p.add_argument("--K", type=int, default=60, help="the population the world holds near (60)")
+    p.add_argument("--soup", type=int, default=20, help="organisms at the start (20)")
+    p.add_argument("--kin", type=int, default=KIN_DEPTH,
+                   help="generations back that make two organisms kin (2: a shared parent or grandparent)")
+    seen = set()
+    for word in sys.argv[1:]:                # a flag given twice: which value was meant is anyone's guess
+        flag = word.split("=", 1)[0]
+        if flag.startswith("--"):
+            if flag in seen:
+                p.error("%s is given twice" % flag)
+            seen.add(flag)
+    return p.parse_args()
+
+
 def main():
     global KIN_DEPTH
-    gens, K, soup = 80, 60, 20
-    if "--kin" in sys.argv:
-        KIN_DEPTH = int(sys.argv[sys.argv.index("--kin") + 1])
-    if "--gens" in sys.argv:
-        gens = int(sys.argv[sys.argv.index("--gens") + 1])
-    if "--K" in sys.argv:
-        K = int(sys.argv[sys.argv.index("--K") + 1])
-    if "--soup" in sys.argv:
-        soup = int(sys.argv[sys.argv.index("--soup") + 1])
+    opt = options()
+    gens, K, soup, KIN_DEPTH = opt.gens, opt.K, opt.soup, opt.kin
 
     for d in (POP, DEAD):
         if d.exists():

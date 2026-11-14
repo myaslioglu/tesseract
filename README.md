@@ -97,7 +97,7 @@ mutations and writes the result as a child. The copying happens inside the
 organism, not in the world that runs it.
 
 In the *neural world* (`world_net.py`) the genome also carries `arch` (width,
-MLP multiplier, layers, learning rate), float32 `weights` and a `memory` of up
+MLP multiplier, layers, learning rate), float64 `weights` and a `memory` of up
 to 32 examples. Each generation an organism trains 800 steps of clipped SGD on
 fresh batches plus its memory, then is scored on 128 sequences it has never
 seen. Children inherit the trained weights, mutated. Here the world, not the
@@ -517,6 +517,20 @@ on average; those that never recovered ended at 3.2, not clearly deeper than
 random survival's 2.6 (p = 0.13). Whether a population beats a single brain
 that grows a layer whenever it stalls is open; no such arm has been run.
 
+*Since version 2.0.0 that arm has been run*, in a study planned before its
+runs ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md); nine new arms
+of one brain or one lineage, twenty seeds each). One brain that adds a layer
+when it stalls was not told apart from the population at either step: last-3
+accuracy 0.46 against 0.44 at two hops (the primary test, two-sided
+permutation p = 0.88) and 0.48 against 0.49 at three, on an eleventh of the
+brain lives. The test sees only large differences, so this does not show that
+the two are equal. Both stayed far below brains born deep: one born with six
+layers, the cap every arm shares, recovered from both steps in all 20 runs.
+And a single lineage born with four layers and mutated at every birth as the
+population's brains are, architecture apart, still recovered from the step to
+two hops in 20 of 20 runs (14 of 20 with the architecture mutated too); what
+mutation costs a population that has to find its depth was not tested.
+
 **What survival ranks is what gets selected.** Under the energy rule, survival
 ranked energy, which grows with a brain's points times the fertility of its
 ground. In the rerun of evolve-2's seed 9 that evolve-3 diagnosed, a brain at
@@ -581,8 +595,9 @@ populations did not escape catastrophic interference (McCloskey and Cohen
 - To take "selection" apart: a lottery that respects the energy floor, and a
   world without hunting.
 - To separate selection from search: a single brain that grows a layer with
-  `morph()` whenever it stalls, and a population of random fixed depths with
-  no selection.
+  `morph()` whenever it stalls (run since:
+  [docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)), and a population
+  of random fixed depths with no selection.
 - Baldwin against Lamarck: children that start from their parent's birth
   weights.
 - Keeping old skills: in a probe, mixing depths stalled a single brain, and in
@@ -670,6 +685,9 @@ python3 world.py --gens 80 --K 60                   # evolve programs on the bou
 python3 fractal.py                                  # draw the colony into output/
 ```
 
+`--help` lists every flag of `world_net.py`, `world.py` and `pill.py`. In these
+three, a flag the program does not know, or one given twice, stops the run.
+
 ### 5.2 Reproduce version 2.0.0
 
 ```bash
@@ -689,7 +707,23 @@ python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
 
 Random survival adds `--control drift` (and no `--rank`), the single brains
 `--control train --layers 2` or `--layers 4`, the energy rule `--rank energy`.
-Run each in its own folder.
+Give each run a folder of its own with `--out`, for example
+`--out runs/evolve-s7`; several can then run at once.
+
+The single-brain study that followed version 2.0.0
+([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)) has its runs in
+[data/single_brain/](data/single_brain/):
+
+```bash
+python3 docs/make_single_brain.py    # its numbers and figure, from data/
+python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
+  --momentum 0.9 --arch-mu 0.3 --max-layers 6 --control grow --patience 2 \
+  --out runs/grow-s7                 # one of its runs again: the brain that grows, seed 7
+```
+
+[data/single_brain/README.md](data/single_brain/README.md) has the flags of
+every arm. `docs/run_single_brain.py` made the 180 runs, four at a time (12.5
+core-hours); it skips a run whose logs are already in `data/single_brain/`.
 
 ### 5.3 Reproduce version 1.0.0
 
@@ -706,13 +740,48 @@ The records of every version-1 run are in [data/neural/](data/neural/) and
 [data/expression/](data/expression/). `python3 paper/make_figure.py` rebuilds
 the paper's three figures from `data/`, and the neural-world numbers of
 version 1. Each new
-run writes `net_world*.jsonl` (one record per generation) and a
-`net_report*.md` table. A seed fixes every random draw in the neural world,
-though floating-point differences between machines can still nudge a run. The
+run writes `net_world*.jsonl` (one record per generation),
+`net_organisms*.jsonl` (one per organism per generation), a `net_report*.md`
+table and `net_config*.json`: its settings, and the code that made it (the
+commit, and git's hash of `pill.py` and `world_net.py`). They go next to the
+program, or into the folder named with `--out`. A seed fixes every random draw in the neural world.
+What the seed gives still depends on the processor. The archive was made on
+processors with AVX-512; on one without it the linear-algebra kernels round
+differently, and after a few hundred SGD steps the same seed has gone another
+way (the single brain with four layers, seed 7, ends its first life at 0.977
+with AVX-512 and at 0.945 or 0.953 without). A run made there is a run of the
+same world, but not the run in `data/`. The
 expression world is not seeded. The same commands run on
 [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper),
 with the code exactly as the paper's first version used it. [docs/WORLD.md](docs/WORLD.md) has
 the expression world in full.
+
+### 5.4 Tests
+
+```bash
+python3 -m unittest discover -s tests                 # a minute or two
+TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
+                                                      # a few minutes on four cores
+```
+
+The first command checks the brain (gradients against finite differences;
+growing a layer, width or MLP units changes no output), the spore against the
+NumPy brain, the expression world's containment (whitelist, memory limit,
+timeout) and the neural world's rules and flags. It runs thirteen small neural
+worlds and compares every organism with the records in `tests/golden/`: nine
+made with the code of version 2.0.0, two for the single-brain controls
+`grow` and `line` and two for `--rank exact` with `--questions` and for
+`--control floor`, each made when those were added. It reruns the three analysis
+scripts, the single-brain study's analysis and the script behind two counts
+that its plan cites, against the numbers kept in `tests/expected/`. The second command
+starts nine archived runs again and compares their first generations with
+`data/`, record for record. A processor without AVX-512 cannot reproduce the
+archive (section 5.3): there the nine runs are made on a path every processor
+can take and compared with `tests/portable/`, the records this code produced
+on that path, and the test says which comparison it made. Both commands run
+on every pull request (`.github/workflows/tests.yml`). Records are compared exactly, except that a
+float may differ by one part in a billion: the last bits of a learning rate
+differ between processors.
 
 ## 6. Versions and citation
 
@@ -735,6 +804,26 @@ the expression world in full.
   [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156). It was
   cut by the release workflow (`.github/workflows/release.yml`), which tags a
   branch and publishes a release on manual dispatch.
+- **After 2.0.1** (not yet released): the tests of section 5.4, `--out`,
+  `--help`, and a config file that records the code behind each run. A flag a
+  program does not know now stops the run; before, a mistyped flag was passed
+  over and the run went ahead in the default world. So does a flag given
+  twice; before, the first was taken. This page said weights were stored as
+  float32; they are and were float64. One fault is repaired:
+  two children of one generation could draw the same 16-bit id, and the second
+  file replaced the first. In the 3,558 generation changes of the archive that
+  happened twice: in evolve-3, energy rule, seed 24 (13 born in generation 5,
+  12 alive in generation 6) and in the expression-world run (59 born in
+  generation 57, 58 alive in generation 58). A child now draws again, so
+  that one neural run goes a different way from generation 6 on; the code of
+  version 2.0.0 still reproduces it as archived. What a seed produces is
+  otherwise unchanged; the tests hold the code to that. Two single-brain
+  controls are new, `--control grow` and `--control line`, and so is the study
+  run with them ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)).
+  Three more options, each off by default: `--questions N`, the number of
+  held-out questions a life's accuracy is measured on (128); `--rank exact`,
+  survival by this life's points before they are rounded; and `--control
+  floor`, random survival among the brains above the energy floor.
 
 
 If you use this code, please cite the software. Zenodo gives each version its

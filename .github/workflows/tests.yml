@@ -1,0 +1,45 @@
+name: tests
+
+# On every pull request and every push to master:
+#   quick    the test suite, on the oldest Python the README names and on a current one
+#   archive  nine archived runs started again and compared, over their first
+#            generations, with the records in data/ (real 800-step lives: minutes);
+#            on a runner without AVX-512, which cannot reproduce the archive, the
+#            runs are made on a path every processor can take and compared with
+#            tests/portable/ (see tests/test_archive.py)
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install numpy pillow matplotlib
+      - run: python -m unittest discover -s tests -v
+
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install numpy
+      - run: python -m unittest discover -s tests -p test_archive.py -v
+        env:
+          TESSERACT_ARCHIVE: "1"

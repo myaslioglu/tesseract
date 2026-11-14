@@ -320,18 +320,40 @@ def train_online(p, arch, steps, lr, rng, bs=32, momentum=0.9, clip=1.0, batch=m
     return p, hist
 
 
+def refuse_repeats(parser, argv):
+    """Stop on a flag given twice: which value was meant is anyone's guess (the
+    programs once took the first; argparse, left alone, would take the last)."""
+    seen = set()
+    for word in argv:
+        flag = word.split("=", 1)[0]
+        if flag.startswith("--"):
+            if flag in seen:
+                parser.error("%s is given twice" % flag)
+            seen.add(flag)
+
+
 if __name__ == "__main__":
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="Check the gradients, then show that induction needs a second layer. "
+                    "With --hops: which depths learn 1, 2 and 3 hops.")
+    ap.add_argument("--hops", action="store_true", help="the table of depth against hops")
+    ap.add_argument("--steps", type=int, default=16000, help="with --hops: SGD steps per brain (16000)")
+    ap.add_argument("--layers", type=lambda s: [int(v) for v in s.split(",")], default=[2, 3, 4, 5],
+                    metavar="N,N", help="with --hops: the depths to try (2,3,4,5)")
+    refuse_repeats(ap, sys.argv[1:])
+    opt = ap.parse_args()
+
     rng = np.random.default_rng(0)
     err, where = gradcheck(rng)
     print("gradcheck worst relative error: %.3e at %s" % (err, where))
     assert err < 1e-5, "gradients are wrong; fix before training"
 
-    import sys
-    if "--hops" in sys.argv:
+    if opt.hops:
         # does hop depth demand layer depth? each cell: one brain from scratch
-        steps = int(sys.argv[sys.argv.index("--steps") + 1]) if "--steps" in sys.argv else 16000
-        depths = ([int(v) for v in sys.argv[sys.argv.index("--layers") + 1].split(",")]
-                  if "--layers" in sys.argv else [2, 3, 4, 5])
+        steps, depths = opt.steps, opt.layers
         print("k-hop induction, d=32, %d steps from scratch, held-out accuracy" % steps)
         print("layers | " + " | ".join("%d hop" % k for k in range(1, MAXHOPS + 1)))
         for layers in depths:

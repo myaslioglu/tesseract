@@ -1,0 +1,45 @@
+1. How well two measurements of one brain agree (128 questions each), among the brains of a generation
+  the evolving population (survival ranks points)
+    2 hops, no solver yet:        191 generations, 2150 brains | sd of accuracy in a generation 0.043, of its error 0.035 | r = 0.50 (Spearman-Brown, 1024 questions: 0.89) | the top by one measurement that are the top by the other: 0.55 (by chance 0.48)
+    2 hops, solvers a minority:    19 generations,  219 brains | sd of accuracy in a generation 0.295, of its error 0.035 | r = 0.99 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.67 (by chance 0.46)
+    2 hops, solvers half or more:  30 generations,  346 brains | sd of accuracy in a generation 0.159, of its error 0.012 | r = 1.00 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.88 (by chance 0.46)
+    3 hops, no solver yet:        223 generations, 2545 brains | sd of accuracy in a generation 0.060, of its error 0.037 | r = 0.77 (Spearman-Brown, 1024 questions: 0.96) | the top by one measurement that are the top by the other: 0.53 (by chance 0.42)
+    3 hops, solvers a minority:    13 generations,  149 brains | sd of accuracy in a generation 0.201, of its error 0.029 | r = 0.98 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.80 (by chance 0.46)
+    3 hops, solvers half or more:  45 generations,  528 brains | sd of accuracy in a generation 0.124, of its error 0.013 | r = 0.99 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.86 (by chance 0.42)
+  the energy rule (seeds 12 to 26 have organism logs)
+    2 hops, no solver yet:        129 generations, 1395 brains | sd of accuracy in a generation 0.045, of its error 0.036 | r = 0.56 (Spearman-Brown, 1024 questions: 0.91) | the top by one measurement that are the top by the other: 0.57 (by chance 0.50)
+    2 hops, solvers a minority:    13 generations,  143 brains | sd of accuracy in a generation 0.299, of its error 0.029 | r = 0.99 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.77 (by chance 0.48)
+    2 hops, solvers half or more:  37 generations,  433 brains | sd of accuracy in a generation 0.146, of its error 0.013 | r = 1.00 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.85 (by chance 0.44)
+    3 hops, no solver yet:        170 generations, 2008 brains | sd of accuracy in a generation 0.071, of its error 0.038 | r = 0.83 (Spearman-Brown, 1024 questions: 0.98) | the top by one measurement that are the top by the other: 0.53 (by chance 0.41)
+    3 hops, solvers a minority:    10 generations,  115 brains | sd of accuracy in a generation 0.224, of its error 0.030 | r = 0.98 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.84 (by chance 0.45)
+    3 hops, solvers half or more:  16 generations,  192 brains | sd of accuracy in a generation 0.097, of its error 0.012 | r = 0.99 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.82 (by chance 0.40)
+  random survival
+    2 hops, no solver yet:        220 generations, 2617 brains | sd of accuracy in a generation 0.039, of its error 0.035 | r = 0.34 (Spearman-Brown, 1024 questions: 0.81) | the top by one measurement that are the top by the other: 0.47 (by chance 0.43)
+    2 hops, solvers a minority:    15 generations,  172 brains | sd of accuracy in a generation 0.329, of its error 0.032 | r = 0.99 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.84 (by chance 0.46)
+    2 hops, solvers half or more:   5 generations,   59 brains | sd of accuracy in a generation 0.372, of its error 0.026 | r = 1.00 (Spearman-Brown, 1024 questions: 1.00) | the top by one measurement that are the top by the other: 0.85 (by chance 0.45)
+    3 hops, no solver yet:        300 generations, 3588 brains | sd of accuracy in a generation 0.044, of its error 0.035 | r = 0.52 (Spearman-Brown, 1024 questions: 0.90) | the top by one measurement that are the top by the other: 0.47 (by chance 0.40)
+
+2. The points survival ranks, in the evolving population, in generations without a solver
+  2 hops: accuracy points (24 x accuracy, rounded) of the two measurements: r = 0.48 | the points ranked against the other measurement's accuracy points: r = 0.41 | retention is 1.00 in 99.9% of brains | hunters 2.8% | pairs of brains of a generation tied on points: 28.3%
+  3 hops: accuracy points (24 x accuracy, rounded) of the two measurements: r = 0.75 | the points ranked against the other measurement's accuracy points: r = 0.66 | retention is 1.00 in 99.1% of brains | hunters 2.6% | pairs of brains of a generation tied on points: 25.0%
+
+3. Who does not survive, and why (energy below 5 is below the floor)
+  the evolving population (survival ranks points)      2 hops: 2715 brains, 25.7% below the floor | did not survive:  699 below the floor,  764 above it | solvers below the floor: 5 of 346
+  the evolving population (survival ranks points)      3 hops: 3224 brains, 27.5% below the floor | did not survive:  886 below the floor, 1015 above it | solvers below the floor: 22 of 498
+  the energy rule (seeds 12 to 26 have organism logs)  2 hops: 1973 brains, 21.3% below the floor | did not survive:  420 below the floor,  633 above it | solvers below the floor: 5 of 412
+  the energy rule (seeds 12 to 26 have organism logs)  3 hops: 2319 brains, 22.4% below the floor | did not survive:  519 below the floor,  860 above it | solvers below the floor: 2 of 206
+  random survival                                      2 hops: 2848 brains, 67.6% below the floor | did not survive: 1090 below the floor,  544 above it | solvers below the floor: 28 of 77
+  random survival                                      3 hops: 3588 brains, 90.4% below the floor | did not survive: 1972 below the floor,  209 above it | solvers below the floor: 0 of 0
+
+4. Is partial progress passed on? Children on parents, parents below 0.5 on both measurements, same era
+  the evolving population (survival ranks points)      2 hops: 2079 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.19, slope +0.35
+  the evolving population (survival ranks points)      3 hops: 1902 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.18, slope +0.21
+  the energy rule (seeds 12 to 26 have organism logs)  2 hops: 1329 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.27, slope +0.46
+  the energy rule (seeds 12 to 26 have organism logs)  3 hops: 1300 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.33, slope +0.33
+  random survival                                      2 hops: 2525 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.20, slope +0.35
+  random survival                                      3 hops: 3276 pairs | child's accuracy (mean of its two measurements) on the parent's unseen one: r = +0.38, slope +0.37
+
+5. Runs in which a solver appears in the two-hop era, and runs that recover (mean accuracy 0.9 at some generation)
+  the evolving population (survival ranks points)      a solver in 8 of 20 runs, recovered 6
+  the energy rule (seeds 12 to 26 have organism logs)  a solver in 8 of 15 runs, recovered 6
+  random survival                                      a solver in 6 of 20 runs, recovered 0

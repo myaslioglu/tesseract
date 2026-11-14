@@ -401,9 +401,12 @@ def spawn(g, src, rng, outdir, n=1):
                         p[k][i] += rng.gauss(0, 0.02)
         child["gen"] = g["gen"] + 1
         child["parent"] = g["id"]
-        child["id"] = "s%03d-%06x" % (child["gen"], rng.getrandbits(24))
+        while True:            # if another child has this id, draw again
+            child["id"] = "s%03d-%06x" % (child["gen"], rng.getrandbits(24))
+            name = os.path.join(outdir, child["id"] + ".py")
+            if not os.path.exists(name):
+                break
         child["lineage"] = (g["lineage"] + [child["id"]])[-24:]
-        name = os.path.join(outdir, child["id"] + ".py")
         write_self(name, src, child)
         made.append(name)
     return made

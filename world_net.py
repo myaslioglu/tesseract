@@ -4,7 +4,7 @@
 
 Each organism's genome now contains:
   * arch     — d, mlp multiplier, layers, learning rate  (evolvable)
-  * weights  — the trained attention parameters, float32 (evolvable)
+  * weights  — the trained attention parameters, float64 (evolvable)
   * memory   — a replay buffer of past (sequence, answer) pairs (retention)
   * the usual economics: eff, brood, diet, mu, and a habitat coordinate
 
@@ -23,13 +23,21 @@ otherwise send your files anywhere, and nothing about this experiment needs it.
 Usage: python3 world_net.py --gens 25 --K 12 --net
        python3 world_net.py --control train    # one brain, no evolution: the baseline
        python3 world_net.py --control drift    # same world, survivors drawn by lottery
+       python3 world_net.py --control floor    # the lottery, but a brain below the energy floor starves
+       python3 world_net.py --control grow     # one brain that adds a layer when it stops improving
+       python3 world_net.py --control line     # one lineage: each life a mutated child, no selection
+       python3 world_net.py --seed 8 --out runs/s8    # a folder per run: several can run at once
+       python3 world_net.py --help             # every flag
 """
+import argparse
 import base64
+import hashlib
 import io
 import json
 import random
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -57,10 +65,16 @@ MAX_LAYERS = 3     # cap on attention blocks (--max-layers)
 MAX_HOPS = pill.MAXHOPS   # deepest era in a hop schedule; accuracy is logged at each depth
 MOMENTUM = 0.0     # SGD momentum inside a life (--momentum); 0 is the paper's learner
 RANK = "energy"    # what survival ranks (--rank): energy (the paper), gain (this life's
-                   # net gain, without inherited wealth), score (this life's points only)
+                   # net gain, without inherited wealth), score (this life's points only),
+                   # exact (those points before they are rounded)
+QUESTIONS = 128    # held-out questions a life's accuracy is measured on (--questions)
+SINGLE = ("train", "grow", "line")   # --control: one brain at a time, never culled, never hunted
+GROW_GAIN = 0.05   # --control grow: a life is progress if it beats its era's best accuracy by more than this
+SOLVED = 0.9       # --control grow: ...or if it reaches this; a brain that has solved its task does not grow
 RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
-         "score": lambda r: (-r["pts"], -r["energy"])}
+         "score": lambda r: (-r["pts"], -r["energy"]),
+         "exact": lambda r: (-r["exact"], -r["energy"])}
 
 SEED = {
     "id": "n000-root",
@@ -280,11 +294,79 @@ def write_child(parent, energy, outdir, rng, mutant=True):
     child["gen"] = parent["gen"] + 1
     child["parent"] = parent["id"]
     child["energy"] = max(2, energy)
-    child["id"] = "%03d-%04x" % (child["gen"], rng.integers(0, 0xFFFF))
+    while True:                # ids are 16 random bits: if another child has this one, draw again
+        child["id"] = "%03d-%04x" % (child["gen"], rng.integers(0, 0xFFFF))
+        path = Path(outdir) / (child["id"] + ".json")
+        if not path.exists():
+            break
     child["lineage"] = (parent["lineage"] + [child["id"]])[-24:]
-    path = Path(outdir) / (child["id"] + ".json")
     path.write_text(json.dumps(child), encoding="utf-8")
     return child["id"]
+
+
+# ---------------------------------------------------------------- growing (--control grow)
+class Stall:
+    """Has a brain stopped getting better?
+
+    A life is progress if its accuracy reaches SOLVED or beats the best of its
+    era so far by more than GROW_GAIN. After `patience` lives in a row without
+    progress a layer is due, and the count starts again. A new era starts the
+    count and the best afresh: the task has changed.
+    """
+
+    def __init__(self, patience):
+        self.patience, self.era = patience, None
+
+    def due(self, era, acc):
+        """Record a life in `era` that ended at accuracy `acc`; True if a layer is due now."""
+        if era != self.era:
+            self.era, self.best, self.idle = era, 0.0, 0
+        progress = acc >= SOLVED or acc > self.best + GROW_GAIN
+        self.best = max(self.best, acc)
+        self.idle = 0 if progress else self.idle + 1
+        if self.idle < self.patience:
+            return False
+        self.idle = 0
+        return True
+
+
+def grown(g, rng):
+    """A copy of a genome with one more attention layer, inserted as the identity (pill.morph)."""
+    new = dict(g["arch"], layers=g["arch"]["layers"] + 1)
+    return dict(g, arch=new, weights=encode_weights(pill.morph(decode_weights(g["weights"]), g["arch"], new, rng)))
+
+
+# ---------------------------------------------------------------- provenance
+def code_version():
+    """Which code a run was made with, for its config file.
+
+    git's own hash of the two files that decide a run (what `git hash-object`
+    prints, so it can be checked against any commit); the commit of the
+    checkout this program sits in, if that commit holds the two files (None
+    outside git, and in someone else's repository); and whether the files are
+    the commit's own: False means the run was made with uncommitted changes.
+    """
+    code = {}
+    for name in ("pill.py", "world_net.py"):
+        data = (ROOT / name).read_bytes()
+        code[name] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(ROOT)] + list(args), capture_output=True, text=True, timeout=20)
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit = committed = None
+    try:
+        commit = git("rev-parse", "HEAD")
+        if commit:                                     # here in the commit's tree, or at its top (a copy in a subfolder)
+            held = {name: git("rev-parse", "HEAD:./" + name) or git("rev-parse", "HEAD:" + name) for name in code}
+            if all(held.values()):
+                committed = held == code
+            else:
+                commit = None                          # a repository that does not hold these programs
+    except (OSError, subprocess.SubprocessError):      # no git on this machine
+        commit = committed = None
+    return dict(code, commit=commit, committed=committed)
 
 
 # ---------------------------------------------------------------- training
@@ -324,7 +406,7 @@ def live(g, rng, text, steps, vocab, hops=0):
                 vel[k] = MOMENTUM * vel[k] - arch["lr"] * scale * grad[k]
                 p[k] = p[k] + vel[k]
 
-    xh, yh, _ = task(text, 128, rng, hops)
+    xh, yh, _ = task(text, QUESTIONS, rng, hops)
     acc = pill.accuracy(p, arch, xh, yh)
     ret = 0.0
     mem = g.get("memory") or []
@@ -345,55 +427,87 @@ def live(g, rng, text, steps, vocab, hops=0):
     return g, acc, ret, by_hop
 
 
+def eras_of(text):
+    """--eras 3,12,15: generations of 1 hop, then of 2, then of 3."""
+    eras = [int(n) for n in text.split(",")]
+    if not 1 <= len(eras) <= MAX_HOPS or min(eras) < 1:
+        raise argparse.ArgumentTypeError("takes 1 to %d positive era lengths, e.g. 4,12,16" % MAX_HOPS)
+    return eras
+
+
+def questions_of(text):
+    """--questions 1024: how many held-out questions measure a life."""
+    n = int(text)
+    if n < 8:
+        raise argparse.ArgumentTypeError("takes 8 or more: a life remembers eight of the questions it was asked")
+    return n
+
+
+def options():
+    """The command line. A flag it does not know stops the run: a mistyped flag
+    used to be passed over in silence, and the run went ahead in the default world."""
+    p = argparse.ArgumentParser(
+        allow_abbrev=False,
+        description="Organisms that carry a trained transformer in their genome. "
+                    "Without flags this is version 1's world; seed 7 reproduces its run.")
+    p.add_argument("--gens", type=int, default=25, help="generations (25)")
+    p.add_argument("--K", type=int, default=12, help="the population the world holds near (12)")
+    p.add_argument("--steps", type=int, default=800, help="SGD steps in one life (800)")
+    p.add_argument("--seed", type=int, default=7, help="fixes every random draw (7)")
+    p.add_argument("--eras", type=eras_of, default=[], metavar="N,N,N",
+                   help="a world that deepens: generations of 1 hop, then 2, then 3, e.g. 3,12,15")
+    p.add_argument("--rank", choices=list(RANKS), default=RANK,
+                   help="what survival ranks: energy, this life's gain, this life's points, "
+                        "or those points before rounding (energy)")
+    p.add_argument("--questions", type=questions_of, default=QUESTIONS, metavar="N",
+                   help="held-out questions a life's accuracy is measured on (128)")
+    p.add_argument("--momentum", type=float, default=MOMENTUM, help="SGD momentum inside a life (0)")
+    p.add_argument("--arch-mu", type=float, default=ARCH_MU,
+                   help="chance per birth that the architecture mutates (0.02)")
+    p.add_argument("--max-layers", type=int, default=MAX_LAYERS, help="cap on attention blocks (3)")
+    p.add_argument("--layers", type=int, default=None, help="the founding brain's depth (2)")
+    p.add_argument("--kin", type=int, default=KIN_DEPTH,
+                   help="generations back that make two organisms kin (2: a shared parent or grandparent)")
+    p.add_argument("--foreign", type=float, default=FOREIGN,
+                   help="relative weight distance from which a brain is worth eating (0.10)")
+    p.add_argument("--control", choices=("train", "drift", "floor", "grow", "line"), default=None,
+                   help="train: one brain, no evolution; drift: the same world, survivors drawn by lottery; "
+                        "floor: that lottery, but a brain below the energy floor starves as under selection; "
+                        "grow: one brain that adds a layer when it stops improving; "
+                        "line: one lineage, each life a mutated child, no selection")
+    p.add_argument("--patience", type=int, default=2,
+                   help="with --control grow: lives in a row without progress before a layer is added (2)")
+    p.add_argument("--net", action="store_true", help="draw the one-hop task from the letters of a real text")
+    p.add_argument("--out", type=Path, default=ROOT, metavar="DIR",
+                   help="the folder the run writes into (default: this program's own); "
+                        "with a folder each, several runs can go at once")
+    pill.refuse_repeats(p, sys.argv[1:])
+    return p.parse_args()
+
+
 def main():
-    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK
-    gens, K, pop0, steps, seed, control = 25, 12, 10, 800, 7, None
-    eras, layers0 = [], None
+    global KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK, QUESTIONS
+    opt = options()
+    gens, K, steps, seed, control = opt.gens, opt.K, opt.steps, opt.seed, opt.control
+    eras, layers0, pop0 = opt.eras, opt.layers, 10
+    KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS = opt.kin, opt.foreign, opt.arch_mu, opt.max_layers
+    MOMENTUM, RANK, QUESTIONS = opt.momentum, opt.rank, opt.questions
     text = None
-    if "--eras" in sys.argv:              # generations of 1 hop, then 2 hops, then 3: e.g. 4,12,16
-        eras = [int(n) for n in sys.argv[sys.argv.index("--eras") + 1].split(",")]
-        if not 1 <= len(eras) <= MAX_HOPS or min(eras) < 1:
-            sys.exit("--eras takes 1 to %d positive era lengths, e.g. 4,12,16" % MAX_HOPS)
-    if "--rank" in sys.argv:
-        RANK = sys.argv[sys.argv.index("--rank") + 1]
-        if RANK not in RANKS:
-            sys.exit("--rank is one of: %s" % ", ".join(RANKS))
-    if "--momentum" in sys.argv:
-        MOMENTUM = float(sys.argv[sys.argv.index("--momentum") + 1])
-    if "--arch-mu" in sys.argv:
-        ARCH_MU = float(sys.argv[sys.argv.index("--arch-mu") + 1])
-    if "--max-layers" in sys.argv:
-        MAX_LAYERS = int(sys.argv[sys.argv.index("--max-layers") + 1])
-    if "--layers" in sys.argv:            # the founding brain's depth
-        layers0 = int(sys.argv[sys.argv.index("--layers") + 1])
-    if "--gens" in sys.argv:
-        gens = int(sys.argv[sys.argv.index("--gens") + 1])
-    if "--K" in sys.argv:
-        K = int(sys.argv[sys.argv.index("--K") + 1])
-    if "--steps" in sys.argv:
-        steps = int(sys.argv[sys.argv.index("--steps") + 1])
-    if "--seed" in sys.argv:
-        seed = int(sys.argv[sys.argv.index("--seed") + 1])
-    if "--kin" in sys.argv:
-        KIN_DEPTH = int(sys.argv[sys.argv.index("--kin") + 1])
-    if "--foreign" in sys.argv:
-        FOREIGN = float(sys.argv[sys.argv.index("--foreign") + 1])
-    if "--control" in sys.argv:
-        control = sys.argv[sys.argv.index("--control") + 1]
-        if control not in ("train", "drift"):
-            sys.exit("--control is 'train' (one brain, no evolution) or 'drift' (random survival)")
-    if "--net" in sys.argv:
+    if opt.net:
         text = fetch_corpus()
         print("corpus: %s" % ("fetched %d chars" % len(text) if text else "synthetic"))
         if text:
             print("task letters: %s" % "".join(letter_stream(text)[0]))
 
     tag = "-" + control if control else ""
-    POP, DEAD = ROOT / ("net_pop" + tag), ROOT / ("net_dead" + tag)
-    LOG, REPORT = ROOT / ("net_world%s.jsonl" % tag), ROOT / ("net_report%s.md" % tag)
-    ORGS, CONFIG = ROOT / ("net_organisms%s.jsonl" % tag), ROOT / ("net_config%s.json" % tag)
-    if control == "train":
-        pop0 = 1                     # one brain: never mutated, never culled, never hunted
+    out = opt.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    POP, DEAD = out / ("net_pop" + tag), out / ("net_dead" + tag)
+    LOG, REPORT = out / ("net_world%s.jsonl" % tag), out / ("net_report%s.md" % tag)
+    ORGS, CONFIG = out / ("net_organisms%s.jsonl" % tag), out / ("net_config%s.json" % tag)
+    if control in SINGLE:
+        pop0 = 1                     # one brain at a time: never culled, never hunted
+    stall = Stall(opt.patience) if control == "grow" else None
 
     rng = np.random.default_rng(seed)
     for d in (POP, DEAD):
@@ -422,8 +536,12 @@ def main():
     CONFIG.write_text(json.dumps({
         "gens": gens, "K": K, "steps": steps, "seed": seed, "control": control, "eras": eras,
         "momentum": MOMENTUM, "arch_mu": ARCH_MU, "max_layers": MAX_LAYERS, "rank": RANK,
+        "questions": QUESTIONS,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
-        "net": text is not None}, indent=1), encoding="utf-8")
+        "net": text is not None, **({"patience": opt.patience} if control == "grow" else {}),
+        "code": code_version(),
+        "python": "%d.%d.%d" % sys.version_info[:3], "numpy": np.__version__,
+        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
     orgs = open(ORGS, "w", encoding="utf-8")       # every organism, every generation
     t0 = time.time()
@@ -473,22 +591,27 @@ def main():
             gmap[f] = g
             fert = fertility(g["cr"], g["ci"], maxiter)
             pts = round(acc * 24) + round(ret * 4)
+            exact = acc * 24 + ret * 4          # the same points before rounding (--rank exact)
             if f in hunted:
                 pts = round(pts * 0.6)          # hunting costs foraging time
+                exact *= 0.6
             gain = max(0.0, pts * fert * (g["eff"] ** EFF_EXP))
             cost = UPKEEP * (g["eff"] ** 2)
             rows.append({"file": f, "g": g, "acc": acc, "ret": ret, "by_hop": by_hop,
                          "energy": energy[f] + round(gain) - round(cost),
                          "inherited": energy[f], "fert": fert, "gain": round(gain) - round(cost),
-                         "pts": pts})
+                         "pts": pts, "exact": exact})
 
         rows.sort(key=RANKS[RANK])
         mean_brood = sum(r["g"]["brood"] for r in rows) / len(rows)
         n_surv = max(3, min(len(rows), int(round(K / max(1.0, mean_brood)))))
-        if control == "train":
+        if control in SINGLE:
             survivors = rows
         elif control == "drift":                    # same world, survival by lottery
             survivors = [rows[i] for i in rng.permutation(len(rows))][:n_surv]
+        elif control == "floor":                    # the lottery, among brains above the energy floor
+            fed = [r for r in rows if r["energy"] >= COST]
+            survivors = [fed[i] for i in rng.permutation(len(fed))][:n_surv]
         else:
             survivors = [r for r in rows if r["energy"] >= COST][:n_surv]
         for r in rows:
@@ -507,12 +630,16 @@ def main():
 
         nxt = POP / ("gen%03d" % (gen + 1))
         nxt.mkdir(exist_ok=True)
-        born = 0
+        born = grew = 0
         for r in survivors:
-            kids = 1 if control == "train" else r["g"]["brood"]
+            parent = r["g"]
+            kids = 1 if control in SINGLE else parent["brood"]
+            if control == "grow" and stall.due(hops, r["acc"]) and parent["arch"]["layers"] < MAX_LAYERS:
+                parent = grown(parent, rng)         # the same brain lives on, one layer deeper
+                grew += 1
             for _ in range(kids):
-                write_child(r["g"], max(2, r["energy"] // (1 + kids)), nxt, rng,
-                            mutant=control != "train")
+                write_child(parent, max(2, r["energy"] // (1 + kids)), nxt, rng,
+                            mutant=control not in ("train", "grow"))
                 born += 1
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
 
@@ -536,6 +663,8 @@ def main():
                "two_plus": sum(1 for L in layers if L >= 2),
                "mean_eff": round(sum(r["g"]["eff"] for r in rows) / len(rows), 3),
                "fittest_arch": fittest["g"]["arch"]}
+        if control == "grow":
+            rec["grew"] = grew                      # layers added after this life
         hist.append(rec)
         log.write(json.dumps(rec) + "\n")
         log.flush()
