@@ -517,6 +517,20 @@ on average; those that never recovered ended at 3.2, not clearly deeper than
 random survival's 2.6 (p = 0.13). Whether a population beats a single brain
 that grows a layer whenever it stalls is open; no such arm has been run.
 
+*Since version 2.0.0 that arm has been run*, in a study planned before its
+runs ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md); nine new arms
+of one brain or one lineage, twenty seeds each). One brain that adds a layer
+when it stalls was not told apart from the population at either step: last-3
+accuracy 0.46 against 0.44 at two hops (the primary test, two-sided
+permutation p = 0.88) and 0.48 against 0.49 at three, on an eleventh of the
+brain lives. The test sees only large differences, so this does not show that
+the two are equal. Both stayed far below brains born deep: one born with six
+layers, the cap every arm shares, recovered from both steps in all 20 runs.
+And a single lineage born with four layers and mutated at every birth as the
+population's brains are, architecture apart, still recovered from the step to
+two hops in 20 of 20 runs (14 of 20 with the architecture mutated too); what
+mutation costs a population that has to find its depth was not tested.
+
 **What survival ranks is what gets selected.** Under the energy rule, survival
 ranked energy, which grows with a brain's points times the fertility of its
 ground. In the rerun of evolve-2's seed 9 that evolve-3 diagnosed, a brain at
@@ -581,8 +595,9 @@ populations did not escape catastrophic interference (McCloskey and Cohen
 - To take "selection" apart: a lottery that respects the energy floor, and a
   world without hunting.
 - To separate selection from search: a single brain that grows a layer with
-  `morph()` whenever it stalls, and a population of random fixed depths with
-  no selection.
+  `morph()` whenever it stalls (run since:
+  [docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)), and a population
+  of random fixed depths with no selection.
 - Baldwin against Lamarck: children that start from their parent's birth
   weights.
 - Keeping old skills: in a probe, mixing depths stalled a single brain, and in
@@ -695,6 +710,21 @@ Random survival adds `--control drift` (and no `--rank`), the single brains
 Give each run a folder of its own with `--out`, for example
 `--out runs/evolve-s7`; several can then run at once.
 
+The single-brain study that followed version 2.0.0
+([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)) has its runs in
+[data/single_brain/](data/single_brain/):
+
+```bash
+python3 docs/make_single_brain.py    # its numbers and figure, from data/
+python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
+  --momentum 0.9 --arch-mu 0.3 --max-layers 6 --control grow --patience 2 \
+  --out runs/grow-s7                 # one of its runs again: the brain that grows, seed 7
+```
+
+[data/single_brain/README.md](data/single_brain/README.md) has the flags of
+every arm. `docs/run_single_brain.py` made the 180 runs, four at a time (12.5
+core-hours); it skips a run whose logs are already in `data/single_brain/`.
+
 ### 5.3 Reproduce version 1.0.0
 
 ```bash
@@ -724,7 +754,7 @@ the expression world in full.
 ### 5.4 Tests
 
 ```bash
-python3 -m unittest discover -s tests                 # about half a minute
+python3 -m unittest discover -s tests                 # under a minute
 TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
@@ -736,8 +766,8 @@ timeout) and the neural world's rules and flags. It runs eleven small neural
 worlds and compares every organism with the records in `tests/golden/`: nine
 made with the code of version 2.0.0, and two for the single-brain controls
 `grow` and `line`, made when those were added. It reruns the three analysis
-scripts, and the script behind two counts that the single-brain study's plan
-cites, against the numbers kept in `tests/expected/`. The second command
+scripts, the single-brain study's analysis and the script behind two counts
+that its plan cites, against the numbers kept in `tests/expected/`. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. Both run on every pull request
 (`.github/workflows/tests.yml`). Records are compared exactly, except that a
@@ -778,7 +808,9 @@ differ between processors.
   generation 57, 58 alive in generation 58). A child now draws again, so
   that one neural run goes a different way from generation 6 on; the code of
   version 2.0.0 still reproduces it as archived. What a seed produces is
-  otherwise unchanged; the tests hold the code to that.
+  otherwise unchanged; the tests hold the code to that. Two single-brain
+  controls are new, `--control grow` and `--control line`, and so is the study
+  run with them ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)).
 
 
 If you use this code, please cite the software. Zenodo gives each version its

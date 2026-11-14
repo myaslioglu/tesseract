@@ -289,3 +289,248 @@ secondary tests are as they were.
   grows. G1 and G4 vary only the patience.
 - The world deepens on a clock set by hand; one task family; thirty
   generations.
+
+## Results
+
+Added after the runs. Everything above this heading is the plan as it was
+committed before the first run (commit 3d9c50c), unchanged.
+
+### How the runs went
+
+- The batch started from commit 3d9c50c at 21:43 UTC on 13 November 2026 and
+  ended at 00:55 UTC on 14 November. No run exited with an error, so none was
+  run again for one. The kept runs took 12.5 core-hours.
+- The machine restarted once, at 23:44 UTC, with 111 runs kept. Its disk
+  survived. The four runs going at that moment (`grow`, `grow1`, `grow4` and
+  `train6`, seed 19) were lost with it. The script was started again at 23:46
+  and ran the 69 runs still to do, those four from scratch with the same
+  seed. Nine of the 111 had been committed but not yet pushed. Before the
+  script was started again, the 333 files kept by then were compared with the
+  files in their run folders, byte for byte, their lines were counted, the
+  settings files were parsed to see that they were whole, and the nine were
+  pushed; none of the 111 was run again (Deviations).
+- Until the analysis only exit statuses were read. Besides the check at the
+  restart, three were made before the analysis that the plan does not name;
+  none of them reads a result. Each of the 540 kept files was compared, byte
+  for byte, with the file in its run folder. Every log was counted: 30 lines
+  each. And the analysis script was tried once, from its first line to its
+  figure, on a made-up data set (the pilot's logs copied under the study's
+  names, in a scratch folder).
+- The analysis script, unchanged since commit 3d9c50c, ran once, at 00:57 UTC
+  on 14 November, on commit 5ed162e (the last backup). What it printed is in
+  `tests/expected/make_single_brain.txt`. Its random splits are seeded, so it
+  prints the same every time; the test suite now runs it and compares. The
+  write-up below was then checked by an independent reviewer, who recomputed
+  its numbers from the logs and found none that differed; several sentences
+  were made more careful after that review.
+- The settings files name 173 different commits, because the backups were
+  committed while the batch ran: each is commit 3d9c50c or a backup made after
+  it. The two programs are the same in all 180 runs (`pill.py` 29be97d5,
+  `world_net.py` 2241a91e, as git hashes them).
+
+### The numbers
+
+<p align="center"><img src="img/single_brain.png" width="620" alt="Mean accuracy on each era's task per generation for the evolving population, one brain born with three layers, one born with four, the brain that grows and the mutated lineage; below it, the mean number of layers of the three brains that grow; twenty seeds each"></p>
+
+| arm | recovered: two hops | recovered: three hops | last-3 accuracy: two hops | three hops |
+|---|---|---|---|---|
+| C, the evolving population (evolve-3) | 6 of 20 | 7 of 20 | 0.44 | 0.49 |
+| L1, one brain, 1 layer | 0 of 20 | 0 of 20 | 0.18 | 0.19 |
+| L2, one brain, 2 layers (evolve-3) | 0 of 20 | 0 of 20 | 0.19 | 0.19 |
+| L3, one brain, 3 layers | 4 of 20 | 0 of 20 | 0.45 | 0.28 |
+| L4, one brain, 4 layers (evolve-3) | 20 of 20 | 9 of 20 | 1.00 | 0.77 |
+| L5, one brain, 5 layers | 20 of 20 | 19 of 20 | 1.00 | 0.98 |
+| L6, one brain, 6 layers | 20 of 20 | 20 of 20 | 1.00 | 1.00 |
+| G, one brain that grows, patience 2 | 8 of 20 | 3 of 20 | 0.46 | 0.48 |
+| G1, patience 1 | 6 of 20 | 2 of 20 | 0.46 | 0.41 |
+| G4, patience 4 | 3 of 20 | 2 of 20 | 0.29 | 0.36 |
+| M, one lineage, 4 layers, mutated at birth | 20 of 20 | 7 of 20 | 1.00 | 0.63 |
+| Ma, the same with the architecture mutated too | 14 of 20 | 6 of 20 | 0.68 | 0.48 |
+
+A single brain lives 30 lives in a run, the population 330 on average.
+Weighted by layers that is 940 for the population, 120 for L4, 140 for G, 153
+for G1, 112 for G4 and 127 for Ma.
+
+### Primary test
+
+**G against C, last-3 accuracy in the two-hop era: 0.457 against 0.442,
+two-sided permutation p = 0.88.** The test does not separate the brain that
+grows from the population. Of the three outcomes the plan named, this is the
+third: twenty seeds do not separate the two. The recovery counts beside it are
+8 of 20 against 6 of 20.
+
+This is not a finding that the two do equally well. The plan's power figures
+say what the test could have seen: a difference of 0.3 with probability about
+0.79, one of 0.2 with about 0.46. The plan also said what the test could see
+if G's runs ended the era either solved or near 0.22: p below 0.05 only with
+at most 1 or at least 12 of them solved. That is not how they ended. The
+eight recoveries came late, at least half of them in the era's last two
+generations (a median of 10 generations after the step), and a run that
+recovers that late has a last-3 accuracy below 1.00. The sentence about 1 and
+12 therefore does not apply as it stands.
+
+### Secondary tests
+
+Two-sided permutation tests; the last column is the p-value after Holm's
+correction over the five. Three survive it.
+
+| | result | p | Holm |
+|---|---|---|---|
+| 1. G against C, three hops, last-3 accuracy | 0.478 against 0.488 | 0.92 | 0.92 |
+| 2. G against L4, two hops, last-3 accuracy | 0.457 against 1.000 | 0.00001 | 0.00005 |
+| 3. L3 against L4, two hops, last-3 accuracy | 0.453 against 1.000 | 0.00001 | 0.00005 |
+| 4. M against L4, two hops, generations from the step to recovery | 4.90 against 4.35 | 0.17 | 0.34 |
+| 5. L6 against L4, three hops, last-3 accuracy | 1.000 against 0.765 | 0.00006 | 0.00018 |
+
+0.00001 is the smallest p the test can give: none of its 100,000 random
+splits was as far apart as the data.
+
+1. At three hops, too, the test does not separate the brain that grows from
+   the population (recovery: 3 of 20 against 7 of 20).
+2. Growing does worse than being told. Last-3 accuracy at two hops is 0.46
+   for the brain that grows and 1.00 for the brain born with four layers.
+3. Three layers, the smallest depth that can solve two hops, are seldom enough
+   within an era: 4 of 20 runs recover.
+4. No cost of a birth is detected at two hops. The mutated lineage recovers in
+   all 20 runs, as the brain left alone does, 4.9 generations after the step
+   on average against 4.35.
+5. More depth than four layers helps at three hops: six layers recover in 20
+   of 20 runs, four in 9 of 20.
+
+### Descriptive, as planned (no test)
+
+Fisher's p is given for orientation only.
+
+- **The ladder of depths.** One and two layers never recover. Three recover
+  from the first step in 4 of 20 runs and never from the second; four in 20
+  and 9; five in 20 and 19; six in 20 and 20. Against L4 at three hops, five
+  layers: Fisher p = 0.001; six: below 0.001. Born with four layers or more, a
+  brain is back at 0.9 three to six generations after the step to two hops,
+  with a median of 4 at each depth.
+- **The brains that grow.** All of them end the one-hop era with the two
+  layers they were born with. G first lives with four layers in generation 8
+  in 16 of 20 runs (9 in one, 10 in three), which leaves it seven of the era's
+  twelve generations, and it ends the era with 5.65 layers on average (six in
+  14 runs). The eight runs that recover do so 6 to 11 generations after the
+  step (median 10), where a brain born with four layers takes 3 to 6. Every G
+  run has six layers by the end. Until its first layer is added, G is
+  evolve-3's L2, generation for generation, in 20 of 20 runs. The commonest
+  schedule: G adds a layer after generations 5, 7, 9 and 11 (11 runs), G1
+  after 4, 5, 6 and 7 (15 runs), G4 after 7, 11, 19 and 23 (10 runs); every
+  run's is in `tests/expected/make_single_brain.txt`.
+- **Patience.** G1 has four layers from generation 6 in 17 of 20 runs (7 in
+  two, 8 in one) and six layers in every run by generation 10; 6 of 20 recover
+  from the step to two hops. G4 has four layers from generation 12 at the
+  earliest, with three generations of the era left, and in one run not within
+  the era; 3 of 20 recover. It ends the run with six layers in 16 runs and
+  five in four. At three hops 2 of 20 recover under either, and 3 of 20 under
+  G. Depth two generations sooner (G1 against G) did not come with more
+  frequent recovery at two hops (6 against 8 of 20); depth much later (G4)
+  came with rarer recovery (3 of 20). No test was planned on these.
+- **The lineages.** M recovers from the step to two hops in 20 of 20 runs and
+  from the step to three hops in 7 of 20, against L4's 9 (Fisher p = 0.75);
+  its last-3 accuracy at three hops is 0.63 against 0.77. It has a setback in
+  3 of 20 runs (0.20 a run); L4 has none. Ma recovers in 14 and 6 of 20 runs
+  (against L4 at two hops, Fisher p = 0.020), has a setback in 8 runs (0.40 a
+  run), and ends with one layer in two runs, three in three, four in six,
+  five in three and six in six.
+- **Generations from a step to recovery**, runs that recovered, median (range):
+
+  | arm | two hops | runs | three hops | runs |
+  |---|---|---|---|---|
+  | C | 8.5 (4 to 11) | 6 | 9 (3 to 14) | 7 |
+  | L3 | 5 (3 to 6) | 4 | | 0 |
+  | L4 | 4 (3 to 6) | 20 | 1 (0 to 2) | 9 |
+  | L5 | 4 (3 to 5) | 20 | 2 (0 to 7) | 19 |
+  | L6 | 4 (3 to 6) | 20 | 1 (0 to 4) | 20 |
+  | G | 10 (6 to 11) | 8 | 9 (6 to 14) | 3 |
+  | G1 | 8 (7 to 10) | 6 | 4.5 (4 to 5) | 2 |
+  | G4 | 10 (10 to 10) | 3 | 10.5 (10 to 11) | 2 |
+  | M | 5 (3 to 8) | 20 | 2 (1 to 8) | 7 |
+  | Ma | 5 (3 to 8) | 14 | 6.5 (4 to 13) | 6 |
+
+- **Recovery counts of G against C** (Fisher, for orientation): two hops 8
+  against 6 of 20, p = 0.74; three hops 3 against 7, p = 0.27. Against L4 at
+  three hops: 3 against 9, p = 0.08. The script prints these for every new arm
+  (`tests/expected/make_single_brain.txt`).
+
+### The hypotheses, and what came out
+
+- **The brain that grows** "could do as well as the brain born with four
+  layers, or run out of era". It did not do as well (secondary test 2).
+  Against the population no direction was assumed, and none was found.
+- **The ladder of depths.** Three layers recover rarely, five and six as four
+  do at two hops: as expected. The question left open has an answer: more than
+  four layers help at three hops (secondary test 5).
+- **The mutated lineage.** "Mutation should cost: a later recovery, or a rarer
+  one." At two hops neither is shown: recovery is as frequent, and half a
+  generation later on average, which the test does not tell from chance
+  (secondary test 4). At three hops the lineage recovers in 7 runs against 9
+  and ends lower (0.63 against 0.77); no test was planned there.
+
+### Deviations
+
+None in the analysis: the script ran once, as committed, and nothing was added
+to what it computes. In the procedure, three things differ from the plan's
+words.
+
+- The plan's sentence on a machine that is reclaimed speaks of runs "kept and
+  pushed". Here the disk survived a restart, and nine runs that were kept and
+  committed, but not yet pushed, were checked, pushed and not run again. The
+  plan did not cover that case.
+- The check at the restart and the three checks before the analysis ("How the
+  runs went") were not in the plan.
+- The backups were pushed every 15 to 17 minutes, where the plan says at
+  least every fifteen: the script waits fifteen minutes after a push before
+  it pushes again.
+
+### What the results say, and what they do not
+
+- **The brain that grows was not told apart from the population.** One brain
+  that adds a layer when it stalls, never mutated, on an eleventh of the brain
+  lives: its last-3 accuracy is 0.46 against the population's 0.44 at two
+  hops and 0.48 against 0.49 at three. The tests could have seen only large
+  differences, so "the same" is not shown, and the plan's reading for a brain
+  that grows doing at least what the population does was kept for a
+  significant result, which this is not.
+- **Depth found is not depth given.** Both ways of not being told the depth,
+  the population's and the rule's, stay far below a brain that is born with
+  it (6 and 8 of 20 runs recover against 20 of 20 at two hops). Why the brain
+  that grows falls short is not answered here, as the limits said. The
+  descriptive numbers bear on it without settling it. G1 has four layers or
+  more from generation 8 at the latest in every run, which leaves it at least
+  seven generations of the two-hop era, and a brain born with four layers
+  needs three to six generations from the step; yet 6 of G1's 20 runs
+  recover. G1 also has six layers through the whole three-hop era in every
+  run, and 2 of 20 recover where a brain born with six layers recovers in 20
+  of 20. Lateness alone does not look like the whole cost. That is a reading
+  of descriptive numbers, not a test, and a brain that grows also comes to
+  each step with another past: its layers were added as identity layers to a
+  brain already trained shallow, and it meets three hops without having
+  solved two in most runs. No arm separates these.
+- **The four-layer brain was not the strongest single brain.** Among depths
+  one to six the deepest did best: six layers, the cap every arm shares,
+  recover from both steps in every run (descriptive, apart from secondary
+  test 5). A brain born with them is ahead of the population at three hops
+  as well (20 against 7 of 20 runs; Fisher p below 0.001, for orientation),
+  where evolve-3's brain with four layers led by less (9 against 7 runs;
+  last-3 accuracy 0.77 against 0.49). Depth costs a brain nothing but
+  computation in this world, so within the cap the deepest brain is the
+  single brain to compare a population with. The cap was set by hand, and
+  nothing deeper was run.
+- **A birth's mutation, architecture apart, did not keep a lineage born with
+  four layers from recovering** (20 of 20 runs at two hops; descriptive, and
+  secondary test 4 detects no delay). With the architecture mutated too it
+  recovers in 14 of 20. A birth changes more than weights (Design), and M adds
+  it to L4 and nothing else of a population's life (Limits): what mutation
+  costs a population that has to find its depth is not tested here.
+
+### What a next study could separate
+
+- Late against added: a brain that is given its layers by `morph()` at the
+  step itself, before it has trained shallow on the new task, and a brain
+  born with four layers that grows by the rule from there.
+- A cost on depth: here depth cost nothing but computation and the deepest
+  brain allowed did best; with a cost, the right depth is something to find.
+- An equal budget: eleven brains that grow, or one that lives 330 lives,
+  against one population.
