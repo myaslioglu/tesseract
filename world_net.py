@@ -295,10 +295,12 @@ def brain_distance(pa, pb):
     return diff / (0.5 * (na + nb) + 1e-12)
 
 
-def write_child(parent, energy, outdir, rng, mutant=True):
+def write_child(parent, energy, outdir, rng, mutant=True, renew=False):
     child = {k: (v if not isinstance(v, list) else list(v)) for k, v in parent.items()}
     if mutant:
         child = mutate(child, rng)
+    if RESERVE:                       # marks the individual that persisted itself (--reserve)
+        child["renew"] = renew
     child["gen"] = parent["gen"] + 1
     child["parent"] = parent["id"]
     child["energy"] = max(2, energy)
@@ -549,6 +551,7 @@ def main():
                 "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors)}
             if RESERVE:
                 rec_o["hold"] = round(g.get("hold", 0.0), 3)
+                rec_o["renew"] = bool(g.get("renew", False))
             if FRONTIER:
                 rec_o["push"] = round(g.get("push", 0.0), 3)
                 rec_o["side"] = g.get("side", 0)
@@ -567,7 +570,7 @@ def main():
             if RESERVE and control != "train":
                 held = round(g.get("hold", 0.0) * r["energy"])
                 if held >= COST:                    # enough held back to live another generation
-                    write_child(g, held, nxt, rng, mutant=False)   # the same individual persists
+                    write_child(g, held, nxt, rng, mutant=False, renew=True)  # the same individual persists
                     renewed += 1
                     pool = r["energy"] - held
             for _ in range(kids):
