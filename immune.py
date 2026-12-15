@@ -31,9 +31,11 @@ attack breaks a cassette of k_eff effective bits with probability
 min(1, 2**(b − k_eff)): two to the shortfall. In the quantum era, which comes
 at once or over a ramp of generations, a hash cassette keeps half its bits
 (Grover) and a classical one none (Shor); `none`, and a trapdoored tag, have
-no bits in any era. A careful defender carries b + m bits, or 2b + m in the
-quantum era. Upkeep is charged on a signature's size: measured from the
-construction above for `hash`, modelled for `classical`.
+no bits in any era. A careful defender carries b + m bits, or 2(b + m) in the
+quantum era, since Grover halves the margin too; below the 64-bit cap, one
+attack then breaks it with probability at most 2**−m in either era. Upkeep is
+charged on a signature's size: measured from the construction above for
+`hash`, modelled for `classical`.
 
 Said plainly: inside the simulation these signatures protect no one; they
 price the defence honestly. The runner can do anything. What is real here is
@@ -198,10 +200,13 @@ def break_probability(budget, k_eff):
 def required_bits(budget, quantum, margin=MARGIN):
     """The bits a careful defender carries against `budget`.
 
-    `budget` + `margin`, or 2·`budget` + `margin` in the quantum era, where only
-    a hash cassette can hold; rounded up to a multiple of STEP, at most MAX_BITS.
+    `budget` + `margin`; in the quantum era, where only a hash cassette can hold
+    and Grover halves its bits, the margin with them, 2·(`budget` + `margin`).
+    Rounded up to a multiple of STEP, at most MAX_BITS. Below that cap, one
+    attack on the required bits breaks them with probability at most
+    2**−`margin`, in either era.
     """
-    need = (2 * budget if quantum else budget) + margin
+    need = 2 * (budget + margin) if quantum else budget + margin
     return min(MAX_BITS, STEP * math.ceil(need / STEP))
 
 

@@ -90,7 +90,12 @@ class Model(unittest.TestCase):
     def test_required_bits_round_up_to_the_step(self):
         self.assertEqual([immune.required_bits(8, False), immune.required_bits(9, False),
                           immune.required_bits(immune.budget_bits(29, 8, 3), True),
-                          immune.required_bits(40, True)], [12, 16, 40, 64])
+                          immune.required_bits(40, True)], [12, 16, 44, 64])
+        for g in range(30):
+            b = immune.budget_bits(g, 8, 3)
+            for q in (False, True):
+                p = immune.break_probability(b, immune.effective_bits("hash", immune.required_bits(b, q), q))
+                self.assertLessEqual(p, 2 ** -immune.MARGIN, (g, q))
 
     def test_upkeep_bytes_by_scheme(self):
         self.assertEqual([immune.sig_bytes("none", 40), immune.sig_bytes("classical", 12),
