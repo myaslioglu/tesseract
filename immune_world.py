@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""immune_world.py — what the world does to organisms: keys, a notary a generation, founders and births by arm.
+"""immune_world.py — what the world does to organisms: keys, a notary a generation, births, and the rounds.
 
 NumPy is allowed here. Every draw comes from the world's own generator,
 np.random.default_rng([seed, 0x1AA]), so the main stream of world_net.py
@@ -26,18 +26,31 @@ certifies one notary a generation; that notary certifies each organism's key
 and cassette; and each organism gets a fresh key at birth, at its cassette's
 strength and never under 8 bits. A genome carries only its cassette, its
 public key, its certificate and its seal.
+
+The rounds (spec §4.2–4.3) come after predation and before any life, R of
+them a generation: an attack, a self-check and, where the channel is open,
+offers. The attacker's budget is b(t) bits, and an attack breaks a cassette
+with probability two to the shortfall. A breach moves a share λ of what
+energy an organism has above zero into a sink no organism gains from, and
+slips m_p exemplars with wrong answers into its memory, unsealed. The
+self-check after every attack finds each breach by the seal: the organism
+keeps of its memory only what it was sealed with, a cassette installed this
+generation gives way to the one it was born with, and it becomes competent,
+open to another's cassette. So no poison outlasts the rounds, to reach a life
+or a child.
 """
 import copy
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
-from immune import (MAX_BITS, MIN_KEY_BITS, ORG_HEIGHT, SCHEMES, STEP, MerkleKey, birth_certificate, budget_bits,
-                    cassette, notary_certificate, register_notary, required_bits, seal, sig_bytes)
+from immune import (MAX_BITS, MIN_KEY_BITS, ORG_HEIGHT, SCHEMES, STEP, MerkleKey, birth_certificate,
+                    break_probability, budget_bits, canonical, cassette, effective_bits, notary_certificate,
+                    quantum_share, register_notary, required_bits, seal, seal_holds, sig_bytes)
 
 ARMS = ("none", "vertical", "horizontal", "both", "sham", "fixed", "peace")
 INHERITS = {"vertical", "both", "sham", "fixed", "peace"}   # a child starts from its parent's current cassette
@@ -60,6 +73,18 @@ def notary_height(K, rounds):
     extra level is headroom: generation 0's notary also certifies the founders.
     """
     return math.ceil(math.log2((1 + 2 * rounds) * max(10, 3 * max(3, K)))) + 1
+
+
+def _as_sealed(memory, sealed):
+    """The items of `memory` that `sealed` holds, in memory's order, none kept more often than `sealed` has it."""
+    left = Counter(canonical(x) for x in sealed)
+    kept = []
+    for x in memory:
+        key = canonical(x)
+        if left[key]:
+            left[key] -= 1
+            kept.append(x)
+    return kept
 
 
 @dataclass(frozen=True)
@@ -88,13 +113,14 @@ class ImmuneParams:
 
 
 class ImmuneWorld:
-    """The immune side of one run: its keys, notaries, cassettes and trapdoors.
+    """The immune side of one run: its keys, notaries, cassettes and trapdoors, and each generation's books.
 
     Built once `vocab` is known, with world_net's kin rule and the path of the
     trapdoor ledger, which it creates empty. Then begin(0), and found(root)
     before the root is written; begin(gen) at the top of every generation;
     bear() at every birth, before the child is written; reseal() after a hunt
-    and after a life; and upkeep() once a life.
+    and after a life; rounds() after predation and before any life; upkeep()
+    once a life; and organism_fields() and generation_fields() for the records.
     """
 
     def __init__(self, params, seed, vocab, kin, ledger):
@@ -114,18 +140,21 @@ class ImmuneWorld:
         self.gen = None
         self.keys = {}          # every organism's key, by id: in the runner's memory only
         self.sealed = {}        # every organism's memory as last sealed, by id
-        self.tallies = Counter()
+        self.birth = {}         # in the rounds, by id: the cassette an organism began them with,
+        self.competent = {}     # whether it is open to another's cassette (breached, and none taken since),
+        self.installed = {}     # and whether it holds a cassette installed this generation
+        self._fresh_books()
         self.ledger.write_text("", encoding="utf-8")
 
     def begin(self, gen):
-        """Open generation `gen`: its own notary, certified by the root, the first time; always, fresh tallies."""
+        """Open generation `gen`: its own notary, certified by the root, the first time; always, fresh books."""
         if gen not in self.registry:
             height = notary_height(self.params.K, self.params.rounds)
             self.notary, self.gen = MerkleKey(self.rng.bytes(32), 256, height), gen
             cert = notary_certificate(self.root, gen, self.notary.public, height)
             registered = register_notary(self.registry, cert, self.root.public, self.root.height)
             assert registered, "the root's certificate for notary %r does not verify" % (gen,)
-        self.tallies = Counter()
+        self._fresh_books()
 
     def found(self, genome):
         """Give the root founder its immune record: the founder's cassette, or the fixed one in `fixed`."""
@@ -156,17 +185,101 @@ class ImmuneWorld:
                     self._trapdoor(gen, tag, source["tag"])
         return self._issue(child, cassette(scheme, bits, tag), gen)
 
+    def rounds(self, gen, files, gmap, energy, exemplars):
+        """Generation `gen`'s rounds of attack, self-check and offers, after predation and before any life.
+
+        `files` name the organisms, in order; `gmap` holds their genomes and
+        `energy` their energy, by file, and both change in place.
+        `exemplars(n, rng)` gives n items `[sequence, answer]` of the
+        generation's task, drawn from `rng`, which is always the immune stream.
+
+        First the set-up: the cassette each organism holds now is the one it
+        was born with, none is competent or holds an install, and organisms no
+        longer present lose their keys and sealed memories. Then each of the R
+        rounds takes three steps (spec §4.2–4.3):
+
+          1. attack, in every arm but peace. In file order each organism is
+             attacked with chance a; the attack is quantum with the era's
+             share, and it breaks the cassette with probability two to the
+             shortfall. A breach moves round(λ · max(energy, 0)) into the sink
+             and slips m_p exemplars with wrong answers into memory, the oldest
+             giving way, without a reseal. An organism attacked and not
+             breached is a resister of the round;
+          2. the self-check, which finds the round's breaches by the seal;
+          3. offers, where the channel is open.
+        """
+        p = self.params
+        records = {gmap[f]["id"]: gmap[f]["immune"] for f in files}
+        for book in (self.keys, self.sealed):
+            for oid in book.keys() - records.keys():
+                del book[oid]
+        self.birth = {oid: cassette(r["scheme"], r["bits"], r["tag"]) for oid, r in records.items()}
+        self.competent = dict.fromkeys(records, False)
+        self.installed = dict.fromkeys(records, False)
+        budget = budget_bits(gen, p.b0, p.double_every)
+        share = quantum_share(gen, p.quantum_gen, p.quantum_ramp)
+        targets = files if p.arm in ATTACKED else []              # in peace the attacker never comes
+        for rnd in range(p.rounds):
+            resisters = []
+            for f in targets:
+                if self.rng.random() >= p.attack_rate:
+                    continue
+                genome = gmap[f]
+                record = genome["immune"]
+                quantum = self.rng.random() < share
+                k_eff = effective_bits(record["scheme"], record["bits"], quantum, record["tag"] in self.trapdoors)
+                self._tally(genome, "attacks", "attacked")
+                if self.rng.random() < break_probability(budget, k_eff):
+                    self._breach(genome, f, energy, exemplars)
+                else:
+                    resisters.append(f)
+            self._self_check(gen, files, gmap)
+            if p.arm in CHANNEL:
+                self._offer_step(gen, rnd, resisters, files, gmap, energy)
+        self.census = self._census([gmap[f]["immune"] for f in files])
+
     def reseal(self, genome):
         """Seal `genome` as it is now, and remember its memory as sealed: after a breach, only that is kept."""
         genome["immune"]["seal"] = seal(genome, self.sealing_key)
         self.sealed[genome["id"]] = copy.deepcopy(genome["memory"])
 
     def upkeep(self, genome):
-        """One life's upkeep of `genome`'s cassette, in whole energy: c_u times one signature's bytes. Tallied."""
+        """One life's upkeep of `genome`'s cassette, in whole energy: c_u times one signature's bytes.
+
+        Tallied for the generation and for the organism.
+        """
         record = genome["immune"]
         cost = round(self.params.upkeep * sig_bytes(record["scheme"], record["bits"]))
-        self.tallies["imm_costs"] += cost
+        self._tally(genome, "imm_costs", "imm_cost", cost)
         return cost
+
+    def organism_fields(self, genome):
+        """What an organism's record adds: its cassette, whether the ledger holds its tag, and its counts.
+
+        The organism never learns imm_trapdoor. The counts are this
+        generation's, and imm_cost is its immune costs in whole energy.
+        """
+        record, marks = genome["immune"], self.marks.get(genome["id"], Counter())
+        return {"imm_scheme": record["scheme"], "imm_bits": record["bits"], "imm_tag": record["tag"],
+                "imm_trapdoor": record["tag"] in self.trapdoors,
+                **{k: marks[k] for k in ("attacked", "breached", "detected", "offered", "received", "installed",
+                                         "forged_in", "imm_cost")}}
+
+    def generation_fields(self):
+        """What a generation's record adds: the attacker, the generation's counts, and its cassettes.
+
+        b is the attacker's budget in bits, to 4 places. competent counts the
+        organisms competent at least once. mean_bits, scheme_hist and
+        trapdoored describe the cassettes after the last round.
+        """
+        p, t = self.params, self.tallies
+        return {"b": round(budget_bits(self.gen, p.b0, p.double_every), 4),
+                "quantum_share": quantum_share(self.gen, p.quantum_gen, p.quantum_ramp),
+                "attacks": t["attacks"], "breaches": t["breaches"], "detected": t["detected"],
+                "offers": t["offers"], "starved": t["starved"], "competent": len(self.were_competent),
+                "accepted": t["accepted"], "installs": t["installs"], "reverts": t["reverts"],
+                "forgeries": t["forgeries"], "forgeries_accepted": t["forgeries_accepted"],
+                "sink": t["sink"], "imm_costs": t["imm_costs"], **self.census}
 
     def config(self):
         """Every parameter, the forge rate resolved, and what the run's cassettes and keys were made with."""
@@ -174,6 +287,54 @@ class ImmuneWorld:
         return dict(asdict(p), forge_rate=self.forge_rate, founder=dict(self.founder),
                     fixed_cassette=dict(self.fixed_cassette), root_public=self.root.public.hex(),
                     notary_height=notary_height(p.K, p.rounds), org_height=ORG_HEIGHT, seal="hmac-sha256")
+
+    def _breach(self, genome, f, energy, exemplars):
+        """Breach `genome`, in file `f`: some of its energy goes into the sink, and poison into its memory.
+
+        The sink takes round(λ · max(energy, 0)). Memory takes m_p exemplars
+        of the task, and keeps its last MEMORY_CAP items; it is not resealed.
+        A poisoned exemplar keeps its sequence, and its answer y becomes
+        (y + 1 + k) % vocab, with k drawn from 0 .. vocab − 2: always wrong.
+        """
+        p = self.params
+        loss = round(p.breach_loss * max(energy[f], 0))
+        energy[f] -= loss
+        self.tallies["sink"] += loss
+        self._tally(genome, "breaches", "breached")
+        poison = [[[int(v) for v in seq], (int(y) + 1 + int(self.rng.integers(self.vocab - 1))) % self.vocab]
+                  for seq, y in exemplars(p.breach_poison, self.rng)]
+        genome["memory"] = (genome["memory"] + poison)[-MEMORY_CAP:]
+
+    def _self_check(self, gen, files, gmap):
+        """Every organism checks its seal; one that fails was breached since it was last sealed (spec §4.2).
+
+        It keeps of its memory only what it was last sealed with, counted as a
+        multiset and in the order it has: the poison goes, and what the poison
+        displaced stays lost. If it holds a cassette installed this generation,
+        it goes back to the one it was born with, under a new key and
+        certificate. It becomes competent, and is sealed as it now is.
+        """
+        for f in files:
+            genome = gmap[f]
+            if seal_holds(genome, self.sealing_key):
+                continue
+            oid = genome["id"]
+            self._tally(genome, "detected", "detected")
+            genome["memory"] = _as_sealed(genome["memory"], self.sealed[oid])
+            if self.installed[oid]:
+                self.installed[oid] = False
+                self.tallies["reverts"] += 1
+                self._issue(genome, self.birth[oid], gen)          # a new key and certificate, then the seal
+            else:
+                self.reseal(genome)
+            self.competent[oid] = True
+            self.were_competent.add(oid)
+
+    def _offer_step(self, gen, rnd, resisters, files, gmap, energy):
+        """Round `rnd`'s offers, where the channel is open: the `resisters`' own, the forger's, and their uptake.
+
+        Not built yet: the channel carries nothing.
+        """
 
     def _issue(self, genome, cas, gen):
         """Give `genome` cassette `cas`, a fresh key that notary `gen` certifies, and a seal; returns `genome`.
@@ -194,3 +355,22 @@ class ImmuneWorld:
         self.trapdoors.add(tag)
         with open(self.ledger, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"gen": gen, "tag": tag, "from": source}) + "\n")
+
+    def _tally(self, genome, total, own, n=1):
+        """Count `n` in the generation's `total` and in `genome`'s own `own`, so that the two always add up."""
+        self.tallies[total] += n
+        self.marks[genome["id"]][own] += n
+
+    def _census(self, records):
+        """mean_bits, scheme_hist and trapdoored over the cassettes of `records`; mean_bits is None over none."""
+        bits = [r["bits"] for r in records]
+        return {"mean_bits": round(sum(bits) / len(bits), 2) if bits else None,
+                "scheme_hist": {s: sum(r["scheme"] == s for r in records) for s in SCHEMES},
+                "trapdoored": sum(r["tag"] in self.trapdoors for r in records)}
+
+    def _fresh_books(self):
+        """Open a generation's books, empty: what its records will report."""
+        self.tallies = Counter()            # the generation's counts
+        self.marks = defaultdict(Counter)   # each organism's own counts, by id
+        self.were_competent = set()         # the ids of organisms competent at least once
+        self.census = self._census([])      # the cassettes after the last round: none yet
