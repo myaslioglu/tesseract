@@ -38,6 +38,18 @@ keeps of its memory only what it was sealed with, a cassette installed this
 generation gives way to the one it was born with, and it becomes competent,
 open to another's cassette. So no poison outlasts the rounds, to reach a life
 or a child.
+
+The channel (spec §4.4–4.5) moves nothing but a cassette. After each
+self-check every resister offers its own, signed with its own key, to an
+organism not its kin, and pays c_d. A competent organism takes the first
+valid offer, in an order drawn at random, whose tag is not its own: it pays
+one life's upkeep of that cassette, c_r, and installs it under a new key,
+except in `sham`, where it pays and ignores it. The forger writes to each
+competent organism with chance f, in the name of another member drawn at
+random. It offers hash at the bits a careful defender carries now, under a
+tag it enters among the trapdoors, and its signature holds only if an attack
+on that member's cassette breaks it: then it signs with a copy of the
+member's key.
 """
 import copy
 import json
@@ -49,8 +61,9 @@ from pathlib import Path
 import numpy as np
 
 from immune import (MAX_BITS, MIN_KEY_BITS, ORG_HEIGHT, SCHEMES, STEP, MerkleKey, birth_certificate,
-                    break_probability, budget_bits, canonical, cassette, effective_bits, notary_certificate,
-                    quantum_share, register_notary, required_bits, seal, seal_holds, sig_bytes)
+                    break_probability, budget_bits, canonical, cassette, effective_bits, make_offer,
+                    notary_certificate, offer_valid, quantum_share, register_notary, required_bits, seal,
+                    seal_holds, sig_bytes)
 
 ARMS = ("none", "vertical", "horizontal", "both", "sham", "fixed", "peace")
 INHERITS = {"vertical", "both", "sham", "fixed", "peace"}   # a child starts from its parent's current cassette
@@ -333,8 +346,95 @@ class ImmuneWorld:
     def _offer_step(self, gen, rnd, resisters, files, gmap, energy):
         """Round `rnd`'s offers, where the channel is open: the `resisters`' own, the forger's, and their uptake.
 
-        Not built yet: the channel carries nothing.
+        Only a cassette moves (spec §4.4–4.5). First each resister, in file
+        order, offers its own cassette, signed with its own key and carrying
+        its certificate, to an organism drawn at random from those not its
+        kin, and pays c_d for it; a resister with only kin around is starved,
+        and pays nothing. Then the forger writes, with chance f, to each
+        competent organism in file order (_forge). Last, every organism counts
+        what it received, and a competent one may take one offer (_uptake).
         """
+        inbox = defaultdict(list)       # by file: (forged, offer) pairs, in the order they were sent
+        for d in resisters:
+            donor = gmap[d]
+            strangers = [x for x in files if x != d and not self.kin(donor, gmap[x])]
+            if not strangers:
+                self.tallies["starved"] += 1
+                continue
+            x = strangers[int(self.rng.integers(len(strangers)))]
+            record = donor["immune"]
+            offer = make_offer(self.keys[donor["id"]], record["cert"], record, gmap[x]["id"], gen, rnd)
+            inbox[x].append((False, offer))
+            self._tally(donor, "offers", "offered")
+            self._charge(donor, d, energy, self.params.offer_cost)
+        for c in files:
+            target, members = gmap[c], [gmap[x] for x in files if x != c]
+            if self.competent[target["id"]] and members and self.rng.random() < self.forge_rate:
+                inbox[c].append((True, self._forge(gen, rnd, target["id"], members)))
+                self._tally(target, "forgeries", "forged_in")
+        for f in files:
+            if f in inbox:
+                self._uptake(gen, rnd, gmap[f], f, inbox[f], energy)
+
+    def _forge(self, gen, rnd, recipient, members):
+        """The forger's offer to `recipient` in round `rnd`, in the name of one of `members` drawn at random.
+
+        An attack on that member's cassette, quantum with the era's share,
+        decides whether the forger holds its key. Either way the offer carries
+        the member's certificate and declares hash at the bits a careful
+        defender carries now, under a new tag that goes among the trapdoors
+        and into the ledger. It is signed with a copy of the member's key if
+        the attack broke it, so the owner's leaves stay unspent, and with a
+        throwaway key of the same strength if not, so it fails offer_valid.
+        """
+        p = self.params
+        member = members[int(self.rng.integers(len(members)))]
+        record = member["immune"]
+        budget = budget_bits(gen, p.b0, p.double_every)
+        quantum = self.rng.random() < quantum_share(gen, p.quantum_gen, p.quantum_ramp)
+        k_eff = effective_bits(record["scheme"], record["bits"], quantum, record["tag"] in self.trapdoors)
+        broken = self.rng.random() < break_probability(budget, k_eff)
+        lure = cassette("hash", required_bits(budget, gen >= p.quantum_gen), self.rng.bytes(8).hex())
+        self._trapdoor(gen, lure["tag"], None)
+        key = self.keys[member["id"]]
+        key = key.copy() if broken else MerkleKey(self.rng.bytes(32), key.bits, ORG_HEIGHT)
+        return make_offer(key, record["cert"], lure, recipient, gen, rnd)
+
+    def _uptake(self, gen, rnd, genome, f, mail, energy):
+        """`genome`, in file `f`, counts the offers of `mail`, (forged, offer) pairs; if competent, it takes one.
+
+        It walks them in an order drawn at random and takes the first that
+        offer_valid passes and whose tag is not its own. Taking it costs one
+        life's upkeep of that cassette, rounded up and at least 1 (c_r).
+        Except in `sham`, where what is taken is ignored, the cassette is
+        installed under a new key and certificate, and sealed. Either way the
+        organism is no longer competent.
+        """
+        p, oid, own = self.params, genome["id"], genome["immune"]["tag"]
+        self.marks[oid]["received"] += len(mail)    # its own count only: the generation's is offers + forgeries
+        if not self.competent[oid]:
+            return
+        for i in self.rng.permutation(len(mail)):
+            forged, offer = mail[i]
+            if offer_valid(offer, self.registry, oid, gen, rnd) and offer["cassette"]["tag"] != own:
+                break
+        else:
+            return                                                  # nothing it may take
+        cas = offer["cassette"]
+        self._charge(genome, f, energy, max(1, math.ceil(p.upkeep * sig_bytes(cas["scheme"], cas["bits"]))))
+        self.tallies["accepted"] += 1
+        if forged:
+            self.tallies["forgeries_accepted"] += 1
+        if p.arm != "sham":
+            self._issue(genome, cas, gen)                           # a new key and certificate, then the seal
+            self.installed[oid] = True
+            self._tally(genome, "installs", "installed")
+        self.competent[oid] = False
+
+    def _charge(self, genome, f, energy, cost):
+        """Take `cost` from the energy of `genome`, in file `f`, and count it among the immune costs."""
+        energy[f] -= cost
+        self._tally(genome, "imm_costs", "imm_cost", cost)
 
     def _issue(self, genome, cas, gen):
         """Give `genome` cassette `cas`, a fresh key that notary `gen` certifies, and a seal; returns `genome`.

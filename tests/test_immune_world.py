@@ -1,4 +1,5 @@
-"""The immune world: keys, a notary a generation, founders and births by arm, and the rounds of attack and check."""
+"""The immune world: keys, a notary a generation, founders and births by arm, the rounds of attack and check, and the
+channel with its forger."""
 import copy
 import dataclasses
 import json
@@ -45,20 +46,53 @@ def exemplars(n, r):
     return [[[1] * 9, int(r.integers(12))] for _ in range(n)]
 
 
+def strangers(*pairs):
+    """A kin rule for a colony: any two of its organisms are kin, except the `pairs` named here.
+
+    A pair names two positions in the colony's file order; the organism at position i has the id 001-000(i+1).
+    """
+    named = [{"001-%04x" % (i + 1) for i in pair} for pair in pairs]
+    return lambda a, b: {a["id"], b["id"]} not in named
+
+
 class Case(unittest.TestCase):
     def world(self, arm="both", **kw):
         """A world of seed 1, with 12 answers unless `vocab` is given, that has begun generation 0.
 
-        Its ledger is in a folder removed after the test.
+        No two organisms are kin unless `kin`, a rule like world_net's, says so. Its ledger is in a folder
+        removed after the test.
         """
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        vocab = kw.pop("vocab", 12)
+        vocab, kin = kw.pop("vocab", 12), kw.pop("kin", lambda a, b: False)
         params = immune_world.ImmuneParams(arm=arm, gens=kw.pop("gens", 30), K=kw.pop("K", 6), **kw)
-        w = immune_world.ImmuneWorld(params, seed=1, vocab=vocab, kin=lambda a, b: False,
+        w = immune_world.ImmuneWorld(params, seed=1, vocab=vocab, kin=kin,
                                      ledger=Path(folder.name) / "trapdoors.jsonl")
         w.begin(0)
         return w
+
+    def colony(self, arm="vertical", **kw):
+        """A world in `arm`, and five organisms its founder bore, each with 32 distinct exemplars and 20 energy.
+
+        Unless `kw` says otherwise: one round (ruling R1), every organism attacked, the quantum era from
+        generation 0, so that every classical cassette falls, no mutation at birth, and K = 1 for a small
+        notary. Returns the world, the files in order, and the genomes and the energy by file.
+        """
+        w = self.world(arm, **dict(dict(rounds=1, attack_rate=1, quantum_gen=0, bits_mu=0, scheme_mu=0, K=1), **kw))
+        founder = w.found(genome(0))
+        files, gmap = [], {}
+        for i in range(1, 6):
+            g = w.bear(founder, shallow_child(founder, i), 0)
+            g["memory"] = [[[i, j] + [0] * 7, j % 12] for j in range(32)]
+            w.reseal(g)
+            files.append(g["id"] + ".json")
+            gmap[files[-1]] = g
+        return w, files, gmap, dict.fromkeys(files, 20)
+
+    def hold(self, w, gmap, files):
+        """Give the organisms of `files` a hash cassette of 64 bits, resealed: no attack here breaks it."""
+        for f in files:
+            recast(w, gmap[f], "hash", 64)
 
 
 class Births(Case):
@@ -276,29 +310,6 @@ class Costs(Case):
 
 
 class Rounds(Case):
-    def colony(self, arm="vertical", **kw):
-        """A world in `arm`, and five organisms its founder bore, each with 32 distinct exemplars and 20 energy.
-
-        Unless `kw` says otherwise: one round (ruling R1), every organism attacked, the quantum era from
-        generation 0, so that every classical cassette falls, no mutation at birth, and K = 1 for a small
-        notary. Returns the world, the files in order, and the genomes and the energy by file.
-        """
-        w = self.world(arm, **dict(dict(rounds=1, attack_rate=1, quantum_gen=0, bits_mu=0, scheme_mu=0, K=1), **kw))
-        founder = w.found(genome(0))
-        files, gmap = [], {}
-        for i in range(1, 6):
-            g = w.bear(founder, shallow_child(founder, i), 0)
-            g["memory"] = [[[i, j] + [0] * 7, j % 12] for j in range(32)]
-            w.reseal(g)
-            files.append(g["id"] + ".json")
-            gmap[files[-1]] = g
-        return w, files, gmap, dict.fromkeys(files, 20)
-
-    def hold(self, w, gmap, files):
-        """Give the organisms of `files` a hash cassette of 64 bits, resealed: no attack here breaks it."""
-        for f in files:
-            recast(w, gmap[f], "hash", 64)
-
     def test_everyone_is_attacked_at_rate_one_and_no_one_at_rate_zero(self):
         for arm in sorted(immune_world.ATTACKED):
             with self.subTest(arm):
@@ -517,6 +528,280 @@ class Rounds(Case):
                          dict(dict.fromkeys(list(fields)[2:15], 0), mean_bits=None,
                               scheme_hist={"none": 0, "classical": 0, "hash": 0}, trapdoored=0))
         self.assertEqual([list(w.organism_fields(gmap[f]).values())[4:] for f in files], [[0] * 8] * 5)
+
+
+class Channel(Case):
+    """The offer step (spec §4.4–4.5), in a colony where every organism is attacked and classical cassettes fall."""
+
+    def offers_made(self):
+        """Every offer the world makes from now on, honest or forged, as it was made: a list that grows."""
+        made = []
+
+        def make(*args):
+            made.append(immune.make_offer(*args))
+            return made[-1]
+
+        patcher = mock.patch.object(immune_world, "make_offer", side_effect=make)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return made
+
+    def walk_backwards(self, w):
+        """Make `w` walk every inbox from the last offer sent to the first; returns the mock asked for each order."""
+        order = mock.Mock(side_effect=lambda n: np.arange(n)[::-1])
+        w.rng = mock.Mock(wraps=w.rng, permutation=order)
+        return order
+
+    def test_a_resister_offers_its_cassette_to_a_non_kin_organism(self):
+        # 0 to 3 are all kin, 0 and 1 among them; 4 is a stranger to each of them
+        w, files, gmap, energy = self.colony("both", rounds=3, forge_rate=0,
+                                             kin=strangers((0, 4), (1, 4), (2, 4), (3, 4)))
+        self.hold(w, gmap, files)                                    # every organism resists every attack, and offers
+        made, drawn = self.offers_made(), []
+
+        def integers(n, draw=w.rng.integers):                       # the immune stream's draws of an index
+            drawn.append((n, int(draw(n))))
+            return drawn[-1][1]
+
+        w.rng = mock.Mock(wraps=w.rng, integers=integers)
+        w.rounds(0, files, gmap, energy, exemplars)
+        ids = [gmap[f]["id"] for f in files]
+        org = {gmap[f]["id"]: gmap[f] for f in files}
+        self.assertEqual([(o["donor"], o["round"]) for o in made], [(i, r) for r in range(3) for i in ids])
+        self.assertEqual([o["recipient"] for o in made if o["donor"] != ids[4]], [ids[4]] * 12)   # never to kin
+        self.assertEqual([n for n, _ in drawn], [1, 1, 1, 1, 4] * 3)                # drawn among the strangers,
+        self.assertEqual([o["recipient"] for o in made if o["donor"] == ids[4]],     # in file order
+                         [ids[i] for n, i in drawn if n == 4])
+        for o in made:                                               # its own cassette, under its own certificate
+            donor = org[o["donor"]]
+            self.assertEqual((o["cassette"], o["cert"]), (cassette_of(donor), donor["immune"]["cert"]))
+            self.assertTrue(immune.offer_valid(o, w.registry, o["recipient"], 0, o["round"]))
+        orgs = [w.organism_fields(gmap[f]) for f in files]
+        self.assertEqual([(o["offered"], o["imm_cost"]) for o in orgs], [(3, 3)] * 5)
+        self.assertEqual((orgs[4]["received"], sum(o["received"] for o in orgs)), (12, 15))
+        self.assertEqual(energy, dict.fromkeys(files, 17))           # the donor pays 1 an offer
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "starved", "imm_costs", "accepted")], [15, 0, 15, 0])
+
+    def test_with_only_kin_around_an_offer_is_starved_and_free(self):
+        w, files, gmap, energy = self.colony("both", rounds=3, kin=lambda a, b: True)
+        self.hold(w, gmap, files)                                    # five resisters a round, and all of them kin
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "starved", "imm_costs")], [0, 15, 0])
+        self.assertEqual(energy, dict.fromkeys(files, 20))
+        self.assertEqual({(o["offered"], o["received"], o["imm_cost"]) for o in map(w.organism_fields, gmap.values())},
+                         {(0, 0, 0)})
+
+        # Alone, a resister has no one to offer to, and the forger no one to impersonate: nothing fails, no one pays.
+        for held in (True, False):
+            with self.subTest(held=held):
+                w, files, gmap, energy = self.colony("both", rounds=2, forge_rate=1, breach_loss=0)
+                lone = files[:1]
+                if held:
+                    self.hold(w, gmap, lone)
+                w.rounds(0, lone, {lone[0]: gmap[lone[0]]}, energy, exemplars)
+                fields = w.generation_fields()
+                self.assertEqual([fields[k] for k in ("starved", "offers", "forgeries", "competent")],
+                                 [2, 0, 0, 0] if held else [0, 0, 0, 1])
+                self.assertEqual((energy[lone[0]], w.ledger.read_text(encoding="utf-8")), (20, ""))
+
+    def test_a_competent_organism_installs_the_first_valid_offer_with_another_tag(self):
+        # 0 and 2 can only offer to 3, and 1 only to 4; 3 and 4, classical in the quantum era, fall and are competent
+        w, files, gmap, energy = self.colony("both", forge_rate=0, kin=strangers((0, 3), (2, 3), (1, 4)))
+        recast(w, gmap[files[0]], "hash", 64, "%016x" % 1)
+        recast(w, gmap[files[1]], "hash", 64, "%016x" % 2)
+        recast(w, gmap[files[2]], "hash", 64, w.founder["tag"])      # under the tag 3 and 4 were born with
+        donors = [cassette_of(gmap[f]) for f in files[:3]]
+        order = self.walk_backwards(w)                               # so that 3 meets 2's offer, its own tag, first
+        w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual([c.args for c in order.call_args_list], [(2,), (1,)])    # one walk for each competent inbox
+        self.assertEqual([cassette_of(gmap[f]) for f in files[3:]], donors[:2])   # 3 passed it over and took 0's
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("accepted", "installs", "forgeries", "forgeries_accepted")],
+                         [2, 2, 0, 0])
+        orgs = [w.organism_fields(gmap[f]) for f in files]
+        self.assertEqual([(o["received"], o["installed"]) for o in orgs], [(0, 0)] * 3 + [(2, 1), (1, 1)])
+        for g in (gmap[f] for f in files[3:]):
+            self.assertEqual(g["immune"]["cert"]["cassette"], cassette_of(g))           # certified anew,
+            self.assertTrue(immune.seal_holds(g, w.sealing_key))                       # sealed,
+            self.assertEqual((w.installed[g["id"]], w.competent[g["id"]]), (True, False))   # and closed
+
+    def test_an_organism_that_is_not_competent_ignores_offers(self):
+        # 0 and 1 hold, and can only offer to 4, and 4 only to them. 4 falls in round 0 and takes one; then it holds
+        w, files, gmap, energy = self.colony("both", rounds=2, forge_rate=0, breach_loss=0,
+                                             kin=strangers((0, 4), (1, 4)))
+        recast(w, gmap[files[0]], "hash", 64, "%016x" % 1)
+        recast(w, gmap[files[1]], "hash", 64, "%016x" % 2)
+        donors = [cassette_of(gmap[f]) for f in files[:2]]
+        w.rounds(0, files, gmap, energy, exemplars)
+        # In round 1, holding, 4 was not competent: it ignored both offers it got again, and 0 or 1, never
+        # competent, ignored the one it sent.
+        orgs = [w.organism_fields(gmap[f]) for f in files]
+        self.assertIn(cassette_of(gmap[files[4]]), donors)
+        self.assertEqual([o["installed"] for o in orgs], [0, 0, 0, 0, 1])
+        self.assertEqual((orgs[4]["received"], orgs[4]["offered"], orgs[0]["received"] + orgs[1]["received"]),
+                         (4, 1, 1))
+        self.assertEqual([cassette_of(gmap[f]) for f in files[:2]], donors)
+        self.assertEqual([energy[f] for f in files], [18, 18, 20, 20, 10])  # 1 an offer, and 9 for 4's install
+        self.assertEqual(w.generation_fields()["accepted"], 1)
+
+    def test_at_most_one_install_per_round(self):
+        # 0 to 3 hold, each under a tag of its own, and can only offer to 4: four valid offers
+        w, files, gmap, energy = self.colony("both", forge_rate=0, kin=strangers(*((i, 4) for i in range(4))))
+        for i, f in enumerate(files[:4]):
+            recast(w, gmap[f], "hash", 64, "%016x" % (i + 1))
+        donors = [cassette_of(gmap[f]) for f in files[:4]]
+        order = self.walk_backwards(w)
+        w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual([c.args for c in order.call_args_list], [(4,)])
+        self.assertEqual(cassette_of(gmap[files[4]]), donors[3])         # the first in the order drawn: the last sent
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "accepted", "installs")], [4, 1, 1])
+        self.assertEqual([w.organism_fields(gmap[f])["installed"] for f in files], [0, 0, 0, 0, 1])
+
+    def test_an_install_costs_one_lifes_upkeep_and_brings_a_new_key(self):
+        # c_r: c_u · 178 bytes of hash 64, rounded up and at least 1; the donor pays c_d, whatever it is
+        for upkeep, offer_cost, cost in ((0.05, 1, 9), (0.03, 2, 6), (0, 3, 1)):
+            with self.subTest(upkeep=upkeep):
+                # 0 holds, and can only offer to 1, which falls; with λ = 0 the fall itself costs nothing
+                w, files, gmap, energy = self.colony("both", forge_rate=0, breach_loss=0, upkeep=upkeep,
+                                                     offer_cost=offer_cost, kin=strangers((0, 1)))
+                gmap[files[0]]["weights"] = "RE9OT1I="                       # a brain of the donor's own
+                recast(w, gmap[files[0]], "hash", 64)
+                g = gmap[files[1]]
+                record, before, old = g["immune"], copy.deepcopy(g["immune"]), copy.deepcopy(g["memory"])
+                w.rounds(0, files, gmap, energy, exemplars)
+                self.assertEqual([energy[f] for f in files], [20 - offer_cost, 20 - cost, 20, 20, 20])
+                self.assertIs(type(energy[files[1]]), int)
+                self.assertEqual((w.organism_fields(g)["imm_cost"], w.generation_fields()["imm_costs"]),
+                                 (cost, cost + offer_cost))
+                self.assertEqual(cassette_of(g), cassette_of(gmap[files[0]]))
+                self.assertNotEqual(g["immune"]["pub"], before["pub"])                         # a new key,
+                key = w.keys[g["id"]]
+                self.assertEqual((key.public.hex(), key.bits), (g["immune"]["pub"], 64))       # of the new bits,
+                cert = g["immune"]["cert"]
+                self.assertEqual((cert["id"], cert["gen"], cert["pub"], cert["cassette"]),
+                                 (g["id"], 0, g["immune"]["pub"], cassette_of(g)))             # certified,
+                self.assertTrue(immune.seal_holds(g, w.sealing_key))                           # and sealed
+                # A new record: the old one is as it was, but for the seal the self-check renewed before the install.
+                self.assertIsNot(g["immune"], record)
+                self.assertEqual(dict(record, seal=None), dict(before, seal=None))
+                # Nothing but the cassette moved: memory lost only what the poison displaced, and the brain stayed.
+                self.assertEqual((g["memory"], w.sealed[g["id"]], g["weights"]), (old[2:], old[2:], "QUJD"))
+
+    def test_a_failed_forgery_is_refused(self):
+        # 0, classical, falls every round; the rest hold hash 64 and are all its kin: only the forger writes to it
+        w, files, gmap, energy = self.colony("both", rounds=3, forge_rate=1, kin=lambda a, b: True)
+        self.hold(w, gmap, files[1:])
+        g, born = gmap[files[0]], cassette_of(gmap[files[0]])
+        made = self.offers_made()
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted", "accepted", "installs")],
+                         [3, 0, 0, 0])
+        self.assertEqual([w.organism_fields(g)[k] for k in ("forged_in", "received", "installed")], [3, 3, 0])
+        self.assertEqual((cassette_of(g), fields["trapdoored"]), (born, 0))   # no installed tag is a trapdoor
+        members = {gmap[f]["id"]: gmap[f] for f in files[1:]}
+        self.assertEqual([o["round"] for o in made], [0, 1, 2])
+        for o in made:                         # a lure in a member's name, in good form, failed by its signature alone
+            m = members[o["donor"]]
+            self.assertEqual((o["recipient"], o["cert"]), (g["id"], m["immune"]["cert"]))
+            self.assertEqual((o["cassette"]["scheme"], o["cassette"]["bits"]), ("hash", 24))   # 2·(8 + 4)
+            self.assertFalse(immune.offer_valid(o, w.registry, g["id"], 0, o["round"]))
+            stolen = immune.make_offer(w.keys[m["id"]].copy(), o["cert"], o["cassette"], g["id"], 0, o["round"])
+            self.assertTrue(immune.offer_valid(stolen, w.registry, g["id"], 0, o["round"]))
+            self.assertEqual(len(o["sig"]), len(stolen["sig"]))     # a throwaway key of the member's strength
+        self.assertEqual(jsonl(w.ledger), [{"gen": 0, "tag": o["cassette"]["tag"], "from": None} for o in made])
+        self.assertEqual({o["cassette"]["tag"] for o in made}, w.trapdoors)
+
+        # Before the quantum era a classical cassette of 64 bits holds the forger off as well; its lure is b + m bits.
+        w, files, gmap, energy = self.colony("both", quantum_gen=15, forge_rate=1, kin=lambda a, b: True)
+        recast(w, gmap[files[0]], "none", 0)                         # no bits: it falls to every attack
+        for f in files[1:]:
+            recast(w, gmap[f], "classical", 64)
+        made = self.offers_made()
+        w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual([(o["cassette"]["scheme"], o["cassette"]["bits"]) for o in made], [("hash", 12)])
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted")], [1, 0])
+
+    def test_an_accepted_forgery_is_trapdoored_and_breaks_at_the_next_attack(self):
+        # every member is classical in the quantum era: whoever the forger impersonates, it holds the key
+        w, files, gmap, energy = self.colony("both", rounds=2, forge_rate=1)
+        born = dict(w.keys)                                          # the keys the organisms were born with
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted", "accepted", "installs")], [10] * 4)
+        ledger = jsonl(w.ledger)
+        self.assertEqual([(line["gen"], line["from"]) for line in ledger], [(0, None)] * 10)
+        self.assertEqual({line["tag"] for line in ledger}, w.trapdoors)
+        for g in gmap.values():                                      # each holds the forgery it took in round 1
+            self.assertEqual((g["immune"]["scheme"], g["immune"]["bits"]), ("hash", 24))
+            self.assertIn(g["immune"]["tag"], w.trapdoors)
+            o = w.organism_fields(g)
+            # the one it took in round 0, hash 24 against a budget of 8 bits, fell to round 1's attack
+            self.assertEqual((o["breached"], o["installed"], o["imm_trapdoor"]), (2, 2, True))
+        self.assertEqual((fields["reverts"], fields["trapdoored"]), (5, 5))
+        self.assertEqual({k.used for k in born.values()}, {0})       # a stolen key signs as a copy: no leaf spent
+
+        # A member that holds hash 64 under a trapdoored tag is as easy to impersonate as a classical one.
+        w, files, gmap, energy = self.colony("both", forge_rate=1)
+        self.hold(w, gmap, files)
+        w.trapdoors.add(TAG)
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("breaches", "forgeries", "forgeries_accepted")], [5, 5, 5])
+
+    def test_a_breach_after_an_install_reverts_to_the_birth_cassette(self):
+        w, files, gmap, energy = self.colony("both", rounds=3, forge_rate=1)
+        born, seen, channel = [cassette_of(gmap[f]) for f in files], [], w._offer_step
+
+        def offers(gen, rnd, *rest):                                 # the cassettes held as each round's offers begin
+            seen.append([cassette_of(gmap[f]) for f in files])
+            channel(gen, rnd, *rest)
+
+        with mock.patch.object(w, "_offer_step", side_effect=offers):
+            w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual(seen, [born] * 3)                           # each breach undid the round before's install
+        fields = w.generation_fields()
+        self.assertEqual((fields["installs"], fields["reverts"]), (15, 10))
+        self.assertTrue(all(cassette_of(gmap[f])["tag"] in w.trapdoors for f in files))   # the last round's stands
+
+    def test_the_forger_works_only_where_the_channel_is_open(self):
+        for arm in immune_world.ARMS:
+            with self.subTest(arm):
+                w, files, gmap, energy = self.colony(arm, forge_rate=1)
+                w.rounds(0, files, gmap, energy, exemplars)
+                n = 1 if arm in immune_world.CHANNEL else 0          # where it is open, one for each that fell
+                self.assertEqual(w.generation_fields()["forgeries"], 5 * n)
+                self.assertEqual([w.organism_fields(gmap[f])["forged_in"] for f in files], [n] * 5)
+                self.assertEqual(len(jsonl(w.ledger)), 5 * n)
+
+    def test_sham_pays_the_channel_and_changes_nothing(self):
+        # the install set-up: 0 holds, and can only offer to 1, which falls
+        w, files, gmap, energy = self.colony("sham", forge_rate=0, breach_loss=0, kin=strangers((0, 1)))
+        recast(w, gmap[files[0]], "hash", 64)
+        kept = lambda r: {k: r[k] for k in ("scheme", "bits", "tag", "pub", "cert")}   # noqa: E731
+        before = [kept(gmap[f]["immune"]) for f in files]
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "accepted", "installs")], [1, 1, 0])
+        self.assertEqual([energy[f] for f in files], [19, 11, 20, 20, 20])   # the donor paid 1, the recipient 9,
+        self.assertEqual([kept(gmap[f]["immune"]) for f in files], before)   # for nothing
+        g = gmap[files[1]]
+        self.assertEqual((w.organism_fields(g)["installed"], w.installed[g["id"]], w.competent[g["id"]]),
+                         (0, False, False))
+
+        # The forger's offers are taken, paid for and ignored the same way: no one holds a trapdoor.
+        w, files, gmap, energy = self.colony("sham", forge_rate=1, breach_loss=0)
+        born = [cassette_of(gmap[f]) for f in files]
+        w.rounds(0, files, gmap, energy, exemplars)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted", "installs", "trapdoored")],
+                         [5, 5, 0, 0])
+        self.assertEqual([cassette_of(gmap[f]) for f in files], born)
+        self.assertEqual(energy, dict.fromkeys(files, 18))           # hash 24's upkeep, ceil(0.05 · 38) = 2, each
 
 
 if __name__ == "__main__":
