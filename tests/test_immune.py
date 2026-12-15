@@ -1,4 +1,5 @@
 """The immune system's cryptography: hash-based signatures, and what they cost."""
+import random
 import subprocess
 import sys
 import unittest
@@ -62,6 +63,59 @@ class Signatures(unittest.TestCase):
         code = "import sys; sys.modules['numpy'] = None; sys.path.insert(0, %r); import immune" % str(REPO)
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+
+class Model(unittest.TestCase):
+    def test_the_budget_doubles_every_n_generations(self):
+        self.assertEqual([immune.budget_bits(g, 8, 3) for g in (0, 3, 6)], [8.0, 9.0, 10.0])
+        self.assertAlmostEqual(immune.budget_bits(29, 8, 3), 17.6667, places=4)
+
+    def test_the_quantum_era_is_a_cliff_or_a_ramp(self):
+        self.assertEqual([immune.quantum_share(g, 15, 0) for g in (14, 15, 29)], [0.0, 1.0, 1.0])
+        self.assertEqual([round(immune.quantum_share(g, 15, 3), 4) for g in (14, 15, 16, 17, 20)],
+                         [0.0, 0.3333, 0.6667, 1.0, 1.0])
+
+    def test_effective_bits_by_era_and_scheme(self):
+        e = immune.effective_bits
+        self.assertEqual([e("hash", 40, False), e("hash", 40, True), e("classical", 12, False),
+                          e("classical", 40, True), e("none", 64, False), e("hash", 40, False, True)],
+                         [40, 20, 12, 0, 0, 0])
+        with self.assertRaises(ValueError):
+            e("rsa", 40, False)
+
+    def test_break_probability_is_two_to_the_shortfall(self):
+        self.assertEqual([immune.break_probability(8, 12), immune.break_probability(8, 8),
+                          immune.break_probability(8, 0)], [0.0625, 1.0, 1.0])
+
+    def test_required_bits_round_up_to_the_step(self):
+        self.assertEqual([immune.required_bits(8, False), immune.required_bits(9, False),
+                          immune.required_bits(immune.budget_bits(29, 8, 3), True),
+                          immune.required_bits(40, True)], [12, 16, 40, 64])
+
+    def test_upkeep_bytes_by_scheme(self):
+        self.assertEqual([immune.sig_bytes("none", 40), immune.sig_bytes("classical", 12),
+                          immune.sig_bytes("hash", 40), immune.sig_bytes("hash", 0)], [0, 6, 82, 10])
+        with self.assertRaises(ValueError):
+            immune.sig_bytes("rsa", 40)
+
+    def test_a_brute_force_attack_matches_the_formula(self):
+        rng = random.Random(7)
+        for k in (12, 16):
+            tries = 2 ** (k - 4)
+            reached = {immune.digest_bits(i.to_bytes(4, "big"), k) for i in range(tries)}
+            hits = sum(rng.getrandbits(k) in reached for _ in range(400))
+            self.assertTrue(10 <= hits <= 39, (k, hits))     # 400 targets, p = 0.0606, three sd either side
+        self.assertLess(abs(immune.break_probability(8, 12) - (1 - (1 - 2 ** -12) ** 256)), 0.005)
+
+    def test_a_cassette_is_checked(self):
+        self.assertEqual(immune.cassette("hash", 40, "0" * 16), {"scheme": "hash", "bits": 40, "tag": "0" * 16})
+        self.assertEqual([immune.cassette(s, b, "0123456789abcdef")["bits"]
+                          for s, b in (("none", 0), ("classical", 64))], [0, 64])
+        for bad in (("rsa", 40, "0" * 16), ("hash", 42, "0" * 16), ("hash", 68, "0" * 16), ("hash", 40, "xyz"),
+                    ("hash", -4, "0" * 16), ("hash", 40.0, "0" * 16), ("hash", "40", "0" * 16),
+                    ("none", False, "0" * 16), ("hash", 40, "0" * 15 + "A"), ("hash", 40, None)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                immune.cassette(*bad)
 
 
 if __name__ == "__main__":

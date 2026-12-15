@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""immune.py — what an organism carries and checks: hash-based signatures.
+"""immune.py — what an organism carries and checks: hash-based signatures and the strength model.
 
 Standard library only: no NumPy, and no import of world_net, so that spore.py
 and a later gatekeeper can import this file as it is. Random bytes come from
@@ -25,6 +25,16 @@ is pinned, because the cost model charges for the size of real signatures:
     and the `height` path nodes, bit-packed at `bits` bits each and padded to
     a whole byte.
 
+The strength model is closed-form, and no real search runs (spec §4.3). The
+attacker's budget is 2**b tries, and b gains a bit every N generations. One
+attack breaks a cassette of k_eff effective bits with probability
+min(1, 2**(b − k_eff)): two to the shortfall. In the quantum era, which comes
+at once or over a ramp of generations, a hash cassette keeps half its bits
+(Grover) and a classical one none (Shor); `none`, and a trapdoored tag, have
+no bits in any era. A careful defender carries b + m bits, or 2b + m in the
+quantum era. Upkeep is charged on a signature's size: measured from the
+construction above for `hash`, modelled for `classical`.
+
 Said plainly: inside the simulation these signatures protect no one; they
 price the defence honestly. The runner can do anything. What is real here is
 the size of a signature at a key's strength, and code that can be lifted out
@@ -37,6 +47,13 @@ W = 16             # Winternitz parameter: a digit is 4 bits, a chain 15 steps
 MIN_KEY_BITS = 8   # no key is shorter
 _PUB_SEED = 16     # the seed's first 16 bytes are public; the rest is the secret seed
 _MAX_HEIGHT = 16   # the leaf index travels in 2 bytes
+
+SCHEMES = ("none", "classical", "hash")   # what a cassette can declare
+STEP = 4           # a cassette's bits change in steps of 4
+MAX_BITS = 64      # and never pass 64
+MARGIN = 4         # m: the bits a careful defender carries beyond the budget
+ORG_HEIGHT = 4     # an organism key has 16 leaves, ample for one offer a round
+_TAG_CHARS = frozenset("0123456789abcdef")   # a tag is 16 of these
 
 
 class KeyExhausted(Exception):
@@ -137,6 +154,90 @@ def verify(public, message, signature, bits, height):
         left, right = (sibling, node) if (leaf >> h) & 1 else (node, sibling)
         node = _node(pub_seed, h + 1, leaf >> (h + 1), left, right, bits)
     return _encode(node, bits) == public[_PUB_SEED:]
+
+
+# ---------------------------------------------------------------- the strength model
+def budget_bits(gen, b0, double_every):
+    """b(t), the attacker's budget in bits: `b0` at generation 0, a bit more every `double_every` generations."""
+    return b0 + gen / double_every
+
+
+def quantum_share(gen, quantum_gen, ramp):
+    """The share of generation `gen`'s attacks that are quantum.
+
+    None before `quantum_gen`. From then on, all of them at once if `ramp` is 0,
+    a cliff; otherwise a share that grows by 1/`ramp` a generation up to 1.
+    """
+    if gen < quantum_gen:
+        return 0.0
+    if ramp == 0:
+        return 1.0
+    return min(1.0, (gen - quantum_gen + 1) / ramp)
+
+
+def effective_bits(scheme, bits, quantum, trapdoored=False):
+    """k_eff, the bits an attack has to get through (spec §4.3).
+
+    Against a classical attack a classical or hash cassette has all its `bits`.
+    A quantum attack halves a hash cassette (Grover) and breaks a classical one
+    outright (Shor). `none`, and a trapdoored tag, have no bits in any era.
+    """
+    _check_scheme(scheme)
+    if scheme == "none" or trapdoored:
+        return 0.0
+    if not quantum:
+        return float(bits)
+    return bits / 2 if scheme == "hash" else 0.0
+
+
+def break_probability(budget, k_eff):
+    """The chance that one attack with `budget` bits breaks `k_eff` bits: two to the shortfall, at most 1."""
+    return min(1.0, 2 ** (budget - k_eff))
+
+
+def required_bits(budget, quantum, margin=MARGIN):
+    """The bits a careful defender carries against `budget`.
+
+    `budget` + `margin`, or 2·`budget` + `margin` in the quantum era, where only
+    a hash cassette can hold; rounded up to a multiple of STEP, at most MAX_BITS.
+    """
+    need = (2 * budget if quantum else budget) + margin
+    return min(MAX_BITS, STEP * math.ceil(need / STEP))
+
+
+def sig_bytes(scheme, bits):
+    """The bytes of one signature under a cassette: what its upkeep is charged on, every life.
+
+    `hash` is measured: a real signature by an organism key, which is never
+    shorter than MIN_KEY_BITS. `classical` is a modelled bits / 2, since no
+    classical scheme is implemented. `none` signs nothing.
+    """
+    _check_scheme(scheme)
+    if scheme == "none":
+        return 0
+    if scheme == "classical":
+        return bits // 2
+    return signature_length(max(bits, MIN_KEY_BITS), ORG_HEIGHT)
+
+
+def cassette(scheme, bits, tag):
+    """A cassette, `{"scheme", "bits", "tag"}`, checked: the only thing ever transferred (spec §4.1).
+
+    ValueError unless `scheme` is one of SCHEMES, `bits` an integer from 0 to
+    MAX_BITS in steps of STEP, and `tag` 16 lowercase hex characters. An offer
+    can carry anything, so a value of the wrong type is a ValueError too.
+    """
+    _check_scheme(scheme)
+    if isinstance(bits, bool) or not isinstance(bits, int) or not 0 <= bits <= MAX_BITS or bits % STEP:
+        raise ValueError("a cassette has 0 to %d bits in steps of %d, not %r" % (MAX_BITS, STEP, bits))
+    if not (isinstance(tag, str) and len(tag) == 16 and set(tag) <= _TAG_CHARS):
+        raise ValueError("a cassette's tag is 16 lowercase hex characters, not %r" % (tag,))
+    return {"scheme": scheme, "bits": bits, "tag": tag}
+
+
+def _check_scheme(scheme):
+    if scheme not in SCHEMES:
+        raise ValueError("a cassette's scheme is one of %s, not %r" % (SCHEMES, scheme))
 
 
 # ---------------------------------------------------------------- the construction
