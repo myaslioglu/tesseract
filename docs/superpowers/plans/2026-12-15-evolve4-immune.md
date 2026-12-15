@@ -166,7 +166,7 @@ class Signatures(unittest.TestCase):
     - otherwise `min(1, (gen − quantum_gen + 1) / ramp)`.
   - `effective_bits(scheme: str, bits: int, quantum: bool, trapdoored: bool = False) -> float`, following the spec §4.3 table.
   - `break_probability(budget: float, k_eff: float) -> float`: `min(1.0, 2 ** (budget − k_eff))`.
-  - `required_bits(budget: float, quantum: bool, margin: int = MARGIN) -> int`: `budget + margin`, or `2·budget + margin` in the quantum era, rounded up to a multiple of `STEP` and capped at `MAX_BITS`.
+  - `required_bits(budget: float, quantum: bool, margin: int = MARGIN) -> int`: `budget + margin`, or `2·(budget + margin)` in the quantum era (ruling R7: Grover halves the margin too, so the break probability at the required bits is at most `2^-margin` in both eras), rounded up to a multiple of `STEP` and capped at `MAX_BITS`.
   - `sig_bytes(scheme: str, bits: int) -> int`:
     - `"none"` → 0;
     - `"classical"` → `bits // 2`, a modelled figure;
@@ -202,7 +202,7 @@ class Model(unittest.TestCase):
     def test_required_bits_round_up_to_the_step(self):
         self.assertEqual([immune.required_bits(8, False), immune.required_bits(9, False),
                           immune.required_bits(immune.budget_bits(29, 8, 3), True),
-                          immune.required_bits(40, True)], [12, 16, 40, 64])
+                          immune.required_bits(40, True)], [12, 16, 44, 64])
 
     def test_upkeep_bytes_by_scheme(self):
         self.assertEqual([immune.sig_bytes("none", 40), immune.sig_bytes("classical", 12),
@@ -295,7 +295,7 @@ class Model(unittest.TestCase):
       - `sealing_key = rng.bytes(32)`;
       - `root = MerkleKey(rng.bytes(32), 256, root_height(gens))`;
       - `founder` = classical at `required_bits(budget_bits(0, ...), False)` (12 with the defaults);
-      - `fixed_cassette` = hash at `required_bits(budget_bits(gens − 1, ...), True)` (40 with the defaults);
+      - `fixed_cassette` = hash at `required_bits(budget_bits(gens − 1, ...), True)` (44 with the defaults);
       - both tags come from `rng.bytes(8).hex()`;
       - `trapdoors: set[str]`.
     - `begin(gen: int) -> None`:
@@ -336,12 +336,12 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
 ```
 
   Tests (assertions in brief):
-  - `test_founders_carry_a_twelve_bit_classical_cassette`, and in `fixed` a 40-bit hash cassette.
+  - `test_founders_carry_a_twelve_bit_classical_cassette`, and in `fixed` a 44-bit hash cassette.
   - `test_a_child_inherits_its_parents_current_cassette_where_the_arm_inherits`: in `vertical`, `both`, `sham` and `peace`, with `bits_mu=scheme_mu=0`, the child's cassette equals the parent's current cassette after the test changes it and reseals.
   - `test_a_child_starts_from_the_founders_cassette_in_none_and_horizontal`.
   - `test_a_mutation_moves_bits_by_four_and_draws_a_new_tag`: with `bits_mu=1`, `abs(child bits − parent bits) == 4` and the tags differ.
   - `test_a_mutated_scheme_is_one_of_the_other_two`: with `scheme_mu=1`.
-  - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 40.
+  - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 44.
   - `test_bits_stay_between_zero_and_sixty_four`: 200 births from a parent at 0 and from one at 64.
   - `test_siblings_never_share_an_immune_record`: two `bear(parent, shallow_child(parent, i), 0)`. The children's `immune` dicts are distinct objects, and the parent's dict is unchanged.
   - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line.
@@ -610,7 +610,7 @@ class ImmuneCoverage(unittest.TestCase):
     - `logs[arm]` holds one generation log per seed;
     - it returns `{"M1".."M5": {"value": ..., "pass": bool}}`, with the thresholds of spec §5.5;
     - it reads `breaches` and `attacks` **only** from `logs["vertical"]`;
-  - `cu_for(median_gain: float, share: float, fixed_bits: int = 40) -> float`: `share * median_gain / sig_bytes("hash", fixed_bits)`;
+  - `cu_for(median_gain: float, share: float, fixed_bits: int = 44) -> float`: `share * median_gain / sig_bytes("hash", fixed_bits)`;
   - `projection_hours(seconds: list[float], runs: int = 140, workers: int = 8) -> float`.
 
 Command line:
@@ -632,7 +632,7 @@ Command line:
   - `test_breach_rate_is_none_without_a_quantum_window` (Review Focus 5): `quantum_gen=99`.
   - `test_criteria_never_read_the_breaches_of_both_or_fixed`: change every `breaches` and `attacks` in `both` and `fixed`, and `criteria` returns the same dict.
   - `test_each_criterion_passes_and_fails_at_its_threshold`: M1 at 0.2 and 0.8 inclusive, and with two seeds extinct; M2 at 80%; M3 at 25%; M4 at 5% and 95%; M5 with one seed extinct.
-  - `test_the_upkeep_rule`: `cu_for(80, 0.25) == 0.25 * 80 / 82`.
+  - `test_the_upkeep_rule`: `cu_for(80, 0.25) == 0.25 * 80 / 96` (`sig_bytes("hash", 44)` = 96).
   - `test_the_projection`: 300 s a run gives `300 * 140 / 8 / 3600` = 1.458 h.
   - `test_the_pilot_refuses_values_fixed_in_advance`: `check --immune-upkeep 0.05 --forge-rate 0.5` exits 2 before anything runs.
 - [ ] **Step 2: Run them to see them fail.** Run `python3 -m unittest discover -s tests -p "test_pilot4.py" -v`. Expected: an error, the script is missing.

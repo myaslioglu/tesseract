@@ -173,8 +173,13 @@ any era:        k_eff = 0      for none, and for a trapdoored tag (4.5)
 ```
 
 So a cassette holds with margin `m` when `k ≥ b(t) + m` before the quantum
-era and, hash-based only, `k ≥ 2·b(t) + m` after it. The required length grows
-by 1/N bit per generation before and 2/N after. **[our call]**
+era and, hash-based only, `k ≥ 2·(b(t) + m)` after it: Grover halves the margin
+as well as the bits, so the margin is doubled with them. Either way a cassette
+at the required length breaks with probability at most `2^−m` per attack. The
+required length grows by 1/N bit per generation before and 2/N after.
+**[our call]** (Revised during implementation, ruling R7. The first version read
+`2·b(t) + m`, which put the quantum-era break probability between 1/16 and 1/4
+and broke the bound that 5.5 fixes for `m = 4`.)
 
 The formula is closed-form; no real search runs. A unit test brute-forces a
 truncated hash at 8–16 bits to check the formula against a real attack.
@@ -227,7 +232,7 @@ decide the sign of the primary contrast, so it is fixed here and never tuned.
 **[our call]**
 
 - The offer declares `hash` at exactly what a careful defender wants now:
-  `b(t) + m` bits before `T_Q`, `2·b(t) + m` from `T_Q` on, rounded up to the
+  `b(t) + m` bits before `T_Q`, `2·(b(t) + m)` from `T_Q` on, rounded up to the
   4-bit step. Its holder pays that upkeep. **[our call]**
 - Its `tag` is entered in the runner's trapdoor ledger (a file outside the
   population directory; organisms cannot read it). A trapdoored cassette has
@@ -285,7 +290,7 @@ signature sizes) and code that can be lifted out as a gatekeeper. **[our call]**
   `classical` it is a modelled figure, `bits / 2` (linear), not a measurement.
   `none` costs 0. Charged where upkeep is charged (`world_net.py:599`), never
   at birth.
-- **`c_u` by rule**: the `fixed` arm's cassette (40 bits, 5.1) costs 25% of
+- **`c_u` by rule**: the `fixed` arm's cassette (44 bits, 5.1) costs 25% of
   the median gain of a life in the pilot's `peace` runs. If `fixed` then dies
   out in any pilot seed, step to 20, 15, 10% and take the first that holds.
 - **`c_d` = 1**, the smallest cost that survives rounding. **`c_r`** = one
@@ -367,14 +372,15 @@ after the pilot and before the first study run, as `RANKING_STUDY.md` was.
 
 **The fixed arm.** **[our call]** Every organism is born hash-based with the
 bits that resist the *last* generation's quantum attacker,
-`k = 2·b(G−1) + m`, rounded up: 40 bits. It never changes. The cost rule of
+`k = 2·(b(G−1) + m)`, rounded up: 44 bits. It never changes. The cost rule of
 4.7 exists so that this arm can afford itself; if it starved, it would score
 as fully breached and secondary test 4 would mean nothing. This is the strongest fixed competitor,
 the analogue of evolve-3's brain born with the right depth. A cassette sized
 only for `T_Q` would fall by construction as `B` grows and prove nothing. What
 the arm can show: whether adapting just in time is cheaper than paying for the
 final defence from the start. What it cannot show: that adaptation is *safer*;
-the fixed arm is safe by design, and it knows the horizon, which no real
+the fixed arm is safe by design (at most 1/16 per attack; 0.05 at the last
+generation), and it knows the horizon, which no real
 defender does.
 
 **A warning about `none` and `horizontal`.** Without inheritance a defence
