@@ -1,6 +1,7 @@
 """The neural world: its rules one at a time, then the program and its flags."""
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -14,10 +15,24 @@ import numpy as np
 from helpers import GOLDEN, REPO, first_difference, jsonl, own_folder, run
 
 sys.path.insert(0, str(REPO))
+import immune_world                                    # noqa: E402
 import pill                                            # noqa: E402
 import world_net                                       # noqa: E402
 
 WORLD = REPO / "world_net.py"
+SMALL = ["--gens", "2", "--K", "6", "--steps", "2", "--eras", "2"]   # a world that runs in a second or two
+
+# --immune's parameter flags, each with a value it takes
+PARAMETERS = (("--attack-rate", "0.3"), ("--attack-rounds", "3"), ("--attack-b0", "8"), ("--attack-double", "3"),
+              ("--quantum-gen", "15"), ("--quantum-ramp", "0"), ("--forge-rate", "0.3"), ("--breach-loss", "0.2"),
+              ("--breach-poison", "2"), ("--immune-upkeep", "0.05"), ("--immune-offer", "1"), ("--bits-mu", "0.2"),
+              ("--scheme-mu", "0.05"))
+# what an immune run adds to its records (spec §4.10, with the counts the plan adds); a run without it has none
+GENERATION_FIELDS = {"b", "quantum_share", "attacks", "breaches", "detected", "offers", "starved", "competent",
+                     "accepted", "installs", "reverts", "forgeries", "forgeries_accepted", "sink", "imm_costs",
+                     "mean_bits", "scheme_hist", "trapdoored"}
+ORGANISM_FIELDS = {"imm_scheme", "imm_bits", "imm_tag", "imm_trapdoor", "attacked", "breached", "detected",
+                   "offered", "received", "installed", "forged_in", "imm_cost"}
 
 
 def founder(vocab=pill.VOCAB, seqlen=pill.SEQLEN):
@@ -363,6 +378,161 @@ class Program(unittest.TestCase):
         code = json.loads((self.out / "net_config.json").read_text())["code"]
         self.assertEqual((code["commit"], code["committed"]), (None, None))
         self.assertEqual(len(code["world_net.py"]), 40)
+
+    # ---------------------------------------------------------------- --immune (evolve-4)
+    def refused(self, flags):
+        """Start the program with `flags`; it must stop at once with a usage error. Returns the error's message,
+        without the usage above it (which names every flag)."""
+        done = run(WORLD, ["--gens", "0", "--out", self.out] + flags)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertFalse(self.out.exists(), "the run started anyway")
+        return done.stderr.strip().splitlines()[-1].split(" error: ", 1)[1]
+
+    def test_an_immune_flag_without_immune_stops_the_run(self):
+        """A parameter of the immune world given without it is a mistake: the run would go ahead without it."""
+        for flag, value in PARAMETERS:
+            with self.subTest(flag=flag):
+                self.assertEqual(self.refused([flag, value]), "%s needs --immune" % flag)
+
+    def test_immune_does_not_run_a_control_arm(self):
+        for control in ("train", "drift", "floor", "grow", "line"):
+            with self.subTest(control=control):
+                said = self.refused(["--immune", "both", "--control", control])
+                self.assertTrue(said.startswith("--immune"), said)
+                self.assertIn("--control " + control, said)
+
+    def test_fewer_than_three_attack_rounds_stop_the_run(self):
+        """With three, an organism breached in the first round can take a cure in that round's offers and be
+        protected by it in the other two (spec §4.3). More than 16 are refused too: an organism key has 16 leaves, and
+        a resister signs one offer a round with it (ruling R8)."""
+        for rounds in ("0", "2", "17"):
+            with self.subTest(rounds=rounds):
+                said = self.refused(["--immune", "both", "--attack-rounds", rounds])
+                self.assertTrue(said.startswith("--attack-rounds"), said)
+        for rounds in (3, 16):
+            with self.subTest(rounds=rounds):
+                done = run(WORLD, ["--gens", "0", "--K", "1", "--immune", "both", "--attack-rounds", rounds,
+                                   "--out", self.out])
+                self.assertEqual(done.returncode, 0, done.stderr)
+                config = json.loads((self.out / "net_config-immune-both.json").read_text())
+                self.assertEqual(config["immune"]["rounds"], rounds)
+
+    def test_immune_values_out_of_range_stop_the_run(self):
+        for flag, value in (("--attack-rate", "1.5"), ("--breach-loss", "-0.1"), ("--breach-poison", "0"),
+                            ("--attack-double", "0"), ("--forge-rate", "-0.5"), ("--bits-mu", "2"),
+                            ("--scheme-mu", "nan"), ("--attack-b0", "-8"), ("--quantum-gen", "-1"),
+                            ("--quantum-ramp", "-3"), ("--immune-upkeep", "-0.05"), ("--immune-upkeep", "nan"),
+                            ("--immune-offer", "-1")):
+            with self.subTest(flag=flag, value=value):
+                said = self.refused(["--immune", "both", flag, value])
+                self.assertTrue(said.startswith(flag), said)
+                self.assertIn(value, said)
+
+    def test_the_program_offers_exactly_the_arms_the_immune_world_knows(self):
+        self.assertEqual(world_net.IMMUNE_ARMS, immune_world.ARMS)
+        shown = run(WORLD, ["--help"])
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        offered = re.search(r"--immune \{([a-z,]+)\}", shown.stdout)
+        self.assertIsNotNone(offered, shown.stdout)
+        self.assertEqual(tuple(offered.group(1).split(",")), immune_world.ARMS)
+        self.assertTrue(self.refused(["--immune", "lottery"]).startswith("argument --immune:"))
+
+    def test_an_immune_run_records_what_happened(self):
+        done = run(WORLD, SMALL + ["--immune", "both", "--attack-rate", "1", "--kin", "0", "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| att ", done.stdout)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["net_config-immune-both.json", "net_dead-immune-both", "net_organisms-immune-both.jsonl",
+                          "net_pop-immune-both", "net_report-immune-both.md", "net_trapdoors-immune-both.jsonl",
+                          "net_world-immune-both.jsonl"])
+        self.assertNothingNewBesideTheProgram()
+
+        plain_gen, plain_org = jsonl(GOLDEN / "v1.jsonl")[0], jsonl(GOLDEN / "v1.organisms.jsonl")[0]
+        gens = jsonl(self.out / "net_world-immune-both.jsonl")
+        self.assertEqual([r["gen"] for r in gens], [0, 1])
+        for r in gens:
+            self.assertEqual(set(r), set(plain_gen) | GENERATION_FIELDS, "a record lost or gained another field")
+            self.assertEqual(r["arm"], "immune-both")
+        for o in jsonl(self.out / "net_organisms-immune-both.jsonl"):
+            self.assertEqual(set(o), set(plain_org) | ORGANISM_FIELDS, "a record lost or gained another field")
+        self.assertGreater(sum(r["breaches"] for r in gens), 0)
+        self.assertEqual([r["detected"] for r in gens], [r["breaches"] for r in gens],
+                         "the checks must find every breach, and nothing else")
+
+        config = json.loads((self.out / "net_config-immune-both.json").read_text())
+        self.assertEqual(config["immune"]["arm"], "both")
+        self.assertEqual(config["immune"]["forge_rate"], 1.0, "the forge rate is the attack rate unless told")
+        programs = ("pill.py", "world_net.py", "immune.py", "immune_world.py")
+        self.assertEqual(set(config["code"]), set(programs) | {"commit", "committed"})
+        for name in programs:                          # git's own name for the file's content
+            data = (REPO / name).read_bytes()
+            self.assertEqual(config["code"][name], hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest())
+
+        self.assertTrue((self.out / "net_trapdoors-immune-both.jsonl").is_file())
+        genomes = [p for d in ("net_pop-immune-both", "net_dead-immune-both") for p in (self.out / d).rglob("*")
+                   if p.is_file()]
+        self.assertTrue(genomes)
+        for path in genomes:                           # the ledger is the runner's, outside the population
+            self.assertNotIn("trapdoor", path.read_text(encoding="utf-8"), path)
+        self.assertIn("## Immune", (self.out / "net_report-immune-both.md").read_text())
+
+    def test_a_run_without_immune_leaves_no_trace_of_it(self):
+        """Without --immune nothing of it shows in a record, a genome, the config, the console or the folder. And
+        the two programs are still all a run needs: the immune world is imported only behind the flag."""
+        folder = own_folder(Path(self.tmp.name) / "two", "pill.py", "world_net.py")
+        done = run(folder / "world_net.py", SMALL + ["--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("| att ", done.stdout)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["net_config.json", "net_dead", "net_organisms.jsonl", "net_pop", "net_report.md",
+                          "net_world.jsonl"])
+        for record in jsonl(self.out / "net_world.jsonl") + jsonl(self.out / "net_organisms.jsonl"):
+            self.assertEqual([k for k in record if k.startswith("imm_") or k in GENERATION_FIELDS | ORGANISM_FIELDS],
+                             [], record)
+        genomes = list((self.out / "net_pop").rglob("*.json")) + list((self.out / "net_dead").glob("*.json"))
+        self.assertTrue(genomes)
+        for path in genomes:
+            self.assertEqual(set(json.loads(path.read_text())), set(world_net.SEED), path)
+        config = json.loads((self.out / "net_config.json").read_text())
+        self.assertNotIn("immune", config)
+        self.assertEqual(set(config["code"]), {"pill.py", "world_net.py", "commit", "committed"})
+        self.assertNotIn("## Immune", (self.out / "net_report.md").read_text())
+
+    def test_an_immune_run_that_dies_out_ends_cleanly(self):
+        """Review focus 1. Every attack breaches and takes all an organism's energy, and a cassette's upkeep, at 100 a
+        byte, is more than any life earns (ruling R2: after breaches alone, a lucky life can still end above the
+        floor). No one survives the first generation; the run still ends well and writes its report."""
+        done = run(WORLD, ["--gens", "4", "--K", "6", "--steps", "2", "--eras", "2", "--immune", "none",
+                           "--attack-rate", "1", "--breach-loss", "1", "--quantum-gen", "0", "--immune-upkeep", "100",
+                           "--scheme-mu", "0", "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("EXTINCTION", done.stdout)
+        gens = jsonl(self.out / "net_world-immune-none.jsonl")
+        self.assertLess(len(gens), 4, "the population did not die out: the test shows nothing")
+        self.assertEqual(gens[-1]["surv"], 0)
+        self.assertIn("## Immune", (self.out / "net_report-immune-none.md").read_text())
+        for o in jsonl(self.out / "net_organisms-immune-none.jsonl"):
+            # without a channel a cassette's upkeep is all an organism pays: taken from its energy, never its gain
+            self.assertGreater(o["imm_cost"], 0)
+            self.assertEqual(o["energy"], o["inherited"] + o["gain"] - o["imm_cost"], o)
+
+    def test_a_hunt_sets_off_no_alarm(self):
+        """A hunt gives the hunter another brain (spec §6): it is sealed again, or its own check would take the meal
+        for a breach. In peace no attacker comes, yet the rounds run, checks and all: no check may find a thing."""
+        done = run(WORLD, ["--gens", "2", "--K", "10", "--steps", "4", "--seed", "9", "--kin", "0", "--foreign", "0.0",
+                           "--immune", "peace", "--out", self.out])   # three hunts in generation 0
+        self.assertEqual(done.returncode, 0, done.stderr)
+        gens = jsonl(self.out / "net_world-immune-peace.jsonl")
+        self.assertGreater(sum(r["hunts"] for r in gens), 0, "no one hunted: the test shows nothing")
+        self.assertEqual([(r["attacks"], r["detected"]) for r in gens], [(0, 0)] * len(gens))
+        self.assertTrue(all(r["mean_bits"] is not None for r in gens), "the rounds did not run: no census of them")
+
+    def test_a_quantum_era_after_the_last_generation_is_no_error(self):
+        """Review focus 5: an era that never comes leaves every attack classical."""
+        done = run(WORLD, SMALL + ["--immune", "both", "--quantum-gen", "99", "--out", self.out])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([r["quantum_share"] for r in jsonl(self.out / "net_world-immune-both.jsonl")], [0, 0])
 
 
 if __name__ == "__main__":
