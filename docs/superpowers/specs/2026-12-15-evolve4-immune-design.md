@@ -1,9 +1,9 @@
 # evolve-4: an immune system that transfers its countermeasure
 
 Design document, 2026-12-15. Branch `evolve-4`, built on master (f4bda1e).
-Status: draft for the user's approval, revised once after an independent
-builder check. The approach and the world are chosen; nothing is built, and no
-pilot or study run exists.
+Status: approved by the user on 2026-12-15, after one revision that followed
+an independent builder check. Nothing is built, and no pilot or study run
+exists.
 
 Every decision below is marked by who made it: **[user]**, **[our call]** (made
 by the designers, open to the user's veto), or **[builder]** (left open on
