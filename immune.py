@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""immune.py — what an organism carries and checks: hash-based signatures and the strength model.
+"""immune.py — what an organism carries and checks: signatures, the strength model, the seal and offers.
 
 Standard library only: no NumPy, and no import of world_net, so that spore.py
 and a later gatekeeper can import this file as it is. Random bytes come from
@@ -37,12 +37,25 @@ attack then breaks it with probability at most 2**−m in either era. Upkeep is
 charged on a signature's size: measured from the construction above for
 `hash`, modelled for `classical`.
 
+The seal covers what an organism is: its weights, architecture, memory and
+cassette, hashed with SHA-256 as canonical JSON (sorted keys, no spaces). It
+is an HMAC-SHA256 under a key only the runner holds, since the runner both
+seals and checks (plan, decision 1). Trust runs down a chain (spec §4.6): the
+operator's root key certifies one notary a generation, a notary certifies
+each organism's key and cassette, and an organism signs its offers. An offer
+names its recipient, generation and round, so it cannot be replayed. It is
+not held to the cassette its donor was certified with: a donor's key can
+vouch for any cassette, which is what a forger who breaks it gets (plan,
+decision 6).
+
 Said plainly: inside the simulation these signatures protect no one; they
 price the defence honestly. The runner can do anything. What is real here is
 the size of a signature at a key's strength, and code that can be lifted out
 as a gatekeeper.
 """
 import hashlib
+import hmac
+import json
 import math
 
 W = 16             # Winternitz parameter: a digit is 4 bits, a chain 15 steps
@@ -56,6 +69,8 @@ MAX_BITS = 64      # and never pass 64
 MARGIN = 4         # m: the bits a careful defender carries beyond the budget
 ORG_HEIGHT = 4     # an organism key has 16 leaves, ample for one offer a round
 _TAG_CHARS = frozenset("0123456789abcdef")   # a tag is 16 of these
+_CASSETTE = ("scheme", "bits", "tag")       # a cassette's fields, read off whatever record carries them
+_FULL_BITS = 256   # the root and every notary hash at full SHA-256
 
 
 class KeyExhausted(Exception):
@@ -243,6 +258,148 @@ def cassette(scheme, bits, tag):
 def _check_scheme(scheme):
     if scheme not in SCHEMES:
         raise ValueError("a cassette's scheme is one of %s, not %r" % (SCHEMES, scheme))
+
+
+# ---------------------------------------------------------------- the seal, certificates and offers
+def canonical(obj):
+    """`obj` as the bytes that are hashed or signed: JSON with sorted keys and no spaces."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+
+
+def state_digest(genome):
+    """SHA-256 of what the seal covers: the weights, architecture, memory and cassette of `genome`.
+
+    The cassette is the scheme, bits and tag of genome["immune"]. Energy, id
+    and lineage are not covered, nor is the rest of the immune record.
+    """
+    state = {"weights": genome["weights"], "arch": genome["arch"], "memory": genome["memory"],
+             "cassette": {k: genome["immune"][k] for k in _CASSETTE}}
+    return hashlib.sha256(canonical(state)).digest()
+
+
+def seal(genome, key):
+    """The seal of `genome`: the HMAC-SHA256 of its state digest under the runner's sealing `key`, in hex."""
+    return hmac.new(key, state_digest(genome), hashlib.sha256).hexdigest()
+
+
+def seal_holds(genome, key):
+    """True if genome["immune"]["seal"] is the seal of `genome` as it is now: nothing it covers has changed."""
+    return hmac.compare_digest(genome["immune"]["seal"], seal(genome, key))
+
+
+def notary_certificate(root, gen, public, height):
+    """The root's certificate for the notary of generation `gen`: its public key, and its tree's height."""
+    body = {"gen": gen, "pub": public.hex(), "height": height}
+    return dict(body, sig=root.sign(canonical(body)).hex())
+
+
+def register_notary(registry, cert, root_public, root_height):
+    """Enter a notary in `registry`, as registry[gen] = (public, height), if the root signed its certificate.
+
+    True if it did. A certificate the root did not sign, or a malformed one,
+    gives False and leaves `registry` as it was.
+    """
+    if not (isinstance(cert, dict) and set(cert) == {"gen", "pub", "height", "sig"}
+            and isinstance(cert["gen"], int) and isinstance(cert["height"], int)):
+        return False
+    public = _unhex(cert["pub"])
+    if public is None or not _signed(root_public, _unsigned(cert), cert["sig"], _FULL_BITS, root_height):
+        return False
+    registry[cert["gen"]] = (public, cert["height"])
+    return True
+
+
+def birth_certificate(notary, notary_gen, org_id, public, cas):
+    """The certificate the notary of generation `notary_gen` signs for organism `org_id`: its key and cassette.
+
+    The certificate's `gen` names its notary, so a verifier can find it in the
+    registry. ValueError if `cas` is not a cassette: a notary certifies
+    nothing else.
+    """
+    body = {"id": org_id, "gen": notary_gen, "pub": public.hex(),
+            "cassette": cassette(cas["scheme"], cas["bits"], cas["tag"])}
+    return dict(body, sig=notary.sign(canonical(body)).hex())
+
+
+def make_offer(key, cert, cas, recipient, gen, rnd):
+    """An offer of cassette `cas` to `recipient` in round `rnd` of generation `gen`, signed with `key`.
+
+    The donor is the organism `cert` certifies, and the certificate travels
+    with the offer. The signature covers everything but the certificate and
+    itself. Nothing here checks `cas`: whoever holds a key can sign any
+    cassette, and the recipient's offer_valid judges it.
+    """
+    body = {"cassette": {k: cas[k] for k in _CASSETTE}, "donor": cert["id"],
+            "recipient": recipient, "gen": gen, "round": rnd}
+    return dict(body, cert=cert, sig=key.sign(canonical(body)).hex())
+
+
+def offer_valid(offer, registry, recipient, gen, rnd):
+    """True if `recipient` may take `offer` in round `rnd` of generation `gen`.
+
+    The offer must be addressed to this recipient, generation and round, so it
+    cannot be replayed. Its certificate must be signed by the notary that
+    `registry` holds for the certificate's generation, at 256 bits and the
+    registered height. Its donor must be the certified organism, and its
+    signature must verify under the certified key, at the certified
+    cassette's bits (at least MIN_KEY_BITS) and ORG_HEIGHT. What it offers
+    must pass `cassette()`, with no other field. It need not be the certified
+    cassette: a donor's key can vouch for any (plan, decision 6).
+
+    Anything malformed is refused with False, never an exception: a field
+    missing or extra, a value of the wrong type, hex that is not hex.
+    """
+    if not (isinstance(offer, dict)
+            and set(offer) == {"cassette", "donor", "recipient", "gen", "round", "cert", "sig"}):
+        return False
+    if (offer["recipient"], offer["gen"], offer["round"]) != (recipient, gen, rnd):
+        return False
+    cert = offer["cert"]
+    if not (isinstance(cert, dict) and set(cert) == {"id", "gen", "pub", "cassette", "sig"}
+            and isinstance(cert["id"], str) and isinstance(cert["gen"], int) and cert["gen"] in registry
+            and offer["donor"] == cert["id"]
+            and _is_cassette(cert["cassette"]) and _is_cassette(offer["cassette"])):
+        return False
+    notary, height = registry[cert["gen"]]
+    donor = _unhex(cert["pub"])
+    # What the donor must have signed, built from the context the offer was
+    # just found to match, so canonical() is only ever handed plain JSON.
+    body = {"cassette": offer["cassette"], "donor": cert["id"], "recipient": recipient, "gen": gen, "round": rnd}
+    return (donor is not None
+            and _signed(notary, _unsigned(cert), cert["sig"], _FULL_BITS, height)
+            and _signed(donor, body, offer["sig"], max(cert["cassette"]["bits"], MIN_KEY_BITS), ORG_HEIGHT))
+
+
+def _is_cassette(cas):
+    """True if `cas` is a dict that `cassette()` accepts, with no field beyond the three."""
+    if not (isinstance(cas, dict) and set(cas) == set(_CASSETTE)):
+        return False
+    try:
+        cassette(cas["scheme"], cas["bits"], cas["tag"])
+    except ValueError:
+        return False
+    return True
+
+
+def _unhex(text):
+    """The bytes that hex `text` spells; None if `text` is not hex."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return bytes.fromhex(text)
+    except ValueError:
+        return None
+
+
+def _unsigned(cert):
+    """What a certificate's signature covers: everything but the signature."""
+    return {k: v for k, v in cert.items() if k != "sig"}
+
+
+def _signed(public, body, sig, bits, height):
+    """True if `sig`, in hex, signs canonical(`body`) under `public`, a key of `bits` bits and height `height`."""
+    signature = _unhex(sig)
+    return signature is not None and verify(public, canonical(body), signature, bits, height)
 
 
 # ---------------------------------------------------------------- the construction
