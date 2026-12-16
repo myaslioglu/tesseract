@@ -1,0 +1,291 @@
+"""Gate: loads state from signed objects, measures what it is shown, decides, and logs before anyone acts.
+
+Gate.open and Gate.check never raise. An allow that cannot be logged becomes a deny (spec §6.3).
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+from typing import Callable
+
+from . import alerts, prompts, selfcheck
+from .advisory import Effective, fold, trust_statements, verify_chains
+from .checks import Finding
+from .checks.documents import builtin_findings, is_known_document, threat_findings
+from .checks.secrets import scan_path
+from .crypto import PrivateKey, verify_object
+from .decide import Decision, Facts, Request, State, decide
+from .feedfiles import FeedObjects, read_objects
+from .home import Config, ConfigError, Home
+from .keys import (OVERRIDE_FILE, SERVICE_FILE, SIGN_FILE, kid_in_file, read_override_key, read_pin, read_service,
+                   read_wrapped)
+from .log import Log
+from .policy import apply_local
+from .schema import SUITES, ParseError, parse_strict, sha256_hex, validate
+from .trust import Retirement, TrustState, build_trust, retire_list_from_bytes
+
+CHUNK = 1 << 20
+_ALERT_REASONS = ("false_signature", "revoked_signature", "retired_unlisted")
+
+
+def _json_files(directory: Path) -> list[object]:
+    out = []
+    if directory.is_dir():
+        for path in sorted(directory.rglob("*.json")):
+            if path.is_file() and not path.is_symlink():
+                try:
+                    out.append(parse_strict(path.read_bytes()))
+                except (OSError, ParseError):
+                    continue
+    return out
+
+
+def _local_objects(home: Home, type_name: str, sub: str, field: str, sign_pub) -> frozenset[str]:
+    if sign_pub is None:
+        return frozenset()
+    keep = set()
+    for obj in _json_files(home.local / sub):
+        try:
+            validate(obj, type_name)
+        except ParseError:
+            continue
+        if verify_object(sign_pub, obj):
+            keep.add(obj[field])
+    return frozenset(keep)
+
+
+def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
+    """Recompute the whole trust state from signed objects (spec §11: editing a cache changes nothing)."""
+    pin, _ = read_pin(home.pin_file)
+    roots = {pin.kid: pin}
+    objects = read_objects(home.feed) if home.feed.is_dir() else FeedObjects()
+    cert_objects = _json_files(home.certs) + list(objects.certs)
+    prelim = build_trust(roots, cert_objects, {}, {})
+
+    def keys(kid: str):
+        if kid in roots:
+            return roots[kid]
+        cert = prelim.key(kid)
+        return cert.pub if cert else None
+
+    chains = verify_chains(objects.advisories, keys)
+    revoked, retirements = trust_statements(chains, roots)
+    retired = {kid: Retirement(through, retire_list_from_bytes(objects.retire_lists.get(kid, b""), digest)
+                               if digest else None)
+               for kid, (through, digest) in retirements.items()}
+    trust = build_trust(roots, cert_objects, revoked, retired)
+    effective = fold(chains, trust, now)
+    policy, warnings = apply_local(effective.policy, config.local_policy)
+    min_suite = SUITES[max(SUITES.index(effective.min_suite), SUITES.index(policy.min_suite))]
+    effective = replace(effective, policy=policy, min_suite=min_suite)
+
+    sign_pub = None
+    if (home.keys / SIGN_FILE).exists():
+        sign_kid = kid_in_file(home.keys / SIGN_FILE)
+        if trust.standing(sign_kid, now) == "live":
+            sign_pub = trust.key(sign_kid).pub
+    state = State(True, trust, effective,
+                  local_releases=_local_objects(home, "local_release", "releases", "sha256", sign_pub),
+                  overrides=_local_objects(home, "override", "overrides", "keyed_hash", sign_pub))
+    return state, {"chains": chains, "objects": objects, "warnings": warnings}
+
+
+def _hash_file(path: Path) -> tuple[str, int]:
+    import hashlib
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as fh:
+        while block := fh.read(CHUNK):
+            digest.update(block)
+            size += len(block)
+    return digest.hexdigest(), size
+
+
+def _as_path(gate: "Gate", content: Path | bytes, name: str):
+    """Document checkers stream files; bytes go through a private temporary file in run/."""
+    if not isinstance(content, (bytes, bytearray)):
+        return Path(content), None
+    gate.home.run.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=gate.home.run)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(content)
+    return Path(tmp), Path(tmp)
+
+
+def _check_in_document(gate: "Gate", request: Request, content) -> tuple[tuple[Finding, ...], bool]:
+    path, tmp = _as_path(gate, content, request.subject)
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(512)
+        found = builtin_findings(request.subject, head, path) + threat_findings(request.subject, path,
+                                                                               gate.state.effective)
+        return found, is_known_document(request.subject, head)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _check_out_document(gate: "Gate", request: Request, content) -> tuple[tuple[Finding, ...], bool]:
+    path, tmp = _as_path(gate, content, request.subject)
+    try:
+        return scan_path(path, name=request.subject, key=gate.override_key(), limits=gate.config.scan), True
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _no_findings(gate: "Gate", request: Request, content) -> tuple[tuple[Finding, ...], bool]:
+    return (), True
+
+
+CHECKERS: dict[tuple[str, str], Callable] = {
+    ("in", "document"): _check_in_document,
+    ("out", "document"): _check_out_document,
+    ("in", "code"): _no_findings,
+}
+
+
+def _default_config(home: Home) -> Config:
+    from .checks.secrets import ScanLimits
+    from .home import DEFAULT_INTERPRETERS
+    return Config(None, None, home.inbox, dict(DEFAULT_INTERPRETERS), ScanLimits(), True, False, None, "uv", {})
+
+
+def _finding_dict(f: Finding) -> dict:
+    return {"rule": f.rule, "severity": f.severity, "location": f.location, "source": f.source, "keyed": f.keyed,
+            "overridable": f.overridable}
+
+
+class Gate:
+    def __init__(self, home: Home, config: Config, now: int, state: State, log: Log | None, machine: str | None,
+                 sign_kid: str | None, service_kid: str | None, mode: str, extra: dict) -> None:
+        self.home, self.config, self.now, self.state, self.log = home, config, now, state, log
+        self.machine, self.sign_kid, self.service_kid, self.mode, self.extra = (machine, sign_kid, service_kid,
+                                                                                mode, extra)
+
+    @classmethod
+    def open(cls, home: Home, now: int) -> Gate:
+        problems: list[str] = []
+        try:
+            config, warnings = home.load_config()
+        except ConfigError:
+            config, warnings = _default_config(home), []
+            problems.append("config_error")
+        extra: dict = {"warnings": warnings}
+        service_kid = sign_kid = None
+        log = None
+        try:
+            if (home.keys / SERVICE_FILE).exists():
+                service_kid = kid_in_file(home.keys / SERVICE_FILE)
+                log = Log(home.log_dir, genesis=service_kid)
+            if (home.keys / SIGN_FILE).exists():
+                sign_kid = kid_in_file(home.keys / SIGN_FILE)
+        except Exception:
+            problems.append("keys_unreadable")
+        try:
+            state, loaded = load_state(home, config, now)
+            extra.update(loaded)
+            extra["warnings"] = warnings + loaded.get("warnings", [])
+        except Exception:
+            state = State(False, TrustState({}, {}, {}, {}), Effective())
+            problems.append("internal_error" if home.pin_file.exists() else "pin_missing")
+        pin_kid = None
+        try:
+            pin_kid = read_pin(home.pin_file)[0].kid if home.pin_file.exists() else None
+        except Exception:
+            problems.append("pin_unreadable")
+        try:
+            more, mode = selfcheck.health(home, config, now, log, pin_kid)
+        except Exception:
+            more, mode = ["internal_error"], "dev"
+        problems.extend(p for p in more if p not in problems)
+        machine = config.machine
+        if sign_kid and state.trust.key(sign_kid):
+            machine = state.trust.key(sign_kid).machine
+        state = replace(state, healthy=not problems, health=tuple(problems))
+        return cls(home, config, now, state, log, machine, sign_kid, service_kid, mode, extra)
+
+    # --- keys ---------------------------------------------------------------------------------------------------
+
+    def sign_key(self, prompt: str = "Sign key passphrase: ") -> PrivateKey:
+        return read_wrapped(self.home.keys / SIGN_FILE, "sign", prompts.ask_secret(prompt))
+
+    def service_key(self) -> PrivateKey:
+        return read_service(self.home.keys / SERVICE_FILE)
+
+    def override_key(self) -> bytes:
+        return read_override_key(self.home.keys / OVERRIDE_FILE)
+
+    # --- measuring, deciding, logging ---------------------------------------------------------------------------
+
+    def measure(self, request: Request) -> Facts:
+        try:
+            content = request.content
+            if isinstance(content, (bytes, bytearray)):
+                sha, size = sha256_hex(bytes(content)), len(content)
+            else:
+                sha, size = _hash_file(Path(content))
+            bundle = None
+            files = request.context.get("bundle_files") if request.context else None
+            if files:
+                bundle = {p: (len(b), sha256_hex(b)) for p, b in files.items()}
+            checker = CHECKERS.get((request.direction, request.kind))
+            findings, known = checker(self, request, content) if checker else ((), True)
+            return Facts(sha, size, tuple(findings), bundle, None, known)
+        except Exception as exc:
+            return Facts(None, None, unreadable=type(exc).__name__)
+
+    def check(self, request: Request, *, facts: Facts | None = None, actor: str = "owner") -> Decision:
+        try:
+            measured = facts if facts is not None else self.measure(request)
+            decision = decide(request, measured, self.state, self.now)
+            try:
+                seq = self._log_decision(request, measured, decision, actor)
+            except Exception:
+                seq = None
+                if decision.verdict == "allow":
+                    decision = replace(decision, verdict="deny", reasons=("log_failed",))
+            decision = replace(decision, log_seq=seq)
+            self._queue_alerts(request, decision)
+            return decision
+        except Exception:
+            return Decision("deny", ("internal_error",))
+
+    def _log_decision(self, request: Request, facts: Facts, d: Decision, actor: str) -> int:
+        if self.log is None:
+            raise OSError("this machine has no log: it is not enrolled")
+        subject = request.subject if isinstance(request.subject, str) else repr(request.subject)
+        return self.log.append(
+            self.now, "decision", boundary=str(request.boundary), direction=str(request.direction),
+            kind=str(request.kind), subject=subject, sha256=d.sha256, size=facts.size, verdict=d.verdict,
+            reasons=list(d.reasons), actor=actor, sig_id=d.sig_id,
+            detail={"findings": [_finding_dict(f) for f in d.findings], "evidence": d.evidence,
+                    "claimed": d.claimed, "signer": d.signer, "sig_status": d.sig_status})
+
+    def _queue_alerts(self, request: Request, d: Decision) -> None:
+        name = request.subject if isinstance(request.subject, str) else None
+        for reason in d.reasons:
+            if reason in _ALERT_REASONS:
+                self.alert(reason, d.sha256 or "none", machine=self.machine, name=name, signer=d.signer)
+        if d.verdict == "quarantine":
+            self.alert("quarantine", d.sha256 or "none", machine=self.machine, name=name,
+                       reasons=",".join(d.reasons))
+        if "unhealthy" in d.reasons:
+            self.alert("unhealthy", self.machine or "unknown", machine=self.machine,
+                       problems=",".join(self.state.health))
+
+    def log_event(self, event: str, **fields) -> int | None:
+        if self.log is None:
+            return None
+        try:
+            return self.log.append(self.now, event, **fields)
+        except Exception:
+            return None
+
+    def alert(self, kind: str, key: str, **summary) -> None:
+        try:
+            alerts.queue_alert(self.home, kind, key, summary)
+        except Exception:
+            pass

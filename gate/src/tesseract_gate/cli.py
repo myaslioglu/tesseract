@@ -1,0 +1,407 @@
+"""The gate command line (spec §8). Argument parsing and prompts only; the work happens in the modules.
+
+Exit codes: 0 allowed or done; 20 denied; 21 quarantined; 22 the owner is needed but there is no terminal;
+23 the gate is unhealthy; 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import time
+
+from . import __version__, alerts, clock, enroll, prompts, selfcheck
+from .crypto import KeyFileError, passphrase_ok
+from .errors import OwnerNeeded, UsageError
+from .home import ConfigError, Home
+from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
+from .log import Log
+from .policy import DEFAULT_POLICY, policy_to_dict
+from .schema import ParseError, canonical, parse_strict
+
+EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED, EXIT_UNHEALTHY, EXIT_USAGE = 0, 20, 21, 22, 23, 2
+
+
+def need_terminal() -> None:
+    if not prompts.interactive():
+        raise OwnerNeeded("this needs the owner at a terminal")
+
+
+def new_passphrase(prompt: str) -> str:
+    first = prompts.ask_secret(prompt)
+    if not passphrase_ok(first):
+        raise UsageError("a passphrase needs at least 20 characters or 6 words")
+    if prompts.ask_secret("Type it again: ") != first:
+        raise UsageError("the two entries differ")
+    return first
+
+
+def confirm_fingerprint(label: str, full: str) -> None:
+    print(f"{label} fingerprint: {enroll.grouped(full)}")
+    typed = prompts.ask(f"Type the first 16 characters of the {label.lower()} fingerprint to confirm: ")
+    if not enroll.fingerprint_ok(typed, full):
+        raise UsageError("the fingerprint does not match; nothing was written")
+
+
+def _check_device(path: Path, home: Home, force: bool) -> None:
+    if not force and same_volume(path, home.root):
+        raise UsageError(f"{path} is on the same volume as the gate's home; use a separate device (or --force)")
+
+
+# --- init and enroll --------------------------------------------------------------------------------------------
+
+
+def cmd_init(args, home: Home) -> int:
+    root_dir = Path(args.root_dir).expanduser()
+    _check_device(root_dir, home, args.force)
+    if home.pin_file.exists():
+        raise UsageError("this gate already has a root pinned")
+    need_terminal()
+    passphrase = new_passphrase("New root passphrase: ")
+    kid = enroll.init_root(home, root_dir, force=True, passphrase=passphrase)
+    print(f"Root fingerprint: {enroll.grouped(kid)}")
+    print("Write it down.")
+    return EXIT_OK
+
+
+def _read_certs(path: Path) -> list:
+    try:
+        certs = parse_strict(Path(path).read_bytes())
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {path}: {exc}") from None
+    if not isinstance(certs, list):
+        raise UsageError(f"{path} is not a certificate file")
+    return certs
+
+
+def cmd_enroll(args, home: Home) -> int:
+    if args.install:
+        enroll.install_certs(home, _read_certs(Path(args.install)), clock.now())
+        print("Certificates installed.")
+        return EXIT_OK
+    config, _ = home.load_config()
+    label = args.machine or config.machine
+    if not label:
+        raise UsageError("name this machine with --machine LABEL (or machine = ... in config.toml)")
+    for name in ("sign.key", "service.key"):
+        if (home.keys / name).exists():
+            raise UsageError(f"keys/{name} already exists: this machine is enrolled; enroll again only in a "
+                             "fresh home")
+    root_dir = Path(args.root_dir).expanduser() if args.root_dir else None
+    if root_dir is not None:
+        _check_device(root_dir, home, args.force)
+    need_terminal()
+    if not home.pin_file.exists():
+        pub_file = (root_dir / ROOT_PUB) if root_dir is not None else (Path(args.root_pub) if args.root_pub else None)
+        if pub_file is None:
+            raise UsageError("no root is pinned here: give --root-dir or --root-pub")
+        pub = enroll.pin_from_file(home, pub_file)
+        confirm_fingerprint("Root", pub.kid)
+        enroll.write_pin(home, pub)
+    sign_passphrase = new_passphrase("New sign key passphrase: ")
+    request, request_fp = enroll.make_request(home, label, sign_passphrase)
+    if root_dir is None:
+        if not args.request_out:
+            raise UsageError("without --root-dir, give --request-out FILE and certify it where the root is")
+        write_new(Path(args.request_out), canonical(request), mode=0o644)
+        print(f"Request fingerprint: {enroll.grouped(request_fp)}")
+        print(f"Certify it with: gate root certify {args.request_out} --root-dir DIR --out CERTS")
+        return EXIT_OK
+    root = read_wrapped(root_dir / ROOT_KEY, "root", prompts.ask_secret("Root passphrase: "))
+    from .keys import read_pin
+    if root.public.kid != read_pin(home.pin_file)[0].kid:
+        raise UsageError("that root device does not hold the pinned root")
+    certs = enroll.certify_request(root, request, clock.now(), DEFAULT_POLICY.cert_days)
+    enroll.install_certs(home, certs, clock.now())
+    enroll.log_root_signed(home, "certs", enroll.cert_ids(certs))
+    print(f"Enrolled {label}.")
+    return EXIT_OK
+
+
+# --- gate root ... ----------------------------------------------------------------------------------------------
+
+
+def cmd_root_certify(args, home: Home) -> int:
+    try:
+        request = parse_strict(Path(args.request).read_bytes())
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {args.request}: {exc}") from None
+    need_terminal()
+    confirm_fingerprint("Request", enroll.request_fingerprint(request))
+    root_dir = Path(args.root_dir).expanduser()
+    root = read_wrapped(root_dir / ROOT_KEY, "root", prompts.ask_secret("Root passphrase: "))
+    certs = enroll.certify_request(root, request, clock.now(), DEFAULT_POLICY.cert_days)
+    write_new(Path(args.out), canonical(certs), mode=0o644)
+    enroll.log_root_signed(home, "certs", enroll.cert_ids(certs))
+    print(f"Wrote {len(certs)} certificates to {args.out}.")
+    return EXIT_OK
+
+
+def cmd_root_backup(args, home: Home) -> int:
+    src, dst = Path(args.root_dir).expanduser(), Path(args.to).expanduser()
+    if src.resolve() == dst.resolve():
+        raise UsageError("the backup must go to a different device")
+    _check_device(dst, home, args.force)
+    need_terminal()
+    src_pass = prompts.ask_secret("Root passphrase: ")
+    dst_pass = new_passphrase("Passphrase for the backup copy (may be the same): ")
+    kid = enroll.backup_root(src, dst, src_pass, dst_pass, force=args.force)
+    enroll.log_root_signed(home, "backup", [])
+    print(f"Backup written. Root fingerprint: {enroll.grouped(kid)}")
+    return EXIT_OK
+
+
+def cmd_root_check(args, home: Home) -> int:
+    need_terminal()
+    kid = enroll.check_root(Path(args.root_dir).expanduser(), prompts.ask_secret("Root passphrase: "))
+    enroll.log_root_signed(home, "check", [])
+    print(f"Root fingerprint: {enroll.grouped(kid)}")
+    return EXIT_OK
+
+
+# --- status and the log -----------------------------------------------------------------------------------------
+
+
+def _date(ts: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def cmd_status(args, home: Home) -> int:
+    from .gate import Gate
+    g = Gate.open(home, clock.now())
+    s = g.state
+    lines = ["health: healthy" if s.healthy else f"health: UNHEALTHY ({', '.join(s.health)})",
+             f"mode: {g.mode}", f"machine: {g.machine or 'not enrolled'}"]
+    for role, kid in (("sign", g.sign_kid), ("service", g.service_kid)):
+        if kid:
+            cert = s.trust.key(kid)
+            until = _date(cert.not_after) if cert else "-"
+            lines.append(f"key {role} {kid[:16]}: {s.trust.standing(kid, g.now)}, certified until {until}")
+    lines.append("policy: " + ", ".join(f"{k}={v}" for k, v in policy_to_dict(s.effective.policy).items()))
+    lines.append(f"alerts queued: {len(alerts.pending(home))}")
+    lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
+    lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
+    print("\n".join(lines))
+    return EXIT_OK if s.healthy else EXIT_UNHEALTHY
+
+
+def cmd_log_verify(args, home: Home) -> int:
+    service = home.keys / "service.key"
+    if not service.exists():
+        raise UsageError("this machine is not enrolled: there is no log")
+    ok, bad = Log(home.log_dir, kid_in_file(service)).verify()
+    if ok:
+        print("log: intact")
+        return EXIT_OK
+    print(f"log: broken at entry {bad}")
+    return EXIT_DENIED
+
+
+# --- sign and run -----------------------------------------------------------------------------------------------
+
+
+def _open(home: Home):
+    from .gate import Gate
+    return Gate.open(home, clock.now())
+
+
+def cmd_sign(args, home: Home) -> int:
+    from .adapters import files
+    gate = _open(home)
+    if args.bundle:
+        if args.files:
+            raise UsageError("give either --bundle DIR or files, not both")
+        return files.sign_bundle(gate, Path(args.bundle))
+    if not args.files:
+        raise UsageError("name the files to sign")
+    return files.sign_paths(gate, [Path(f) for f in args.files], inspect=args.inspect)
+
+
+def cmd_run(args, home: Home) -> int:
+    from .adapters import files
+    return files.run_path(_open(home), Path(args.file), list(args.args),
+                          interpreter=[args.with_program] if args.with_program else None)
+
+
+# --- incoming documents and quarantine -------------------------------------------------------------------------
+
+
+def cmd_in(args, home: Home) -> int:
+    from .adapters import files
+    if args.watch:
+        if args.files:
+            raise UsageError("give either --watch or files, not both")
+        config, _ = home.load_config()
+        inbox = Path(args.inbox).expanduser() if args.inbox else config.inbox
+        prompts.say(f"watching {inbox} (Ctrl-C to stop)")
+        try:
+            return files.watch_inbox(lambda: _open(home), inbox, inbox / "accepted")
+        except KeyboardInterrupt:
+            return EXIT_OK
+    if not args.files:
+        raise UsageError("name the files to check, or use --watch")
+    return files.check_in(_open(home), [Path(f) for f in args.files], as_json=args.json)
+
+
+def _held(home: Home, digest: str):
+    from . import quarantine
+    held = quarantine.find(home, digest)
+    if held is None:
+        raise UsageError(f"no single quarantined file starts with {digest!r} (give at least 8 hex characters)")
+    return held
+
+
+def cmd_quarantine(args, home: Home) -> int:
+    from . import quarantine
+    if args.action == "list":
+        for h in quarantine.list_held(home):
+            print(f"{h.sha256[:16]}  {h.year}  {h.meta.get('original_name')}  {', '.join(h.meta.get('reasons', []))}")
+        return EXIT_OK
+    if not args.digest:
+        raise UsageError(f"quarantine {args.action} needs a digest")
+    held = _held(home, args.digest)
+    if args.action == "show":
+        for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
+                     "rule_ids", "advisory_ids", "log_seq"):
+            print(f"{name}: {held.meta.get(name)}")
+        return EXIT_OK
+    gate = _open(home)
+    if args.action == "release":
+        return quarantine.release(gate, held, to=Path(args.to).expanduser() if args.to else None)
+    return quarantine.purge(gate, held)
+
+
+# --- outgoing files and the git hook ---------------------------------------------------------------------------
+
+
+def cmd_out(args, home: Home) -> int:
+    from .adapters import files
+    if args.override:
+        if args.files:
+            raise UsageError("give either --override ID or files, not both")
+        from .overrides import add_override
+        return add_override(_open(home), args.override)
+    if not args.files:
+        raise UsageError("name the files to send")
+    return files.send_out(_open(home), [Path(f) for f in args.files],
+                          to=Path(args.to).expanduser() if args.to else None, as_json=args.json)
+
+
+def cmd_hook(args, home: Home) -> int:
+    import sys
+    from .adapters import git_hook
+    if args.hook_command == "install":
+        return git_hook.install_hook(Path(args.repo or ".").absolute())
+    return git_hook.pre_push(_open(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
+
+
+# --- the parser -------------------------------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="gate", description="tesseract-gate: guards itself first, then what "
+                                                               "enters and leaves its system.")
+    parser.add_argument("--json", action="store_true", help="print decisions as JSON")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="make the root key on its device and pin it here")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_init)
+
+    p = sub.add_parser("enroll", help="make this machine's keys and get them certified")
+    p.add_argument("--machine")
+    p.add_argument("--root-dir")
+    p.add_argument("--root-pub")
+    p.add_argument("--request-out")
+    p.add_argument("--install", metavar="CERTS")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_enroll)
+
+    root = sub.add_parser("root", help="commands that open the root key")
+    root_sub = root.add_subparsers(dest="root_command", required=True)
+    p = root_sub.add_parser("certify", help="certify a machine's request")
+    p.add_argument("request")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(handler=cmd_root_certify)
+    p = root_sub.add_parser("backup", help="copy the root onto a second device")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--to", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_root_backup)
+    p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
+    p.add_argument("--root-dir", required=True)
+    p.set_defaults(handler=cmd_root_check)
+
+    p = sub.add_parser("sign", help="sign code with this machine's sign key")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--bundle", metavar="DIR")
+    p.add_argument("--inspect", action="store_true", help="inspect, then sign now")
+    p.set_defaults(handler=cmd_sign)
+
+    p = sub.add_parser("run", help="check code and run exactly the verified bytes")
+    p.add_argument("--with", dest="with_program", metavar="PROGRAM")
+    p.add_argument("file")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    p.set_defaults(handler=cmd_run)
+
+    p = sub.add_parser("in", help="check incoming documents; quarantine what is suspicious")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--watch", action="store_true", help="watch the inbox in the foreground")
+    p.add_argument("--inbox", metavar="DIR")
+    p.set_defaults(handler=cmd_in)
+
+    p = sub.add_parser("out", help="scan outgoing files for secrets; sign provenance for clean ones")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--to", metavar="DIR")
+    p.add_argument("--override", metavar="ID", help="override one logged finding on this machine")
+    p.set_defaults(handler=cmd_out)
+
+    hook = sub.add_parser("hook", help="the git pre-push hook")
+    hook_sub = hook.add_subparsers(dest="hook_command", required=True)
+    p = hook_sub.add_parser("install", help="write the pre-push hook into a repository")
+    p.add_argument("repo", nargs="?")
+    p.set_defaults(handler=cmd_hook)
+    p = hook_sub.add_parser("pre-push", help="run by git before a push")
+    p.add_argument("remote")
+    p.add_argument("url")
+    p.set_defaults(handler=cmd_hook)
+
+    p = sub.add_parser("quarantine", help="list, show, release or purge quarantined files")
+    p.add_argument("action", choices=("list", "show", "release", "purge"))
+    p.add_argument("digest", nargs="?")
+    p.add_argument("--to", metavar="DIR")
+    p.set_defaults(handler=cmd_quarantine)
+
+    p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
+    p.set_defaults(handler=cmd_status)
+    log = sub.add_parser("log", help="the hash-chained log")
+    log_sub = log.add_subparsers(dest="log_command", required=True)
+    p = log_sub.add_parser("verify", help="recompute the whole chain")
+    p.set_defaults(handler=cmd_log_verify)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
+    home = Home.locate()
+    if selfcheck.current_mode(home) == "dev":
+        prompts.say(f"tesseract-gate: dev mode (no release statement for {__version__})")
+    try:
+        return args.handler(args, home)
+    except OwnerNeeded as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_OWNER_NEEDED
+    except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

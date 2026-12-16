@@ -74,3 +74,67 @@ def fast_kdf(monkeypatch):
     monkeypatch.setattr(crypto, "KDF_PROFILES", {"root": light, "sign": light})
     monkeypatch.setattr(crypto, "KDF_FLOOR", light)
     return light
+
+
+class Script:
+    """Scripted terminal answers for the prompts module."""
+
+    def __init__(self) -> None:
+        self.tty = True
+        self.answers: list[str] = []
+        self.asked: list[str] = []
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    from tesseract_gate import prompts
+    script = Script()
+
+    def take(prompt: str) -> str:
+        script.asked.append(prompt)
+        if not script.answers:
+            pytest.fail(f"no scripted answer for {prompt!r}")
+        return script.answers.pop(0)
+
+    monkeypatch.setattr(prompts, "interactive", lambda: script.tty)
+    monkeypatch.setattr(prompts, "ask", take)
+    monkeypatch.setattr(prompts, "ask_secret", take)
+    return script
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    """clock.now() returns T0 until the returned setter moves it."""
+    from factory import T0
+    from tesseract_gate import clock
+    current = {"t": T0}
+    monkeypatch.setattr(clock, "now", lambda: current["t"])
+
+    def set_now(t: int) -> None:
+        current["t"] = t
+    return set_now
+
+
+ROOT_PASS = "root passphrase that is long enough"
+SIGN_PASS = "sign passphrase that is long enough"
+
+
+@pytest.fixture
+def root_dir(tmp_path):
+    return tmp_path / "rootdev"
+
+
+@pytest.fixture
+def gate_home(tmp_path, monkeypatch, fast_kdf, frozen_now, scripted, root_dir):
+    """An enrolled machine 'laptop' with its root device at root_dir."""
+    from types import SimpleNamespace
+    from tesseract_gate.cli import main
+    from tesseract_gate.home import Home
+    home_dir = tmp_path / "home"
+    monkeypatch.setenv("GATE_HOME", str(home_dir))
+    scripted.answers = [ROOT_PASS, ROOT_PASS]
+    assert main(["init", "--root-dir", str(root_dir), "--force"]) == 0
+    scripted.answers = [SIGN_PASS, SIGN_PASS, ROOT_PASS]
+    assert main(["enroll", "--machine", "laptop", "--root-dir", str(root_dir), "--force"]) == 0
+    return SimpleNamespace(home=Home(home_dir), root_dir=root_dir, root_pass=ROOT_PASS, sign_pass=SIGN_PASS,
+                           scripted=scripted, set_now=frozen_now)
