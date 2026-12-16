@@ -682,6 +682,47 @@ class Channel(Case):
         self.assertEqual([energy[f] for f in files], [18, 18, 20, 20, 10])  # 1 an offer, and 9 for 4's install
         self.assertEqual(w.generation_fields()["accepted"], 1)
 
+    def test_a_failed_forgery_walked_first_does_not_stop_the_walk(self):
+        # 0 to 3 hold hash 64, and 0 can only offer to 4, which falls. The forger writes to 4 in the name of one of
+        # 0 to 3, whose keys it cannot break. 4's walk meets the forgery first, passes it over, and takes 0's offer.
+        w, files, gmap, energy = self.colony("both", forge_rate=1, kin=strangers((0, 4)))
+        self.hold(w, gmap, files[:4])
+        g, donor = gmap[files[4]], cassette_of(gmap[files[0]])
+        order = self.walk_backwards(w)                               # the forgery, sent last, is walked first
+        with mock.patch.object(immune_world, "offer_valid", wraps=immune.offer_valid) as valid:
+            w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual([c.args for c in order.call_args_list], [(2,)])    # one inbox walked: 4's, of two offers
+        forged = jsonl(w.ledger)
+        self.assertEqual([(c.args[0]["cassette"]["tag"], c.args[0]["donor"]) for c in valid.call_args_list],
+                         [(forged[0]["tag"], forged[0]["impersonated"]),     # the forgery first, refused,
+                          (donor["tag"], gmap[files[0]]["id"])])             # then 0's offer, taken
+        self.assertEqual(cassette_of(g), donor)
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "forgeries", "accepted", "forgeries_accepted", "installs")],
+                         [1, 1, 1, 0, 1])
+        self.assertEqual([(line["broke"], line["accepted"]) for line in jsonl(w.ledger)], [(False, False)])
+        self.assertEqual([w.organism_fields(g)[k] for k in ("received", "installed", "forged_installed")], [2, 1, 0])
+
+    def test_mail_to_an_organism_that_is_not_competent_is_never_walked(self):
+        # Everyone holds, so no one is competent and the forger writes to no one. 0 and 4 offer to each other, each a
+        # valid offer under a tag the other does not hold: open to a cassette, either would take the other's.
+        w, files, gmap, energy = self.colony("both", rounds=2, forge_rate=1, kin=strangers((0, 4)))
+        self.hold(w, gmap, files)
+        recast(w, gmap[files[0]], "hash", 64, "%016x" % 1)
+        recast(w, gmap[files[4]], "hash", 64, "%016x" % 2)
+        before = [cassette_of(gmap[f]) for f in files]
+        order = self.walk_backwards(w)
+        with mock.patch.object(immune_world, "offer_valid", wraps=immune.offer_valid) as valid:
+            w.rounds(0, files, gmap, energy, exemplars)
+        self.assertEqual((order.call_args_list, valid.call_args_list), ([], []))   # no inbox walked, no offer read
+        fields = w.generation_fields()
+        self.assertEqual([fields[k] for k in ("offers", "starved", "forgeries", "accepted", "installs")],
+                         [4, 6, 0, 0, 0])
+        self.assertEqual([w.organism_fields(gmap[f])["received"] for f in files], [2, 0, 0, 0, 2])   # mail all the same
+        self.assertEqual([cassette_of(gmap[f]) for f in files], before)        # nothing taken,
+        self.assertEqual([energy[f] for f in files], [18, 20, 20, 20, 18])     # nothing paid but the offers
+        self.assertEqual(w.ledger.read_text(encoding="utf-8"), "")
+
     def test_at_most_one_install_per_round(self):
         # 0 to 3 hold, each under a tag of its own, and can only offer to 4: four valid offers
         w, files, gmap, energy = self.colony("both", forge_rate=0, kin=strangers(*((i, 4) for i in range(4))))
