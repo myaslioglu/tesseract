@@ -372,8 +372,9 @@ class Rounds(Case):
         self.assertEqual([energy[f] for f in files], [10, 20, 20, 20, 20])   # classical falls in the quantum era
         self.assertIs(type(energy[files[0]]), int)
         fields = w.generation_fields()
-        self.assertEqual((fields["breaches"], fields["sink"]), (1, 10))
+        self.assertEqual((fields["breaches"], fields["sink"], fields["free_breaches"]), (1, 10, 0))
         self.assertEqual([w.organism_fields(gmap[f])["breached"] for f in files], [1, 0, 0, 0, 0])
+        self.assertEqual([w.organism_fields(gmap[f])["imm_loss"] for f in files], [10, 0, 0, 0, 0])   # what it lost
 
     def test_the_self_check_drops_only_the_poison(self):
         w, files, gmap, energy = self.colony()
@@ -446,12 +447,14 @@ class Rounds(Case):
 
     def test_energy_at_or_below_zero_loses_nothing_to_a_breach(self):
         w, files, gmap, energy = self.colony(breach_loss=0.5)
-        energy.update({files[0]: 0, files[1]: -3})
-        self.hold(w, gmap, files[2:])
+        energy.update({files[0]: 0, files[1]: -3, files[2]: 1})   # and 1, whose half rounds to nothing (to even)
+        self.hold(w, gmap, files[3:])
         w.rounds(0, files, gmap, energy, exemplars)
-        self.assertEqual([energy[f] for f in files], [0, -3, 20, 20, 20])
+        self.assertEqual([energy[f] for f in files], [0, -3, 1, 20, 20])
         fields = w.generation_fields()
-        self.assertEqual((fields["breaches"], fields["sink"]), (2, 0))
+        self.assertEqual((fields["breaches"], fields["sink"]), (3, 0))
+        self.assertEqual(fields["free_breaches"], 3)                 # breaches that took nothing are counted apart
+        self.assertEqual([w.organism_fields(gmap[f])["imm_loss"] for f in files], [0] * 5)
 
     def test_a_breach_makes_an_organism_competent(self):
         w, files, gmap, energy = self.colony("both", rounds=2)
@@ -539,6 +542,9 @@ class Rounds(Case):
 
         self.assertEqual([energy[f] for f in files], [after(20, o["breached"]) for o in orgs])
         self.assertEqual(fields["sink"], sum(20 - energy[f] for f in files))
+        self.assertEqual([o["imm_loss"] for o in orgs], [20 - energy[f] for f in files])   # each one's share of it
+        self.assertEqual(fields["sink"], total("imm_loss"))
+        self.assertEqual(fields["free_breaches"], 0)                 # from 20, a breach takes 4, then 3, then 3
         self.assertEqual([o["imm_cost"] for o in orgs], [0, 0, 1, 9, 9])    # upkeep: round(0.05 · sig_bytes)
         self.assertEqual(fields["imm_costs"], total("imm_cost"))
         self.assertEqual([o["imm_trapdoor"] for o in orgs], [False] * 4 + [True])
@@ -546,17 +552,18 @@ class Rounds(Case):
                          (31.2, {"none": 1, "classical": 1, "hash": 3}, 1))
         self.assertEqual((fields["b"], fields["quantum_share"]), (8.3333, 2 / 3))
         self.assertEqual(list(orgs[0]), ["imm_scheme", "imm_bits", "imm_tag", "imm_trapdoor", "attacked", "breached",
-                                         "detected", "offered", "received", "installed", "forged_in", "imm_cost"])
-        self.assertEqual(list(fields), ["b", "quantum_share", "attacks", "breaches", "detected", "offers", "starved",
-                                        "competent", "accepted", "installs", "reverts", "forgeries",
-                                        "forgeries_accepted", "sink", "imm_costs", "mean_bits", "scheme_hist",
-                                        "trapdoored"])
+                                         "detected", "offered", "received", "installed", "forged_in",
+                                         "forged_installed", "imm_cost", "imm_loss"])
+        self.assertEqual(list(fields), ["b", "quantum_share", "attacks", "breaches", "free_breaches", "detected",
+                                        "offers", "starved", "competent", "accepted", "installs", "reverts",
+                                        "forgeries", "forgeries_accepted", "sink", "imm_costs", "mean_bits",
+                                        "scheme_hist", "trapdoored"])
         self.assertEqual(json.loads(json.dumps([fields, orgs])), [fields, orgs])
         w.begin(1)                                                   # begun again: every count starts from zero
         self.assertEqual({k: v for k, v in w.generation_fields().items() if k not in ("b", "quantum_share")},
-                         dict(dict.fromkeys(list(fields)[2:15], 0), mean_bits=None,
+                         dict(dict.fromkeys(list(fields)[2:16], 0), mean_bits=None,
                               scheme_hist={"none": 0, "classical": 0, "hash": 0}, trapdoored=0))
-        self.assertEqual([list(w.organism_fields(gmap[f]).values())[4:] for f in files], [[0] * 8] * 5)
+        self.assertEqual([list(w.organism_fields(gmap[f]).values())[4:] for f in files], [[0] * 10] * 5)
 
 
 class Channel(Case):
@@ -729,7 +736,8 @@ class Channel(Case):
         fields = w.generation_fields()
         self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted", "accepted", "installs")],
                          [3, 0, 0, 0])
-        self.assertEqual([w.organism_fields(g)[k] for k in ("forged_in", "received", "installed")], [3, 3, 0])
+        self.assertEqual([w.organism_fields(g)[k] for k in ("forged_in", "received", "installed", "forged_installed")],
+                         [3, 3, 0, 0])
         self.assertEqual((cassette_of(g), fields["trapdoored"]), (born, 0))   # no installed tag is a trapdoor
         members = {gmap[f]["id"]: gmap[f] for f in files[1:]}
         self.assertEqual([o["round"] for o in made], [0, 1, 2])
@@ -741,7 +749,10 @@ class Channel(Case):
             stolen = immune.make_offer(w.keys[m["id"]].copy(), o["cert"], o["cassette"], g["id"], 0, o["round"])
             self.assertTrue(immune.offer_valid(stolen, w.registry, g["id"], 0, o["round"]))
             self.assertEqual(len(o["sig"]), len(stolen["sig"]))     # a throwaway key of the member's strength
-        self.assertEqual(jsonl(w.ledger), [{"gen": 0, "tag": o["cassette"]["tag"], "from": None} for o in made])
+        self.assertEqual(jsonl(w.ledger), [{"gen": 0, "round": o["round"], "tag": o["cassette"]["tag"],
+                                            "recipient": g["id"], "impersonated": o["donor"],
+                                            "impersonated_scheme": "hash", "impersonated_bits": 64,
+                                            "broke": False, "accepted": False} for o in made])
         self.assertEqual({o["cassette"]["tag"] for o in made}, w.trapdoors)
 
         # Before the quantum era a classical cassette of 64 bits holds the forger off as well; its lure is b + m bits.
@@ -762,15 +773,22 @@ class Channel(Case):
         w.rounds(0, files, gmap, energy, exemplars)
         fields = w.generation_fields()
         self.assertEqual([fields[k] for k in ("forgeries", "forgeries_accepted", "accepted", "installs")], [10] * 4)
-        ledger = jsonl(w.ledger)
-        self.assertEqual([(line["gen"], line["from"]) for line in ledger], [(0, None)] * 10)
+        ledger, ids = jsonl(w.ledger), [gmap[f]["id"] for f in files]
+        self.assertEqual([(line["gen"], line["round"], line["recipient"]) for line in ledger],   # one line a forgery,
+                         [(0, rnd, i) for rnd in range(2) for i in ids])                       # in the order sent
         self.assertEqual({line["tag"] for line in ledger}, w.trapdoors)
+        # in round 1, too, the member impersonated held its birth cassette: its install had just been reverted
+        self.assertEqual({(line["impersonated_scheme"], line["impersonated_bits"], line["broke"], line["accepted"])
+                          for line in ledger}, {("classical", 12, True, True)})
+        self.assertTrue(all(line["impersonated"] in ids and line["impersonated"] != line["recipient"]
+                            for line in ledger))
         for g in gmap.values():                                      # each holds the forgery it took in round 1
             self.assertEqual((g["immune"]["scheme"], g["immune"]["bits"]), ("hash", 24))
             self.assertIn(g["immune"]["tag"], w.trapdoors)
             o = w.organism_fields(g)
             # the one it took in round 0, hash 24 against a budget of 8 bits, fell to round 1's attack
-            self.assertEqual((o["breached"], o["installed"], o["imm_trapdoor"]), (2, 2, True))
+            self.assertEqual((o["breached"], o["installed"], o["forged_installed"], o["imm_trapdoor"]),
+                             (2, 2, 2, True))
         self.assertEqual((fields["reverts"], fields["trapdoored"]), (5, 5))
         self.assertEqual({k.used for k in born.values()}, {0})       # a stolen key signs as a copy: no leaf spent
 
@@ -796,6 +814,42 @@ class Channel(Case):
         fields = w.generation_fields()
         self.assertEqual((fields["installs"], fields["reverts"]), (15, 10))
         self.assertTrue(all(cassette_of(gmap[f])["tag"] in w.trapdoors for f in files))   # the last round's stands
+
+    def test_the_ledger_holds_each_forgery_once_its_delivery_is_settled(self):
+        # 0 holds hash 64 and can only offer to 4. 1 to 4 are classical in the quantum era: they fall, and the forger
+        # writes to each of them in the name of another member. It breaks any classical member's key, never 0's.
+        w, files, gmap, energy = self.colony("both", forge_rate=1, kin=strangers((0, 4)))
+        recast(w, gmap[files[0]], "hash", 64)
+        ids = [gmap[f]["id"] for f in files]
+        held = {gmap[f]["id"]: cassette_of(gmap[f]) for f in files}   # what each member holds when it is impersonated
+        made = self.offers_made()
+        order = mock.Mock(side_effect=lambda n: np.arange(n))         # every inbox walked in the order it was sent
+        w.rng = mock.Mock(wraps=w.rng, permutation=order)
+        w.rounds(0, files, gmap, energy, exemplars)
+        forged = [o for o in made if o["cassette"]["tag"] in w.trapdoors]
+        ledger = jsonl(w.ledger)
+        self.assertEqual(list(ledger[0]), ["gen", "round", "tag", "recipient", "impersonated", "impersonated_scheme",
+                                           "impersonated_bits", "broke", "accepted"])
+        self.assertEqual([line["tag"] for line in ledger], [o["cassette"]["tag"] for o in forged])   # each forgery,
+        self.assertEqual([line["recipient"] for line in ledger], ids[1:])                         # in the order sent
+        org = {gmap[f]["id"]: gmap[f] for f in files}
+        for line, o in zip(ledger, forged):
+            self.assertEqual((line["gen"], line["round"], line["recipient"], line["impersonated"]),
+                             (0, 0, o["recipient"], o["donor"]))
+            m = held[line["impersonated"]]
+            self.assertEqual((line["impersonated_scheme"], line["impersonated_bits"]), (m["scheme"], m["bits"]))
+            self.assertEqual(line["broke"], immune.offer_valid(o, w.registry, o["recipient"], 0, 0))   # it signs,
+            self.assertEqual(line["broke"], line["impersonated"] != ids[0])                          # as it should
+            recipient = org[line["recipient"]]
+            self.assertEqual(line["accepted"], recipient["immune"]["tag"] == line["tag"])
+            self.assertEqual(w.organism_fields(recipient)["forged_installed"], int(line["accepted"]))
+        # 4 took 0's honest offer, the first it was sent: the forgery behind it was valid, and was not accepted
+        self.assertEqual(cassette_of(gmap[files[4]]), held[ids[0]])
+        self.assertEqual((ledger[-1]["broke"], ledger[-1]["accepted"]), (True, False))
+        fields = w.generation_fields()
+        self.assertEqual(fields["forgeries_accepted"], sum(line["accepted"] for line in ledger))
+        self.assertEqual(fields["forgeries_accepted"],
+                         sum(w.organism_fields(g)["forged_installed"] for g in gmap.values()))
 
     def test_the_forger_works_only_where_the_channel_is_open(self):
         for arm in immune_world.ARMS:
@@ -831,6 +885,8 @@ class Channel(Case):
                          [5, 5, 0, 0])
         self.assertEqual([cassette_of(gmap[f]) for f in files], born)
         self.assertEqual(energy, dict.fromkeys(files, 18))           # hash 24's upkeep, ceil(0.05 · 38) = 2, each
+        self.assertEqual([(line["broke"], line["accepted"]) for line in jsonl(w.ledger)], [(True, True)] * 5)  # paid,
+        self.assertEqual([w.organism_fields(gmap[f])["forged_installed"] for f in files], [0] * 5)   # never installed
 
 
 if __name__ == "__main__":

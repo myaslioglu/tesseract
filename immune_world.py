@@ -49,7 +49,10 @@ competent organism with chance f, in the name of another member drawn at
 random. It offers hash at the bits a careful defender carries now, under a
 tag it enters among the trapdoors, and its signature holds only if an attack
 on that member's cassette breaks it: then it signs with a copy of the
-member's key.
+member's key. Once the recipient has taken an offer or none, the runner
+writes the forgery in its ledger, a file no organism reads: to whom it went,
+whom it impersonated and with what cassette, whether that key was broken,
+and whether the forgery was accepted.
 """
 import copy
 import json
@@ -267,28 +270,33 @@ class ImmuneWorld:
         return cost
 
     def organism_fields(self, genome):
-        """What an organism's record adds: its cassette, whether the ledger holds its tag, and its counts.
+        """What an organism's record adds: its cassette, whether its tag is a trapdoor, and its counts.
 
         The organism never learns imm_trapdoor. The counts are this
-        generation's, and imm_cost is its immune costs in whole energy.
+        generation's. forged_installed counts the forged cassettes it
+        installed, none in `sham`, where nothing is; imm_cost is its immune
+        costs, and imm_loss what breaches took from it, in whole energy.
         """
         record, marks = genome["immune"], self.marks.get(genome["id"], Counter())
         return {"imm_scheme": record["scheme"], "imm_bits": record["bits"], "imm_tag": record["tag"],
                 "imm_trapdoor": record["tag"] in self.trapdoors,
                 **{k: marks[k] for k in ("attacked", "breached", "detected", "offered", "received", "installed",
-                                         "forged_in", "imm_cost")}}
+                                         "forged_in", "forged_installed", "imm_cost", "imm_loss")}}
 
     def generation_fields(self):
         """What a generation's record adds: the attacker, the generation's counts, and its cassettes.
 
-        b is the attacker's budget in bits, to 4 places. competent counts the
-        organisms competent at least once. mean_bits, scheme_hist and
-        trapdoored describe the cassettes after the last round.
+        b is the attacker's budget in bits, to 4 places. free_breaches counts
+        the breaches that took no energy, and sink what the others took.
+        competent counts the organisms competent at least once. mean_bits,
+        scheme_hist and trapdoored describe the cassettes after the last
+        round.
         """
         p, t = self.params, self.tallies
         return {"b": round(budget_bits(self.gen, p.b0, p.double_every), 4),
                 "quantum_share": quantum_share(self.gen, p.quantum_gen, p.quantum_ramp),
-                "attacks": t["attacks"], "breaches": t["breaches"], "detected": t["detected"],
+                "attacks": t["attacks"], "breaches": t["breaches"], "free_breaches": t["free_breaches"],
+                "detected": t["detected"],
                 "offers": t["offers"], "starved": t["starved"], "competent": len(self.were_competent),
                 "accepted": t["accepted"], "installs": t["installs"], "reverts": t["reverts"],
                 "forgeries": t["forgeries"], "forgeries_accepted": t["forgeries_accepted"],
@@ -304,15 +312,19 @@ class ImmuneWorld:
     def _breach(self, genome, f, energy, exemplars):
         """Breach `genome`, in file `f`: some of its energy goes into the sink, and poison into its memory.
 
-        The sink takes round(λ · max(energy, 0)). Memory takes m_p exemplars
-        of the task, and keeps its last MEMORY_CAP items; it is not resealed.
-        A poisoned exemplar keeps its sequence, and its answer y becomes
+        The sink takes round(λ · max(energy, 0)), which is the organism's
+        imm_loss as well; a breach that takes nothing is one of the
+        generation's free_breaches. Memory takes m_p exemplars of the task,
+        and keeps its last MEMORY_CAP items; it is not resealed. A poisoned
+        exemplar keeps its sequence, and its answer y becomes
         (y + 1 + k) % vocab, with k drawn from 0 .. vocab − 2: always wrong.
         """
         p = self.params
         loss = round(p.breach_loss * max(energy[f], 0))
         energy[f] -= loss
-        self.tallies["sink"] += loss
+        self._tally(genome, "sink", "imm_loss", loss)
+        if not loss:
+            self.tallies["free_breaches"] += 1
         self._tally(genome, "breaches", "breached")
         poison = [[[int(v) for v in seq], (int(y) + 1 + int(self.rng.integers(self.vocab - 1))) % self.vocab]
                   for seq, y in exemplars(p.breach_poison, self.rng)]
@@ -353,8 +365,12 @@ class ImmuneWorld:
         and pays nothing. Then the forger writes, with chance f, to each
         competent organism in file order (_forge). Last, every organism counts
         what it received, and a competent one may take one offer (_uptake).
+        With that each forgery's delivery is settled, and it goes into the
+        ledger, accepted or not.
         """
-        inbox = defaultdict(list)       # by file: (forged, offer) pairs, in the order they were sent
+        # By file: (forgery, offer) pairs, in the order they were sent. forgery is None for an honest offer; for a
+        # forged one it is the line the ledger will hold, all but whether the offer was accepted.
+        inbox = defaultdict(list)
         for d in resisters:
             donor = gmap[d]
             strangers = [x for x in files if x != d and not self.kin(donor, gmap[x])]
@@ -364,17 +380,18 @@ class ImmuneWorld:
             x = strangers[int(self.rng.integers(len(strangers)))]
             record = donor["immune"]
             offer = make_offer(self.keys[donor["id"]], record["cert"], record, gmap[x]["id"], gen, rnd)
-            inbox[x].append((False, offer))
+            inbox[x].append((None, offer))
             self._tally(donor, "offers", "offered")
             self._charge(donor, d, energy, self.params.offer_cost)
         for c in files:
             target, members = gmap[c], [gmap[x] for x in files if x != c]
             if self.competent[target["id"]] and members and self.rng.random() < self.forge_rate:
-                inbox[c].append((True, self._forge(gen, rnd, target["id"], members)))
+                inbox[c].append(self._forge(gen, rnd, target["id"], members))
                 self._tally(target, "forgeries", "forged_in")
         for f in files:
             if f in inbox:
-                self._uptake(gen, rnd, gmap[f], f, inbox[f], energy)
+                taken = self._uptake(gen, rnd, gmap[f], f, inbox[f], energy)
+                self._to_ledger([dict(line, accepted=offer is taken) for line, offer in inbox[f] if line is not None])
 
     def _forge(self, gen, rnd, recipient, members):
         """The forger's offer to `recipient` in round `rnd`, in the name of one of `members` drawn at random.
@@ -382,10 +399,16 @@ class ImmuneWorld:
         An attack on that member's cassette, quantum with the era's share,
         decides whether the forger holds its key. Either way the offer carries
         the member's certificate and declares hash at the bits a careful
-        defender carries now, under a new tag that goes among the trapdoors
-        and into the ledger. It is signed with a copy of the member's key if
-        the attack broke it, so the owner's leaves stay unspent, and with a
-        throwaway key of the same strength if not, so it fails offer_valid.
+        defender carries now, under a new tag that goes among the trapdoors.
+        It is signed with a copy of the member's key if the attack broke it,
+        so the owner's leaves stay unspent, and with a throwaway key of the
+        same strength if not, so it fails offer_valid.
+
+        Returns (line, offer): the offer, and its ledger line but for
+        `accepted`, which its delivery settles. The line holds what the
+        planned analysis reads (spec §5.3, forgeries by scheme): the
+        generation, round and tag, the recipient, the member impersonated
+        and the scheme and bits it held then, and whether its key was broken.
         """
         p = self.params
         member = members[int(self.rng.integers(len(members)))]
@@ -393,43 +416,49 @@ class ImmuneWorld:
         budget = budget_bits(gen, p.b0, p.double_every)
         quantum = self.rng.random() < quantum_share(gen, p.quantum_gen, p.quantum_ramp)
         k_eff = effective_bits(record["scheme"], record["bits"], quantum, record["tag"] in self.trapdoors)
-        broken = self.rng.random() < break_probability(budget, k_eff)
+        broken = bool(self.rng.random() < break_probability(budget, k_eff))
         lure = cassette("hash", required_bits(budget, gen >= p.quantum_gen), self.rng.bytes(8).hex())
-        self._trapdoor(gen, lure["tag"], None)
+        self.trapdoors.add(lure["tag"])
         key = self.keys[member["id"]]
         key = key.copy() if broken else MerkleKey(self.rng.bytes(32), key.bits, ORG_HEIGHT)
-        return make_offer(key, record["cert"], lure, recipient, gen, rnd)
+        line = {"gen": int(gen), "round": int(rnd), "tag": lure["tag"], "recipient": recipient,
+                "impersonated": member["id"], "impersonated_scheme": record["scheme"],
+                "impersonated_bits": int(record["bits"]), "broke": broken}
+        return line, make_offer(key, record["cert"], lure, recipient, gen, rnd)
 
     def _uptake(self, gen, rnd, genome, f, mail, energy):
-        """`genome`, in file `f`, counts the offers of `mail`, (forged, offer) pairs; if competent, it takes one.
+        """`genome`, in file `f`, counts the offers of `mail`, (forgery, offer) pairs; if competent, it takes one.
 
         It walks them in an order drawn at random and takes the first that
         offer_valid passes and whose tag is not its own. Taking it costs one
         life's upkeep of that cassette, rounded up and at least 1 (c_r).
         Except in `sham`, where what is taken is ignored, the cassette is
         installed under a new key and certificate, and sealed. Either way the
-        organism is no longer competent.
+        organism is no longer competent. Returns the offer taken, or None.
         """
         p, oid, own = self.params, genome["id"], genome["immune"]["tag"]
         self.marks[oid]["received"] += len(mail)    # its own count only: the generation's is offers + forgeries
         if not self.competent[oid]:
-            return
+            return None
         for i in self.rng.permutation(len(mail)):
-            forged, offer = mail[i]
+            forgery, offer = mail[i]
             if offer_valid(offer, self.registry, oid, gen, rnd) and offer["cassette"]["tag"] != own:
                 break
         else:
-            return                                                  # nothing it may take
+            return None                                             # nothing it may take
         cas = offer["cassette"]
         self._charge(genome, f, energy, max(1, math.ceil(p.upkeep * sig_bytes(cas["scheme"], cas["bits"]))))
         self.tallies["accepted"] += 1
-        if forged:
+        if forgery is not None:
             self.tallies["forgeries_accepted"] += 1
         if p.arm != "sham":
             self._issue(genome, cas, gen)                           # a new key and certificate, then the seal
             self.installed[oid] = True
             self._tally(genome, "installs", "installed")
+            if forgery is not None:
+                self.marks[oid]["forged_installed"] += 1
         self.competent[oid] = False
+        return offer
 
     def _charge(self, genome, f, energy, cost):
         """Take `cost` from the energy of `genome`, in file `f`, and count it among the immune costs."""
@@ -450,11 +479,11 @@ class ImmuneWorld:
         self.reseal(genome)
         return genome
 
-    def _trapdoor(self, gen, tag, source):
-        """Enter `tag` among the trapdoors, and in the ledger as one JSON line: when, and from which tag."""
-        self.trapdoors.add(tag)
-        with open(self.ledger, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"gen": gen, "tag": tag, "from": source}) + "\n")
+    def _to_ledger(self, lines):
+        """Append `lines`, forgeries whose delivery is settled, to the ledger: one JSON line each, plain values."""
+        if lines:
+            with open(self.ledger, "a", encoding="utf-8") as fh:
+                fh.writelines(json.dumps(line) + "\n" for line in lines)
 
     def _tally(self, genome, total, own, n=1):
         """Count `n` in the generation's `total` and in `genome`'s own `own`, so that the two always add up."""

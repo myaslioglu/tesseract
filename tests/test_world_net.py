@@ -27,12 +27,16 @@ PARAMETERS = (("--attack-rate", "0.3"), ("--attack-rounds", "3"), ("--attack-b0"
               ("--quantum-gen", "15"), ("--quantum-ramp", "0"), ("--forge-rate", "0.3"), ("--breach-loss", "0.2"),
               ("--breach-poison", "2"), ("--immune-upkeep", "0.05"), ("--immune-offer", "1"), ("--bits-mu", "0.2"),
               ("--scheme-mu", "0.05"))
-# what an immune run adds to its records (spec §4.10, with the counts the plan adds); a run without it has none
-GENERATION_FIELDS = {"b", "quantum_share", "attacks", "breaches", "detected", "offers", "starved", "competent",
-                     "accepted", "installs", "reverts", "forgeries", "forgeries_accepted", "sink", "imm_costs",
-                     "mean_bits", "scheme_hist", "trapdoored"}
+# what an immune run adds to its records (spec §4.10, with the counts the plan and the final review add); a run
+# without it has none
+GENERATION_FIELDS = {"b", "quantum_share", "attacks", "breaches", "free_breaches", "detected", "offers", "starved",
+                     "competent", "accepted", "installs", "reverts", "forgeries", "forgeries_accepted", "sink",
+                     "imm_costs", "mean_bits", "scheme_hist", "trapdoored"}
 ORGANISM_FIELDS = {"imm_scheme", "imm_bits", "imm_tag", "imm_trapdoor", "attacked", "breached", "detected",
-                   "offered", "received", "installed", "forged_in", "imm_cost"}
+                   "offered", "received", "installed", "forged_in", "forged_installed", "imm_cost", "imm_loss"}
+# a line of the trapdoor ledger: one forged offer, once its delivery is settled
+LEDGER_FIELDS = ["gen", "round", "tag", "recipient", "impersonated", "impersonated_scheme", "impersonated_bits",
+                 "broke", "accepted"]
 
 
 def founder(vocab=pill.VOCAB, seqlen=pill.SEQLEN):
@@ -454,11 +458,23 @@ class Program(unittest.TestCase):
         for r in gens:
             self.assertEqual(set(r), set(plain_gen) | GENERATION_FIELDS, "a record lost or gained another field")
             self.assertEqual(r["arm"], "immune-both")
-        for o in jsonl(self.out / "net_organisms-immune-both.jsonl"):
+        orgs = jsonl(self.out / "net_organisms-immune-both.jsonl")
+        for o in orgs:
             self.assertEqual(set(o), set(plain_org) | ORGANISM_FIELDS, "a record lost or gained another field")
         self.assertGreater(sum(r["breaches"] for r in gens), 0)
         self.assertEqual([r["detected"] for r in gens], [r["breaches"] for r in gens],
                          "the checks must find every breach, and nothing else")
+        for r in gens:                                 # each organism's share adds up to its generation's count
+            mine = [o for o in orgs if o["gen"] == r["gen"]]
+            self.assertEqual(sum(o["imm_loss"] for o in mine), r["sink"])
+            self.assertEqual(sum(o["forged_installed"] for o in mine), r["forgeries_accepted"])
+            self.assertLessEqual(r["free_breaches"], r["breaches"])
+        ledger = jsonl(self.out / "net_trapdoors-immune-both.jsonl")   # one line for each forged offer, settled
+        self.assertGreater(len(ledger), 0, "no forgery: the ledger shows nothing")
+        self.assertEqual(len(ledger), sum(r["forgeries"] for r in gens))
+        self.assertEqual(sum(line["accepted"] for line in ledger), sum(r["forgeries_accepted"] for r in gens))
+        self.assertEqual({tuple(line) for line in ledger}, {tuple(LEDGER_FIELDS)})
+        self.assertTrue(all(line["broke"] or not line["accepted"] for line in ledger))   # a valid key or no install
 
         config = json.loads((self.out / "net_config-immune-both.json").read_text())
         self.assertEqual(config["immune"]["arm"], "both")
