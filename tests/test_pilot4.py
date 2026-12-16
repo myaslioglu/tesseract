@@ -225,8 +225,8 @@ class Rules(unittest.TestCase):
 
 
 class CommandLine(unittest.TestCase):
-    def test_the_pilot_refuses_values_fixed_in_advance(self):
-        """A flag that would set a value fixed a priori stops the pilot with exit 2 before anything runs.
+    def refused(self, args):
+        """Start the pilot with `args`; it must stop with exit 2 before anything runs. Returns what it said.
 
         The pilot runs from a folder that holds it and immune.py but no world_net.py, so no world could run
         even if it tried; and no runs/ folder may appear.
@@ -236,15 +236,30 @@ class CommandLine(unittest.TestCase):
             (here / "docs").mkdir()
             shutil.copy(SCRIPT, here / "docs")
             shutil.copy(REPO / "immune.py", here)
-            for flag, args in (("--forge-rate", ["check", "--immune-upkeep", "0.05", "--forge-rate", "0.5"]),
-                               ("--attack-rounds", ["check", "--immune-upkeep", "0.05", "--attack-rounds=4"]),
-                               ("--seed", ["gain", "--seed", "101"])):      # --seed, not --seeds
-                with self.subTest(args=" ".join(args)):
-                    done = run(here / "docs" / SCRIPT.name, args, cwd=here, timeout=60)
-                    self.assertEqual(done.returncode, 2, done.stderr)
-                    self.assertRegex(done.stderr, re.escape(flag) + r"(?![\w-]).*a priori")   # why, not "unknown"
-                    self.assertEqual(done.stdout, "")
-                    self.assertFalse((here / "runs").exists())
+            done = run(here / "docs" / SCRIPT.name, args, cwd=here, timeout=60)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertEqual(done.stdout, "")
+            self.assertFalse((here / "runs").exists())
+            return done.stderr
+
+    def test_the_pilot_refuses_values_fixed_in_advance(self):
+        """A flag that would set a value fixed a priori stops the pilot with exit 2 before anything runs."""
+        for flag, args in (("--forge-rate", ["check", "--immune-upkeep", "0.05", "--forge-rate", "0.5"]),
+                           ("--attack-rounds", ["check", "--immune-upkeep", "0.05", "--attack-rounds=4"]),
+                           ("--seed", ["gain", "--seed", "101"])):      # --seed, not --seeds
+            with self.subTest(args=" ".join(args)):
+                self.assertRegex(self.refused(args), re.escape(flag) + r"(?![\w-]).*a priori")   # why, not "unknown"
+
+    def test_the_pilot_never_runs_a_study_seed_or_writes_outside_its_folder(self):
+        """--seeds that reach any of the study's seeds, 7 to 26, and a --label that would leave runs/pilot4/, stop the
+        pilot with exit 2 before anything runs."""
+        for seeds in ("7-12", "20-30", "1-200", "26"):
+            with self.subTest(seeds=seeds):
+                said = self.refused(["check", "--immune-upkeep", "0.05", "--seeds", seeds])
+                self.assertRegex(said, r"--seeds(?![\w-]).*seeds 7 to 26 are the study's")
+        for label in ("../x", "a/b", "..", "/tmp/x"):
+            with self.subTest(label=label):
+                self.assertRegex(self.refused(["gain", "--label", label]), r"--label(?![\w-]).*a folder name")
 
 
 if __name__ == "__main__":
