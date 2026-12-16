@@ -166,7 +166,7 @@ class Signatures(unittest.TestCase):
     - otherwise `min(1, (gen − quantum_gen + 1) / ramp)`.
   - `effective_bits(scheme: str, bits: int, quantum: bool, trapdoored: bool = False) -> float`, following the spec §4.3 table.
   - `break_probability(budget: float, k_eff: float) -> float`: `min(1.0, 2 ** (budget − k_eff))`.
-  - `required_bits(budget: float, quantum: bool, margin: int = MARGIN) -> int`: `budget + margin`, or `2·budget + margin` in the quantum era, rounded up to a multiple of `STEP` and capped at `MAX_BITS`.
+  - `required_bits(budget: float, quantum: bool, margin: int = MARGIN) -> int`: `budget + margin`, or `2·(budget + margin)` in the quantum era (ruling R7: Grover halves the margin too, so the break probability at the required bits is at most `2^-margin` in both eras), rounded up to a multiple of `STEP` and capped at `MAX_BITS`.
   - `sig_bytes(scheme: str, bits: int) -> int`:
     - `"none"` → 0;
     - `"classical"` → `bits // 2`, a modelled figure;
@@ -202,7 +202,7 @@ class Model(unittest.TestCase):
     def test_required_bits_round_up_to_the_step(self):
         self.assertEqual([immune.required_bits(8, False), immune.required_bits(9, False),
                           immune.required_bits(immune.budget_bits(29, 8, 3), True),
-                          immune.required_bits(40, True)], [12, 16, 40, 64])
+                          immune.required_bits(40, True)], [12, 16, 44, 64])
 
     def test_upkeep_bytes_by_scheme(self):
         self.assertEqual([immune.sig_bytes("none", 40), immune.sig_bytes("classical", 12),
@@ -295,7 +295,7 @@ class Model(unittest.TestCase):
       - `sealing_key = rng.bytes(32)`;
       - `root = MerkleKey(rng.bytes(32), 256, root_height(gens))`;
       - `founder` = classical at `required_bits(budget_bits(0, ...), False)` (12 with the defaults);
-      - `fixed_cassette` = hash at `required_bits(budget_bits(gens − 1, ...), True)` (40 with the defaults);
+      - `fixed_cassette` = hash at `required_bits(budget_bits(gens − 1, ...), True)` (44 with the defaults);
       - both tags come from `rng.bytes(8).hex()`;
       - `trapdoors: set[str]`.
     - `begin(gen: int) -> None`:
@@ -309,6 +309,7 @@ class Model(unittest.TestCase):
         - if `u[1] < scheme_mu`, the scheme becomes `rng.choice(<the other two>)`;
         - any change draws a new tag;
       - a trapdoored source passes its trapdoor to the mutated tag: add the tag to `trapdoors` and append `{"gen", "tag", "from"}` to the ledger;
+        - **Superseded by ruling R10** (final review): a trapdoor is a property of the tag (spec §4.1, §4.3), so a mutated cassette, under its new tag, carries none and nothing enters the ledger; only a cassette inherited unchanged keeps its trapdoor;
       - the child gets a fresh key, `MerkleKey(rng.bytes(32), max(bits, 8), ORG_HEIGHT)`, kept in `keys[child["id"]]`, a birth certificate from notary `gen`, and a seal;
       - it sets a **new** dict, `child["immune"] = {scheme, bits, tag, pub (hex), cert, seal}`, and never mutates `parent["immune"]`.
     - `reseal(genome: dict) -> None`: renews the seal and remembers the memory as sealed (used in Task 5).
@@ -336,15 +337,15 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
 ```
 
   Tests (assertions in brief):
-  - `test_founders_carry_a_twelve_bit_classical_cassette`, and in `fixed` a 40-bit hash cassette.
+  - `test_founders_carry_a_twelve_bit_classical_cassette`, and in `fixed` a 44-bit hash cassette.
   - `test_a_child_inherits_its_parents_current_cassette_where_the_arm_inherits`: in `vertical`, `both`, `sham` and `peace`, with `bits_mu=scheme_mu=0`, the child's cassette equals the parent's current cassette after the test changes it and reseals.
   - `test_a_child_starts_from_the_founders_cassette_in_none_and_horizontal`.
   - `test_a_mutation_moves_bits_by_four_and_draws_a_new_tag`: with `bits_mu=1`, `abs(child bits − parent bits) == 4` and the tags differ.
   - `test_a_mutated_scheme_is_one_of_the_other_two`: with `scheme_mu=1`.
-  - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 40.
+  - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 44.
   - `test_bits_stay_between_zero_and_sixty_four`: 200 births from a parent at 0 and from one at 64.
   - `test_siblings_never_share_an_immune_record`: two `bear(parent, shallow_child(parent, i), 0)`. The children's `immune` dicts are distinct objects, and the parent's dict is unchanged.
-  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line.
+  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line. (Ruling R10 replaced it with `test_a_trapdoor_is_inherited_with_an_unmutated_cassette` and `test_a_mutated_cassette_is_a_new_design_without_a_trapdoor`.)
   - `test_a_child_is_certified_and_sealed`: `seal_holds` holds; `cert["cassette"]` equals the child's cassette; the certificate verifies through `offer_valid` on an offer the child signs.
   - `test_no_private_key_reaches_a_genome`: `set(child["immune"]) == {"scheme", "bits", "tag", "pub", "cert", "seal"}`, and the 16-byte secret part of the key seed is not in `json.dumps(child)`. Capture the seed by wrapping `w.rng.bytes`.
   - `test_the_same_seed_gives_the_same_immune_history`: two worlds, same births, equal genomes.
@@ -369,8 +370,9 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
   - `ImmuneWorld.rounds(gen: int, files: list, gmap: dict, energy: dict, exemplars: Callable[[int, np.random.Generator], list]) -> None`:
     - `exemplars(n, rng)` returns `n` memory items `[sequence: list[int], answer: int]`;
     - `rounds` changes `gmap` genomes and the `energy` values in place.
-  - `ImmuneWorld.organism_fields(genome: dict) -> dict` with the keys `imm_scheme`, `imm_bits`, `imm_tag`, `imm_trapdoor`, `attacked`, `breached`, `detected`, `offered`, `received`, `installed`, `forged_in` and `imm_cost`.
-  - `ImmuneWorld.generation_fields() -> dict` with the keys `b`, `quantum_share`, `attacks`, `breaches`, `detected`, `offers`, `starved`, `competent`, `accepted`, `installs`, `reverts`, `forgeries`, `forgeries_accepted`, `sink`, `imm_costs`, `mean_bits`, `scheme_hist` and `trapdoored`.
+  - `ImmuneWorld.organism_fields(genome: dict) -> dict` with the keys `imm_scheme`, `imm_bits`, `imm_tag`, `imm_trapdoor`, `attacked`, `breached`, `detected`, `offered`, `received`, `installed`, `forged_in`, `forged_installed`, `imm_cost` and `imm_loss`.
+  - `ImmuneWorld.generation_fields() -> dict` with the keys `b`, `quantum_share`, `attacks`, `breaches`, `free_breaches`, `detected`, `offers`, `starved`, `competent`, `accepted`, `installs`, `reverts`, `forgeries`, `forgeries_accepted`, `sink`, `imm_costs`, `mean_bits`, `scheme_hist` and `trapdoored`.
+    - the final review added `forged_installed` (forged cassettes installed, 0 in `sham`), `imm_loss` (the energy breaches took) and `free_breaches` (breaches that took none); Σ `imm_loss` = `sink`, and outside `sham` Σ `forged_installed` = `forgeries_accepted`;
     - `b` is rounded to 4 places;
     - `mean_bits`, `scheme_hist` and `trapdoored` describe the cassettes after the last round;
     - `competent` counts organisms that were competent at least once.
@@ -427,6 +429,7 @@ How the offer step works (spec §4.4–4.5):
    - the attack is quantum with probability `quantum_share(gen)`;
    - the forger succeeds with probability `break_probability(budget, effective_bits(M's cassette, quantum, M trapdoored))`;
    - the offered cassette is hash at `required_bits(budget, gen >= quantum_gen)` with a new tag, which goes into `trapdoors` and the ledger;
+     - since the final review the ledger line is written once the offer's delivery is settled, one line per forgery: `gen`, `round`, `tag`, `recipient`, `impersonated`, `impersonated_scheme`, `impersonated_bits`, `broke` and `accepted` (spec §4.10);
    - on success it is signed with `keys[M].copy()`; on failure with a throwaway `MerkleKey(rng.bytes(32), same bits, ORG_HEIGHT)`. Either way it carries `M`'s certificate;
    - it goes into `c`'s inbox. Count `forgeries` and the recipient's `forged_in`.
 3. **Delivery.** Every offer that arrives adds 1 to the recipient's `received`. Only a competent recipient acts:
@@ -524,7 +527,7 @@ The hooks in `main()`, and nothing else, when `immune` is not None:
   - `test_immune_values_out_of_range_stop_the_run`: `--attack-rate 1.5`, `--breach-loss -0.1`, `--breach-poison 0`, `--attack-double 0`.
   - `test_the_program_offers_exactly_the_arms_the_immune_world_knows`: `world_net.IMMUNE_ARMS == immune_world.ARMS`.
   - `test_an_immune_run_records_what_happened`, with `--gens 2 --K 6 --steps 2 --eras 2 --immune both --attack-rate 1 --kin 0`:
-    - every generation record has the 18 keys of `generation_fields`, and every organism record the 12 of `organism_fields`;
+    - every generation record has the 18 keys of `generation_fields`, and every organism record the 12 of `organism_fields` (19 and 14 since the final review's fields);
     - `config["immune"]["arm"] == "both"` and `config["immune"]["forge_rate"] == 1.0` (it defaults to the attack rate);
     - `config["code"]` names all four files;
     - `net_trapdoors-immune-both.jsonl` exists, and no file under `net_pop-immune-both/` contains the word "trapdoor".
@@ -610,7 +613,7 @@ class ImmuneCoverage(unittest.TestCase):
     - `logs[arm]` holds one generation log per seed;
     - it returns `{"M1".."M5": {"value": ..., "pass": bool}}`, with the thresholds of spec §5.5;
     - it reads `breaches` and `attacks` **only** from `logs["vertical"]`;
-  - `cu_for(median_gain: float, share: float, fixed_bits: int = 40) -> float`: `share * median_gain / sig_bytes("hash", fixed_bits)`;
+  - `cu_for(median_gain: float, share: float, fixed_bits: int = 44) -> float`: `share * median_gain / sig_bytes("hash", fixed_bits)`;
   - `projection_hours(seconds: list[float], runs: int = 140, workers: int = 8) -> float`.
 
 Command line:
@@ -632,7 +635,7 @@ Command line:
   - `test_breach_rate_is_none_without_a_quantum_window` (Review Focus 5): `quantum_gen=99`.
   - `test_criteria_never_read_the_breaches_of_both_or_fixed`: change every `breaches` and `attacks` in `both` and `fixed`, and `criteria` returns the same dict.
   - `test_each_criterion_passes_and_fails_at_its_threshold`: M1 at 0.2 and 0.8 inclusive, and with two seeds extinct; M2 at 80%; M3 at 25%; M4 at 5% and 95%; M5 with one seed extinct.
-  - `test_the_upkeep_rule`: `cu_for(80, 0.25) == 0.25 * 80 / 82`.
+  - `test_the_upkeep_rule`: `cu_for(80, 0.25) == 0.25 * 80 / 96` (`sig_bytes("hash", 44)` = 96).
   - `test_the_projection`: 300 s a run gives `300 * 140 / 8 / 3600` = 1.458 h.
   - `test_the_pilot_refuses_values_fixed_in_advance`: `check --immune-upkeep 0.05 --forge-rate 0.5` exits 2 before anything runs.
 - [ ] **Step 2: Run them to see them fail.** Run `python3 -m unittest discover -s tests -p "test_pilot4.py" -v`. Expected: an error, the script is missing.
@@ -643,7 +646,7 @@ Command line:
 ## After the last task
 
 - [ ] Run the whole suite: `python3 -m unittest discover -s tests -v`. Expected: every test OK. The archive tests behave as on master.
-- [ ] Run a timing smoke test of the real world for one seed and one arm: `python3 world_net.py --gens 3 --K 12 --steps 800 --eras 3 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score --immune both --out runs/smoke`. Note the seconds per generation, against 8–12 s without the immune system. The notary's keys should add well under a second.
+- [ ] Run a timing smoke test of the real world for one seed and one arm: `python3 world_net.py --gens 3 --K 12 --steps 800 --eras 3 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score --immune both --seed 101 --out runs/smoke` (a pilot seed: no study seed, 7–26, runs before `docs/EVOLVE4.md` is committed). Note the seconds per generation, against 8–12 s without the immune system. The notary's keys should add well under a second.
 
 What comes next is not part of this plan. It is a study step taken with the user:
 1. Run the pilot (`gain`, then `check` until M1–M5 pass, or the user is told).

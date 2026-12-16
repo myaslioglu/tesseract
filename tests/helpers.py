@@ -38,8 +38,13 @@ def own_folder(folder, *programs):
 
 
 def neural_run(args, folder):
-    """One run of world_net.py in a folder of its own: its generation records and its organism records."""
-    folder = own_folder(folder, "pill.py", "world_net.py")
+    """One run of world_net.py in a folder of its own: its generation records and its organism records.
+
+    The folder holds pill.py and world_net.py, all a run needs, as the
+    reproduction notes say; an --immune run also gets the two modules it imports.
+    """
+    immune = ("immune.py", "immune_world.py") if "--immune" in args else ()
+    folder = own_folder(folder, "pill.py", "world_net.py", *immune)
     done = run(folder / "world_net.py", args, cwd=folder)
     if done.returncode != 0:
         raise AssertionError("world_net.py %s failed:\n%s" % (" ".join(args), done.stderr[-2000:]))

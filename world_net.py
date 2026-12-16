@@ -34,6 +34,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import random
 import re
 import shutil
@@ -75,6 +76,23 @@ RANKS = {"energy": lambda r: (-r["energy"], -r["acc"]),
          "gain": lambda r: (-r["gain"], -r["energy"]),
          "score": lambda r: (-r["pts"], -r["energy"]),
          "exact": lambda r: (-r["exact"], -r["energy"])}
+IMMUNE_ARMS = ("none", "vertical", "horizontal", "both", "sham", "fixed", "peace")   # --immune: immune_world.ARMS
+# --immune's parameters, each refused without it: the flag, the immune_world.ImmuneParams field it sets, its type
+# and what it is. A flag not given leaves its field at the default, the value fixed a priori (spec §5.5).
+IMMUNE_FLAGS = (
+    ("--attack-rate", "attack_rate", float, "the chance that an organism is attacked in a round (0.3)"),
+    ("--attack-rounds", "rounds", int, "attack rounds a generation, 3 to 16 (3)"),
+    ("--attack-b0", "b0", float, "the attacker's budget in bits at generation 0 (8)"),
+    ("--attack-double", "double_every", float, "the attacker's budget doubles every so many generations (3)"),
+    ("--quantum-gen", "quantum_gen", int, "the first generation of the quantum era (15)"),
+    ("--quantum-ramp", "quantum_ramp", int, "generations over which quantum attacks take over; 0 is a cliff (0)"),
+    ("--forge-rate", "forge_rate", float, "the chance of a forged offer to an organism open to one (the attack rate)"),
+    ("--breach-loss", "breach_loss", float, "the share of its energy a breach takes (0.2)"),
+    ("--breach-poison", "breach_poison", int, "wrong-labelled exemplars a breach slips into memory (2)"),
+    ("--immune-upkeep", "upkeep", float, "energy per byte of a cassette's signature, each life (0.05)"),
+    ("--immune-offer", "offer_cost", int, "what a donor pays for an offer (1)"),
+    ("--bits-mu", "bits_mu", float, "the chance at birth that a cassette's bits move (0.2)"),
+    ("--scheme-mu", "scheme_mu", float, "the chance at birth that a cassette's scheme changes (0.05)"))
 
 SEED = {
     "id": "n000-root",
@@ -197,6 +215,15 @@ def task(text, n, rng, hops):
     return make_task(text, n, rng)
 
 
+def exemplars_for(text, hops):
+    """With --immune: what a breach slips into a memory, before the immune world makes each answer wrong.
+
+    `n` items [sequence, answer] of this generation's task, drawn from `r`,
+    the generator the immune world passes, which is always its own.
+    """
+    return lambda n, r: [[x.tolist(), int(y)] for x, y in zip(*task(text, n, r, hops)[:2])]
+
+
 def seqlen_for(hops):
     return pill.HOPLEN if hops else pill.SEQLEN
 
@@ -287,7 +314,7 @@ def brain_distance(pa, pb):
     return diff / (0.5 * (na + nb) + 1e-12)
 
 
-def write_child(parent, energy, outdir, rng, mutant=True):
+def write_child(parent, energy, outdir, rng, mutant=True, immune=None, gen=0):
     child = {k: (v if not isinstance(v, list) else list(v)) for k, v in parent.items()}
     if mutant:
         child = mutate(child, rng)
@@ -300,6 +327,8 @@ def write_child(parent, energy, outdir, rng, mutant=True):
         if not path.exists():
             break
     child["lineage"] = (parent["lineage"] + [child["id"]])[-24:]
+    if immune is not None:     # --immune: a cassette, key and seal of its own, from generation `gen`'s notary
+        immune.bear(parent, child, gen)
     path.write_text(json.dumps(child), encoding="utf-8")
     return child["id"]
 
@@ -337,17 +366,19 @@ def grown(g, rng):
 
 
 # ---------------------------------------------------------------- provenance
-def code_version():
+def code_version(names=("pill.py", "world_net.py")):
     """Which code a run was made with, for its config file.
 
-    git's own hash of the two files that decide a run (what `git hash-object`
-    prints, so it can be checked against any commit); the commit of the
-    checkout this program sits in, if that commit holds the two files (None
-    outside git, and in someone else's repository); and whether the files are
-    the commit's own: False means the run was made with uncommitted changes.
+    git's own hash of each of the files that decide a run, `names`: the two
+    programs, and with --immune the two modules it imports as well (what `git
+    hash-object` prints, so it can be checked against any commit); the commit
+    of the checkout this program sits in, if that commit holds those files
+    (None outside git, and in someone else's repository); and whether the
+    files are the commit's own: False means the run was made with uncommitted
+    changes.
     """
     code = {}
-    for name in ("pill.py", "world_net.py"):
+    for name in names:
         data = (ROOT / name).read_bytes()
         code[name] = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
@@ -481,8 +512,35 @@ def options():
     p.add_argument("--out", type=Path, default=ROOT, metavar="DIR",
                    help="the folder the run writes into (default: this program's own); "
                         "with a folder each, several runs can go at once")
+    p.add_argument("--immune", choices=IMMUNE_ARMS, default=None,
+                   help="evolve-4: every genome carries a signed defence cassette, under an attacker whose budget "
+                        "grows; the arm decides whether a child inherits its parent's cassette and whether "
+                        "cassettes pass between organisms (peace: no attacker). Not with --control")
+    for flag, field, kind, meaning in IMMUNE_FLAGS:
+        p.add_argument(flag, dest=field, type=kind, default=None, help="with --immune: " + meaning)
     pill.refuse_repeats(p, sys.argv[1:])
-    return p.parse_args()
+    opt = p.parse_args()
+    given = [(flag, getattr(opt, field)) for flag, field, _, _ in IMMUNE_FLAGS if getattr(opt, field) is not None]
+    if given and opt.immune is None:
+        p.error("%s needs --immune" % given[0][0])
+    if opt.immune is not None and opt.control:
+        p.error("--immune runs in the evolving world, not with --control %s" % opt.control)
+    # what each value may be. Every one is finite: inf would reach the config as Infinity, or crash the run. More
+    # than 16 rounds would spend an organism key: it has 16 leaves, and a resister signs one offer a round with it
+    for flag, value in given:
+        if not math.isfinite(value):
+            p.error("%s takes a finite value, not %s" % (flag, value))
+    for flags, ok, rule in ((("--attack-rate", "--forge-rate", "--breach-loss", "--bits-mu", "--scheme-mu"),
+                             lambda v: 0 <= v <= 1, "a value from 0 to 1"),
+                            (("--attack-rounds",), lambda v: 3 <= v <= 16, "3 to 16"),
+                            (("--breach-poison",), lambda v: v >= 1, "1 or more"),
+                            (("--attack-b0", "--attack-double"), lambda v: v > 0, "a value above 0"),
+                            (("--quantum-gen", "--quantum-ramp", "--immune-upkeep", "--immune-offer"),
+                             lambda v: v >= 0, "0 or more")):
+        for flag, value in given:
+            if flag in flags and not ok(value):
+                p.error("%s takes %s, not %s" % (flag, rule, value))
+    return opt
 
 
 def main():
@@ -490,6 +548,7 @@ def main():
     opt = options()
     gens, K, steps, seed, control = opt.gens, opt.K, opt.steps, opt.seed, opt.control
     eras, layers0, pop0 = opt.eras, opt.layers, 10
+    arm, immune = opt.immune, None      # --immune: the arm, and the immune world, built once vocab is known
     KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS = opt.kin, opt.foreign, opt.arch_mu, opt.max_layers
     MOMENTUM, RANK, QUESTIONS = opt.momentum, opt.rank, opt.questions
     text = None
@@ -500,6 +559,8 @@ def main():
             print("task letters: %s" % "".join(letter_stream(text)[0]))
 
     tag = "-" + control if control else ""
+    if arm is not None:                 # never with --control: options() refuses it
+        tag = "-immune-" + arm
     out = opt.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     POP, DEAD = out / ("net_pop" + tag), out / ("net_dead" + tag)
@@ -519,14 +580,22 @@ def main():
     cur = POP / "gen000"
     cur.mkdir(parents=True)
     vocab = pill.HOPVOCAB if eras else pill.VOCAB
+    if arm is not None:                 # imported only here: a run without --immune needs pill.py and this file alone
+        from immune_world import ImmuneParams, ImmuneWorld
+        given = {field: getattr(opt, field) for _, field, _, _ in IMMUNE_FLAGS if getattr(opt, field) is not None}
+        immune = ImmuneWorld(ImmuneParams(arm, gens=gens, K=K, **given), seed, vocab, kin,
+                             out / ("net_trapdoors%s.jsonl" % tag))   # the runner's ledger, never in the population
+        immune.begin(0)
     root = dict(SEED)
     if layers0:
         root["arch"] = dict(SEED["arch"], layers=layers0)
     root["weights"] = encode_weights(
         pill.init_params(root["arch"], rng, vocab, seqlen_for(1 if eras else 0)))
+    if immune is not None:
+        immune.found(root)
     (cur / "n000-root.json").write_text(json.dumps(root), encoding="utf-8")
     for _ in range(pop0 - 1):
-        write_child(root, 12, cur, rng)
+        write_child(root, 12, cur, rng, immune=immune, gen=0)
     print("primordial soup: %d brains, the founder has %d layers%s%s"
           % (pop0, root["arch"]["layers"],
              " | control arm: %s" % control if control else "",
@@ -539,7 +608,9 @@ def main():
         "questions": QUESTIONS,
         "founder_layers": root["arch"]["layers"], "kin": KIN_DEPTH, "foreign": FOREIGN,
         "net": text is not None, **({"patience": opt.patience} if control == "grow" else {}),
-        "code": code_version(),
+        **({"immune": immune.config()} if immune is not None else {}),
+        "code": code_version() if immune is None else code_version(
+            ("pill.py", "world_net.py", "immune.py", "immune_world.py")),
         "python": "%d.%d.%d" % sys.version_info[:3], "numpy": np.__version__,
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1), encoding="utf-8")
     hist, log = [], open(LOG, "w", encoding="utf-8")
@@ -553,6 +624,8 @@ def main():
         if not files:
             print("EXTINCTION at gen %d" % gen)
             break
+        if immune is not None:
+            immune.begin(gen)
 
         # predation: steal a foreign brain
         gmap = {f: json.loads(f.read_text(encoding="utf-8")) for f in files}
@@ -583,12 +656,20 @@ def main():
             brains[f] = brains[victim]
             hunted.add(f)
             hunts += 1
+        if immune is not None:              # a hunter's brain is not the one it was sealed with; then the rounds
+            for f in sorted(hunted):
+                immune.reseal(gmap[f])
+            immune.rounds(gen, files, gmap, energy, exemplars_for(text, hops))
 
         rows = []
         for f in files:
             g = gmap[f]
             g, acc, ret, by_hop = live(g, rng, text, steps, vocab, hops)
             gmap[f] = g
+            imm_cost = 0
+            if immune is not None:          # a life changes brain and memory: sealed again, and its cassette paid
+                immune.reseal(g)
+                imm_cost = immune.upkeep(g)
             fert = fertility(g["cr"], g["ci"], maxiter)
             pts = round(acc * 24) + round(ret * 4)
             exact = acc * 24 + ret * 4          # the same points before rounding (--rank exact)
@@ -598,7 +679,7 @@ def main():
             gain = max(0.0, pts * fert * (g["eff"] ** EFF_EXP))
             cost = UPKEEP * (g["eff"] ** 2)
             rows.append({"file": f, "g": g, "acc": acc, "ret": ret, "by_hop": by_hop,
-                         "energy": energy[f] + round(gain) - round(cost),
+                         "energy": energy[f] + round(gain) - round(cost) - imm_cost,
                          "inherited": energy[f], "fert": fert, "gain": round(gain) - round(cost),
                          "pts": pts, "exact": exact})
 
@@ -623,7 +704,8 @@ def main():
                 "acc_by_hop": [round(a, 3) for a in r["by_hop"]], "ret": round(r["ret"], 3),
                 "energy": r["energy"], "inherited": r["inherited"], "fert": r["fert"],
                 "gain": r["gain"], "pts": r["pts"], "eff": g["eff"], "brood": g["brood"], "diet": g["diet"],
-                "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors)}) + "\n")
+                "hunter": r["file"] in hunted, "survived": any(r is x for x in survivors),
+                **(immune.organism_fields(g) if immune is not None else {})}) + "\n")
         orgs.flush()
         for r in [x for x in rows if x not in survivors]:
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
@@ -639,7 +721,7 @@ def main():
                 grew += 1
             for _ in range(kids):
                 write_child(parent, max(2, r["energy"] // (1 + kids)), nxt, rng,
-                            mutant=control not in ("train", "grow"))
+                            mutant=control not in ("train", "grow"), immune=immune, gen=gen)
                 born += 1
             shutil.move(str(r["file"]), str(DEAD / f"{gen:03d}-{r['file'].name}"))
 
@@ -665,16 +747,21 @@ def main():
                "fittest_arch": fittest["g"]["arch"]}
         if control == "grow":
             rec["grew"] = grew                      # layers added after this life
+        if immune is not None:
+            rec.update(arm="immune-" + arm, **immune.generation_fields())
         hist.append(rec)
         log.write(json.dumps(rec) + "\n")
         log.flush()
         depth = ("by hop " + " ".join("%.2f" % a for a in by_hop) + " | ") if hops else ""
         print("gen %02d%s pop %2d surv %2d born %2d hunt %d (kin %d clone %d) | "
-              "acc top %.2f fittest %.2f mean %.2f | %slayers %.1f %s | eff %.2f"
+              "acc top %.2f fittest %.2f mean %.2f | %slayers %.1f %s | eff %.2f%s"
               % (gen, " h%d" % hops if hops else "", rec["pop"], rec["surv"], born, hunts,
                  refused_kin, refused_clone, rec["top_acc"], rec["fittest_acc"], rec["mean_acc"],
                  depth, rec["mean_layers"],
-                 " ".join("%dx%d" % (n, L) for L, n in layer_hist.items()), rec["mean_eff"]))
+                 " ".join("%dx%d" % (n, L) for L, n in layer_hist.items()), rec["mean_eff"],
+                 " | att %d br %d inst %d forg %d/%d" % (rec["attacks"], rec["breaches"], rec["installs"],
+                                                        rec["forgeries_accepted"], rec["forgeries"])
+                 if immune is not None else ""))
         cur = nxt
 
     log.close()
@@ -690,7 +777,8 @@ def main():
         fh.write("# HCS net world — evolving attention, generation by generation\n\n")
         fh.write("arm: **%s**, seed %d, kin depth %d, foreign distance %.2f, "
                  "architecture mutation %.2f, max layers %d, momentum %.2f, survival ranks %s%s\n\n"
-                 % (control or "evolve", seed, KIN_DEPTH, FOREIGN, ARCH_MU, MAX_LAYERS, MOMENTUM, RANK,
+                 % ("immune-" + arm if immune is not None else control or "evolve", seed, KIN_DEPTH, FOREIGN,
+                    ARCH_MU, MAX_LAYERS, MOMENTUM, RANK,
                     ", eras of %s generations" % "/".join(map(str, eras)) if eras else ""))
         hop_cols = "".join(" acc@%dhop |" % (k + 1) for k in range(MAX_HOPS)) if eras else ""
         fh.write("| gen | hops | pop | surv | born | hunts | refused kin/clone | top acc | fittest acc |"
@@ -703,6 +791,14 @@ def main():
                 h["refused_kin"], h["refused_clone"], h["top_acc"], h["fittest_acc"],
                 h["mean_acc"], hop_vals, h["mean_ret"], h["mean_layers"], h["max_layers"],
                 h["mean_eff"]))
+        if immune is not None:
+            fh.write("\n## Immune\n\n| gen | b | quantum | attacks | breaches | installs | forged accepted/all |"
+                     " mean bits | schemes |\n" + "|---" * 9 + "|\n")
+            for h in hist:
+                fh.write("| %s | %.2f | %.2f | %d | %d | %d | %d/%d | %.2f | %s |\n" % (
+                    h["gen"], h["b"], h["quantum_share"], h["attacks"], h["breaches"], h["installs"],
+                    h["forgeries_accepted"], h["forgeries"], h["mean_bits"],
+                    ", ".join("%s %d" % (s, n) for s, n in h["scheme_hist"].items() if n)))
     return 0
 
 

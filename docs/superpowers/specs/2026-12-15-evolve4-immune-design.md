@@ -2,8 +2,9 @@
 
 Design document, 2026-12-15. Branch `evolve-4`, built on master (f4bda1e).
 Status: approved by the user on 2026-12-15, after one revision that followed
-an independent builder check. Nothing is built, and no pilot or study run
-exists.
+an independent builder check. Built on branch `evolve-4-immune`, where
+rulings R7, R8, R10 and R11 revised it in place (each is marked where it
+applies). Not yet run: no pilot or study run exists.
 
 Every decision below is marked by who made it: **[user]**, **[our call]** (made
 by the designers, open to the user's veto), or **[builder]** (left open on
@@ -173,8 +174,13 @@ any era:        k_eff = 0      for none, and for a trapdoored tag (4.5)
 ```
 
 So a cassette holds with margin `m` when `k ≥ b(t) + m` before the quantum
-era and, hash-based only, `k ≥ 2·b(t) + m` after it. The required length grows
-by 1/N bit per generation before and 2/N after. **[our call]**
+era and, hash-based only, `k ≥ 2·(b(t) + m)` after it: Grover halves the margin
+as well as the bits, so the margin is doubled with them. Either way a cassette
+at the required length breaks with probability at most `2^−m` per attack. The
+required length grows by 1/N bit per generation before and 2/N after.
+**[our call]** (Revised during implementation, ruling R7. The first version read
+`2·b(t) + m`, which put the quantum-era break probability between 1/16 and 1/4
+and broke the bound that 5.5 fixes for `m = 4`.)
 
 The formula is closed-form; no real search runs. A unit test brute-forces a
 truncated hash at 8–16 bits to check the formula against a real attack.
@@ -227,7 +233,7 @@ decide the sign of the primary contrast, so it is fixed here and never tuned.
 **[our call]**
 
 - The offer declares `hash` at exactly what a careful defender wants now:
-  `b(t) + m` bits before `T_Q`, `2·b(t) + m` from `T_Q` on, rounded up to the
+  `b(t) + m` bits before `T_Q`, `2·(b(t) + m)` from `T_Q` on, rounded up to the
   4-bit step. Its holder pays that upkeep. **[our call]**
 - Its `tag` is entered in the runner's trapdoor ledger (a file outside the
   population directory; organisms cannot read it). A trapdoored cassette has
@@ -247,6 +253,10 @@ A trapdoored cassette is inherited like any other. Honest donors never spread
 it, because its holder cannot resist an attack; a holder that is attacked is
 breached, becomes competent and can replace it. In `sham` every payload,
 forged ones included, is ignored.
+
+(Ruling R10: a trapdoor is a property of the tag. A cassette inherited
+unchanged keeps its tag and its trapdoor; a mutated one has a new tag, so it
+is a new design and carries none.)
 
 ### 4.6 Trust chain and keys
 
@@ -285,7 +295,7 @@ signature sizes) and code that can be lifted out as a gatekeeper. **[our call]**
   `classical` it is a modelled figure, `bits / 2` (linear), not a measurement.
   `none` costs 0. Charged where upkeep is charged (`world_net.py:599`), never
   at birth.
-- **`c_u` by rule**: the `fixed` arm's cassette (40 bits, 5.1) costs 25% of
+- **`c_u` by rule**: the `fixed` arm's cassette (44 bits, 5.1) costs 25% of
   the median gain of a life in the pilot's `peace` runs. If `fixed` then dies
   out in any pilot seed, step to 20, 15, 10% and take the first that holds.
 - **`c_d` = 1**, the smallest cost that survives rounding. **`c_r`** = one
@@ -308,24 +318,44 @@ blurs the primary comparison. The formula keeps the slot (`w = 1`); a
 | flag | meaning |
 |---|---|
 | `--immune ARM` | `none`, `vertical`, `horizontal`, `both`, `sham`, `fixed`, `peace`; absent = master |
-| `--attack-rate a`, `--attack-rounds R` (3; fewer is refused) | cracker |
+| `--attack-rate a`, `--attack-rounds R` (3; it runs from 3 to 16: fewer is refused, and more would spend the 16 leaves of an organism key, which signs one offer a round; ruling R8) | cracker |
 | `--attack-b0 b0`, `--attack-double N` | budget and its doubling time |
 | `--quantum-gen T_Q`, `--quantum-ramp r` | the quantum era |
 | `--forge-rate f` | forger |
 | `--breach-loss λ`, `--breach-poison m_p` | what a breach does |
-| `--immune-upkeep c_u`, `--immune-offer c_d`, `--immune-install c_r` | costs |
+| `--immune-upkeep c_u`, `--immune-offer c_d` | costs; `c_r` is set by rule (4.7), so it has no flag |
+| `--bits-mu`, `--scheme-mu` | the cassette's mutation rates (4.1), which the pilot tunes |
 
 Names are **[our call]**; the builder may adjust them but must keep one
 switch per arm and reject parameter flags given without `--immune`.
 
 ### 4.10 Logging (only with `--immune`)
 
-Per organism: `imm_scheme`, `imm_bits`, `imm_tag`, `attacked`, `breached`,
-`detected`, `offered`, `received`, `installed`, `forged_in`, `imm_cost`.
+Per organism: `imm_scheme`, `imm_bits`, `imm_tag`, `imm_trapdoor`,
+`attacked`, `breached`, `detected`, `offered`, `received`, `installed`,
+`forged_in`, `forged_installed`, `imm_cost`, `imm_loss`. `forged_installed`
+counts the forged cassettes it installed (0 in `sham`, where nothing is
+installed); `imm_loss` is the energy its breaches took.
 
-Per generation: `b`, `quantum_share`, `attacks`, `breaches`, `offers`,
-`competent`, `installs`, `reverts`, `starved`, `forgeries`,
-`forgeries_accepted`, `sink`, `mean_bits`, `scheme_hist`, `trapdoored`.
+Per generation: `b`, `quantum_share`, `attacks`, `breaches`,
+`free_breaches`, `detected`, `offers`, `starved`, `competent`, `accepted`,
+`installs`, `reverts`, `forgeries`, `forgeries_accepted`, `sink`,
+`imm_costs`, `mean_bits`, `scheme_hist`, `trapdoored`. `free_breaches`
+counts the breaches that took no energy. Σ `imm_loss` = `sink`, and outside
+`sham` Σ `forged_installed` = `forgeries_accepted`.
+
+The trapdoor ledger, outside the population directory, holds one JSON line
+for each forged offer, written once its delivery is settled: `gen`, `round`,
+`tag`, `recipient`, `impersonated`, `impersonated_scheme`,
+`impersonated_bits` (the impersonated member's cassette at that moment),
+`broke` (the forger broke that member's key, so the signature is valid) and
+`accepted` (installed, or paid for in `sham`). 5.3's "forgeries accepted
+before and after `T_Q` by scheme" is read from it.
+
+(Added in building: `imm_trapdoor`, `detected`, `accepted` and `imm_costs` by
+the plan; `forged_installed`, `imm_loss`, `free_breaches` and the ledger's
+fields by the final review, so that 5.3's analysis and a breach's cost can be
+read without changing the code after pre-registration.)
 
 The config file records every immune parameter; `code_version()` also records
 `immune.py`.
@@ -367,14 +397,15 @@ after the pilot and before the first study run, as `RANKING_STUDY.md` was.
 
 **The fixed arm.** **[our call]** Every organism is born hash-based with the
 bits that resist the *last* generation's quantum attacker,
-`k = 2·b(G−1) + m`, rounded up: 40 bits. It never changes. The cost rule of
+`k = 2·(b(G−1) + m)`, rounded up: 44 bits. It never changes. The cost rule of
 4.7 exists so that this arm can afford itself; if it starved, it would score
 as fully breached and secondary test 4 would mean nothing. This is the strongest fixed competitor,
 the analogue of evolve-3's brain born with the right depth. A cassette sized
 only for `T_Q` would fall by construction as `B` grows and prove nothing. What
 the arm can show: whether adapting just in time is cheaper than paying for the
 final defence from the start. What it cannot show: that adaptation is *safer*;
-the fixed arm is safe by design, and it knows the horizon, which no real
+the fixed arm is safe by design (at most 1/16 per attack; 0.05 at the last
+generation), and it knows the horizon, which no real
 defender does.
 
 **A warning about `none` and `horizontal`.** Without inheritance a defence
@@ -431,8 +462,11 @@ used to explore, but every value is confirmed at full steps.
 
 **[our call] The pilot is blind.** It never computes or looks at
 `both − vertical` or any other tested difference. Its script prints only the
-criteria below; the breach rate of no arm but `vertical` is computed. Its
-report names the rule or criterion that fixed each value.
+criteria below; the breach rate of no arm but `vertical` is computed. Beside
+them it prints, for `vertical` alone, what a breach cost (the mean energy a
+breach took, and the share of breaches that took at least 1): a diagnostic,
+not a criterion. Its report names the rule or criterion that fixed each
+value.
 
 **Fixed a priori, not touched by the pilot:** `R = 3`, `f = a`, `m_p = 2`,
 margin `m = 4` (break probability at most 1/16 per attack), `b0 = 8`, `N = 3`,
@@ -445,8 +479,11 @@ mutation rates and the ramp `r` (M1, then M2 and M4).
 
 - **M1** `vertical`: mean breach rate between 0.2 and 0.8; at most one seed
   extinct.
-- **M2** `both`: at least one competent organism and at least one install in
-  80% or more of the generations.
+- **M2** `both`: at least one competent organism and at least one honest
+  install, one that was not forged (`installs − forgeries_accepted`), in 80%
+  or more of the generations. (Ruling R11: M2 asks whether the channel
+  carries the cure; forged uptake is M4's business. The pilot prints the
+  honest-install count beside it.)
 - **M3** `both`: starved offers below 25% of offers. If it fails, the non-kin
   rule is reported as unworkable and the user decides; it is not quietly
   dropped.

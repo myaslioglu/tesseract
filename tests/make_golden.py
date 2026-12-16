@@ -10,15 +10,22 @@ record per organism per generation) into tests/golden/.
 Nine of the records kept there were made with the code of version 2.0.0,
 before any change the tests guard; grow and line were recorded when those two
 controls were added, exact and floor (--rank exact with --questions, and
---control floor) when those were. They hold the neural world to its word: the same flags
-and seed give the same organisms, generation by generation. Run this again
-only when a change to what a seed produces is intended, and say so in the
-commit. Otherwise a difference is a bug in the change, not in the record.
+--control floor) when those were, and the imm-* records, one for each arm of
+--immune, when evolve-4's immune system was added. They hold the neural world
+to its word: the same flags and seed give the same organisms, generation by
+generation. Run this again only when a change to what a seed produces is
+intended, and say so in the commit. Otherwise a difference is a bug in the
+change, not in the record. One is not: on a machine whose exp() rounds
+differently from the one that made a record (see helpers.same), a few learning
+rates come out different in their last bit. Keep the record as it was.
 
 The runs are small so the test is quick, and chosen to cover the code: each
 survival rule, every control, eras, growth and loss of layers and width, a
-brain that learns, hunts (hunt), and refusals of kin (score) and of clones
-(clone).
+brain that learns, hunts (hunt), refusals of kin (score) and of clones
+(clone), and every event of the immune world: breaches and the self-check that
+finds them, offers made and starved, cassettes installed and reverted,
+forgeries taken and refused, and trapdoored cassettes (ImmuneCoverage in
+tests/test_golden.py checks that each happens).
 """
 import json
 import os
