@@ -254,9 +254,14 @@ it, because its holder cannot resist an attack; a holder that is attacked is
 breached, becomes competent and can replace it. In `sham` every payload,
 forged ones included, is ignored.
 
-(Ruling R10: a trapdoor is a property of the tag. A cassette inherited
-unchanged keeps its tag and its trapdoor; a mutated one has a new tag, so it
-is a new design and carries none.)
+**[user]** A trapdoor survives mutation, as a backdoor survives a new
+release: a cassette inherited unchanged keeps its tag and its trapdoor, and a
+mutant's new tag is entered among the trapdoors too. (Ruling R10 had made a
+mutant clean, as a new design; the user reversed it on 2026-12-16, knowing
+that in `both` a population whose every member is trapdoored can then stay
+breached, with every forgery accepted: a poisoned-channel collapse is a
+possible outcome, not a defect. The ledger keeps forgeries only; a trapdoor's
+descent shows in `imm_trapdoor`.)
 
 ### 4.6 Trust chain and keys
 

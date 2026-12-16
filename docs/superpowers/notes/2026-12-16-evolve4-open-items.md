@@ -10,9 +10,7 @@ These rulings were made during the build. Each one is recorded in the spec, and 
   - Under `2·b + m`, a cassette at the required length broke with probability between 1/16 and 1/4 in the quantum era, which breaks the design's own a-priori bound of 1/16 for m = 4.
   - The fixed arm is therefore 44 bits.
   - To reverse it: change one formula in `immune.required_bits`, three expected values, and regenerate the imm-* goldens.
-- **R10: a trapdoor is a property of the tag.** A mutated cassette is a new design and carries none.
-  - The plan had a trapdoor follow its cassette through mutation. In `both` that made the trapdoored state absorbing: in a toy run, 12 of 12 organisms were trapdoored and the breach rate was 1 to the end.
-  - Reversing it means restoring one rule and its tests.
+- **R10: decided by the user on 2026-12-16 — a trapdoor survives mutation** (R10 had made a mutant clean). Expect that in `both` a population whose every member is trapdoored can stay breached, with every forgery accepted (a toy run: 12 of 12 trapdoored, breach rate 1 to the end). This is a possible outcome of the study, not a defect; the pilot's M4 shows whether the forger is all-powerful in the study's world.
 - **R11: the pilot's M2 counts honest installs** (`installs − forgeries_accepted`). Without this, forged installs alone could pass M2.
 - **I3: a breach can cost nothing.** A breach takes `round(λ · max(energy, 0))`, which is 0 at low energy.
   - The model is unchanged.

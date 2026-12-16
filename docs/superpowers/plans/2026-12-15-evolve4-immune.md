@@ -309,7 +309,7 @@ class Model(unittest.TestCase):
         - if `u[1] < scheme_mu`, the scheme becomes `rng.choice(<the other two>)`;
         - any change draws a new tag;
       - a trapdoored source passes its trapdoor to the mutated tag: add the tag to `trapdoors` and append `{"gen", "tag", "from"}` to the ledger;
-        - **Superseded by ruling R10** (final review): a trapdoor is a property of the tag (spec §4.1, §4.3), so a mutated cassette, under its new tag, carries none and nothing enters the ledger; only a cassette inherited unchanged keeps its trapdoor;
+        - Ruling R10 (final review) made a mutant clean; the user reversed it on 2026-12-16, so the trapdoor follows its cassette through mutation again. Since the final-review fixes the ledger keeps forgeries only, so the mutant's tag is entered among the `trapdoors` and nothing is written to the ledger;
       - the child gets a fresh key, `MerkleKey(rng.bytes(32), max(bits, 8), ORG_HEIGHT)`, kept in `keys[child["id"]]`, a birth certificate from notary `gen`, and a seal;
       - it sets a **new** dict, `child["immune"] = {scheme, bits, tag, pub (hex), cert, seal}`, and never mutates `parent["immune"]`.
     - `reseal(genome: dict) -> None`: renews the seal and remembers the memory as sealed (used in Task 5).
@@ -345,7 +345,7 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
   - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 44.
   - `test_bits_stay_between_zero_and_sixty_four`: 200 births from a parent at 0 and from one at 64.
   - `test_siblings_never_share_an_immune_record`: two `bear(parent, shallow_child(parent, i), 0)`. The children's `immune` dicts are distinct objects, and the parent's dict is unchanged.
-  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line. (Ruling R10 replaced it with `test_a_trapdoor_is_inherited_with_an_unmutated_cassette` and `test_a_mutated_cassette_is_a_new_design_without_a_trapdoor`.)
+  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line. (It is back, after the user reversed ruling R10, beside `test_a_trapdoor_is_inherited_with_an_unmutated_cassette`; the ledger now stays empty, since it keeps forgeries only.)
   - `test_a_child_is_certified_and_sealed`: `seal_holds` holds; `cert["cassette"]` equals the child's cassette; the certificate verifies through `offer_valid` on an offer the child signs.
   - `test_no_private_key_reaches_a_genome`: `set(child["immune"]) == {"scheme", "bits", "tag", "pub", "cert", "seal"}`, and the 16-byte secret part of the key seed is not in `json.dumps(child)`. Capture the seed by wrapping `w.rng.bytes`.
   - `test_the_same_seed_gives_the_same_immune_history`: two worlds, same births, equal genomes.
