@@ -304,6 +304,49 @@ class Statistics(unittest.TestCase):
         self.assertEqual(make.holm([0.0] * 6), [0.0] * 6)
 
 
+# ---------------------------------------------------------------- output 7, the forgeries
+def forged(scheme, trapdoored, broke, accepted, gen=20):
+    """A ledger line with what output 7 reads."""
+    return {"gen": gen, "round": 0, "tag": "0" * 16, "recipient": "a", "impersonated": "b",
+            "impersonated_scheme": scheme, "impersonated_bits": 44, "impersonated_trapdoored": trapdoored,
+            "broke": broke, "accepted": accepted}
+
+
+class Forgeries(unittest.TestCase):
+    LINES = ([forged("hash", True, True, True)] * 3 + [forged("hash", True, True, False)] * 2      # the trapdoor
+             + [forged("hash", False, True, True)] + [forged("hash", False, False, False)] * 4   # hash's own bits
+             + [forged("classical", False, True, True)] * 5 + [forged("classical", True, True, False)]
+             + [forged("none", False, True, False)] * 2
+             + [forged("classical", False, False, True)])                                         # though not broken
+
+    def test_the_forgeries_are_counted_in_a_table_of_scheme_by_trapdoored_with_its_margins(self):
+        """Each cell: forged offers, keys broken, accepted, accepted though not broken. A forgery in the name of a
+        trapdoored hash member is told apart from one in the name of an untrapdoored one."""
+        table = make.forgeries(self.LINES)
+        self.assertEqual(set(table), {(s, t) for s in ("none", "classical", "hash", "all")
+                                      for t in (False, True, "all")})
+        for cell, counts in {("hash", True): (5, 5, 3, 0), ("hash", False): (5, 1, 1, 0),
+                             ("classical", False): (6, 5, 6, 1), ("classical", True): (1, 1, 0, 0),
+                             ("none", False): (2, 2, 0, 0), ("none", True): (0, 0, 0, 0),
+                             ("hash", "all"): (10, 6, 4, 0), ("classical", "all"): (7, 6, 6, 1),
+                             ("none", "all"): (2, 2, 0, 0), ("all", False): (13, 8, 7, 1),
+                             ("all", True): (6, 6, 3, 0), ("all", "all"): (19, 14, 10, 1)}.items():
+            with self.subTest(cell=cell):
+                self.assertEqual(table[cell], counts)
+        self.assertEqual(make.forgeries([])["all", "all"], (0, 0, 0, 0))
+
+    def test_the_table_is_printed_scheme_by_row_and_trapdoored_by_column(self):
+        rows = {line.split()[0]: [int(n) for n in line.split()[1:]]
+                for line in make.forgery_lines(make.forgeries(self.LINES))
+                if line.split() and line.split()[0] in ("none", "classical", "hash", "all")}
+        self.assertEqual(rows, {"none": [2, 2, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0],
+                                "classical": [6, 5, 6, 1, 1, 1, 0, 0, 7, 6, 6, 1],
+                                "hash": [5, 1, 1, 0, 5, 5, 3, 0, 10, 6, 4, 0],
+                                "all": [13, 8, 7, 1, 6, 6, 3, 0, 19, 14, 10, 1]})
+        head = make.forgery_lines(make.forgeries(self.LINES))[0]
+        self.assertLess(head.index("not trapdoored"), head.index(" trapdoored", head.index("not trapdoored") + 4))
+
+
 # ---------------------------------------------------------------- output 0, the checks
 class Checks(unittest.TestCase):
     @classmethod
@@ -444,6 +487,8 @@ class CommandLine(unittest.TestCase):
         self.assertRegex(first, r"(?i)nothing below is a result")
         self.assertEqual(self.outputs(done.stdout), list(range(0, 14 if CAN_DRAW else 13)), done.stdout[-3000:])
         self.assertIn("skipped", done.stdout.split("\n1. ")[0])          # output 0's checks are not made
+        seven = done.stdout.split("\n7. ")[1].split("\n8. ")[0]
+        self.assertEqual(seven.count("not trapdoored"), 6)              # a table for each channel arm and period
         self.assertFalse((here / "docs" / "img" / "evolve4.png").exists())   # never the study's figure
         if CAN_DRAW:
             self.assertEqual(done.returncode, 0, done.stderr)

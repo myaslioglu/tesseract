@@ -22,7 +22,7 @@ It prints, in this order:
    4  PRIMARY: both against vertical, breach rate; the effect in pooled standard deviations, a bootstrap interval
    5  SECONDARY: the six tests, p and Holm's p
    6  by arm and generation: breach rate, mean_bits, share of hash, share trapdoored, pop
-   7  forgeries from the ledger, by channel arm, before and from T_Q, by impersonated scheme and by
+   7  forgeries from the ledger, by channel arm, before and from T_Q: a table of impersonated scheme by
       impersonated_trapdoored
    8  the poisoned-channel collapse; the last honest install; both's breach rates, collapsed seeds and the others
    9  the channel's volumes and starved share; costs per life by arm; imm_costs and sink per run
@@ -46,8 +46,9 @@ open, this script makes it here, before the data:
     "over generations 15 to 29" are the mean of those means over the generations some seed recorded
   - the bootstrap draws an arm's 10,000 resamples at once, first arm first, from one default_rng(0); its interval is
     numpy's percentiles 2.5 and 97.5 of the differences
-  - the ledger's table is given twice, once by impersonated_scheme and once by impersonated_trapdoored, each with
-    the arm's total; counts are summed over the arm's runs
+  - output 7's table, scheme by impersonated_trapdoored, has its margins as well (each scheme over both, each
+    state over the schemes, and all), the first of which is the plan's split by impersonated_scheme; its counts
+    are summed over the arm's runs
   - the share of generations with an honest install is given for each seed (of its recorded generations from 15 on)
     and pooled over the arm's seeds; channel volumes are summed over the arm's runs; costs per life are means over
     every organism record of the arm; imm_costs and sink per run are summed over a run's generations
@@ -166,6 +167,31 @@ def honest(rec, arm):
     """A generation's honest installs, those not forged (installs − forgeries_accepted, ruling R11); in sham, where
     nothing is installed, its honest offers taken (accepted − forgeries_accepted)."""
     return rec["accepted" if arm == "sham" else "installs"] - rec["forgeries_accepted"]
+
+
+def forgeries(lines):
+    """Output 7's table: ledger lines counted by the impersonated member's scheme and by impersonated_trapdoored,
+    whether its cassette was trapdoored when the forgery was made, with the margins under "all". Each cell, by
+    (scheme, trapdoored): (forged offers, keys broken, accepted, accepted though not broken)."""
+    table = {}
+    for scheme in SCHEMES + ("all",):
+        for flag in (False, True, "all"):
+            part = [ln for ln in lines if scheme in ("all", ln["impersonated_scheme"])
+                    and (flag == "all" or ln["impersonated_trapdoored"] is flag)]
+            table[scheme, flag] = (len(part), sum(ln["broke"] is True for ln in part),
+                                   sum(ln["accepted"] is True for ln in part),
+                                   sum(ln["accepted"] is True and ln["broke"] is not True for ln in part))
+    return table
+
+
+def forgery_lines(table):
+    """forgeries()'s table as printed: a heading, then a row for each scheme and one for all; the columns not
+    trapdoored, trapdoored and all, each cell's four counts side by side."""
+    columns = ((False, "not trapdoored"), (True, "trapdoored"), ("all", "all"))
+    lines = [("%-10s" % "scheme" + "".join("  " + label.center(23) for _, label in columns)).rstrip()]
+    for scheme in SCHEMES + ("all",):
+        lines.append("%-10s" % scheme + "".join("  %5d %5d %5d %5d" % table[scheme, flag] for flag, _ in columns))
+    return lines
 
 
 # ---------------------------------------------------------------- tests
@@ -496,23 +522,15 @@ def report(runs):
                      num(over_seeds(rs, t, lambda rec: rec["pop"]), "%.1f")))
 
     print("\n7. Forgeries from the ledger, by channel arm, before T_Q (generations 0 to %d) and from it, summed over "
-          "the arm's runs: by the impersonated member's scheme, and by whether its cassette was trapdoored when the "
-          "forgery was made" % (T_Q - 1))
+          "the arm's runs: a table of the impersonated member's scheme (rows) by impersonated_trapdoored, whether "
+          "its cassette was trapdoored when the forgery was made (columns), with the totals; in each cell, forged "
+          "offers, keys broken, accepted, and accepted though not broken" % (T_Q - 1))
     for arm in (arm for arm in CHANNEL if runs[arm]):
         lines = [line for r in runs[arm] for line in r["ledger"]]
         for period, inside in (("before T_Q", lambda g: g < T_Q), ("from T_Q", lambda g: g >= T_Q)):
-            some = [line for line in lines if inside(line["gen"])]
             print("   %s, %s" % (arm, period))
-            print("     %-25s %13s %7s %9s %27s" % ("the member impersonated", "forged offers", "broke", "accepted",
-                                                    "accepted though not broken"))
-            rows = [("scheme %s" % s, [ln for ln in some if ln["impersonated_scheme"] == s]) for s in SCHEMES]
-            rows += [("trapdoored %s" % ("yes" if flag else "no"),
-                      [ln for ln in some if ln["impersonated_trapdoored"] is flag]) for flag in (False, True)]
-            for label, part in rows + [("all", some)]:
-                print("     %-25s %13d %7d %9d %27d"
-                      % (label, len(part), sum(ln["broke"] is True for ln in part),
-                         sum(ln["accepted"] is True for ln in part),
-                         sum(ln["accepted"] is True and ln["broke"] is not True for ln in part)))
+            for row in forgery_lines(forgeries([line for line in lines if inside(line["gen"])])):
+                print("     " + row)
 
     print("\n8. The poisoned-channel collapse: the first generation from which every record to the run's last has "
           "trapdoored == pop")
