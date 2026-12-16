@@ -1,0 +1,219 @@
+"""The gate command line (spec §8). Argument parsing and prompts only; the work happens in the modules.
+
+Exit codes: 0 allowed or done; 20 denied; 21 quarantined; 22 the owner is needed but there is no terminal;
+23 the gate is unhealthy; 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from . import clock, enroll, prompts
+from .crypto import KeyFileError, passphrase_ok
+from .errors import OwnerNeeded, UsageError
+from .home import ConfigError, Home
+from .keys import ROOT_KEY, ROOT_PUB, read_wrapped, same_volume, write_new
+from .policy import DEFAULT_POLICY
+from .schema import ParseError, canonical, parse_strict
+
+EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED, EXIT_UNHEALTHY, EXIT_USAGE = 0, 20, 21, 22, 23, 2
+
+
+def need_terminal() -> None:
+    if not prompts.interactive():
+        raise OwnerNeeded("this needs the owner at a terminal")
+
+
+def new_passphrase(prompt: str) -> str:
+    first = prompts.ask_secret(prompt)
+    if not passphrase_ok(first):
+        raise UsageError("a passphrase needs at least 20 characters or 6 words")
+    if prompts.ask_secret("Type it again: ") != first:
+        raise UsageError("the two entries differ")
+    return first
+
+
+def confirm_fingerprint(label: str, full: str) -> None:
+    print(f"{label} fingerprint: {enroll.grouped(full)}")
+    typed = prompts.ask(f"Type the first 16 characters of the {label.lower()} fingerprint to confirm: ")
+    if not enroll.fingerprint_ok(typed, full):
+        raise UsageError("the fingerprint does not match; nothing was written")
+
+
+def _check_device(path: Path, home: Home, force: bool) -> None:
+    if not force and same_volume(path, home.root):
+        raise UsageError(f"{path} is on the same volume as the gate's home; use a separate device (or --force)")
+
+
+# --- init and enroll --------------------------------------------------------------------------------------------
+
+
+def cmd_init(args, home: Home) -> int:
+    root_dir = Path(args.root_dir).expanduser()
+    _check_device(root_dir, home, args.force)
+    if home.pin_file.exists():
+        raise UsageError("this gate already has a root pinned")
+    need_terminal()
+    passphrase = new_passphrase("New root passphrase: ")
+    kid = enroll.init_root(home, root_dir, force=True, passphrase=passphrase)
+    print(f"Root fingerprint: {enroll.grouped(kid)}")
+    print("Write it down.")
+    return EXIT_OK
+
+
+def _read_certs(path: Path) -> list:
+    try:
+        certs = parse_strict(Path(path).read_bytes())
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {path}: {exc}") from None
+    if not isinstance(certs, list):
+        raise UsageError(f"{path} is not a certificate file")
+    return certs
+
+
+def cmd_enroll(args, home: Home) -> int:
+    if args.install:
+        enroll.install_certs(home, _read_certs(Path(args.install)), clock.now())
+        print("Certificates installed.")
+        return EXIT_OK
+    config, _ = home.load_config()
+    label = args.machine or config.machine
+    if not label:
+        raise UsageError("name this machine with --machine LABEL (or machine = ... in config.toml)")
+    for name in ("sign.key", "service.key"):
+        if (home.keys / name).exists():
+            raise UsageError(f"keys/{name} already exists: this machine is enrolled; enroll again only in a "
+                             "fresh home")
+    root_dir = Path(args.root_dir).expanduser() if args.root_dir else None
+    if root_dir is not None:
+        _check_device(root_dir, home, args.force)
+    need_terminal()
+    if not home.pin_file.exists():
+        pub_file = (root_dir / ROOT_PUB) if root_dir is not None else (Path(args.root_pub) if args.root_pub else None)
+        if pub_file is None:
+            raise UsageError("no root is pinned here: give --root-dir or --root-pub")
+        pub = enroll.pin_from_file(home, pub_file)
+        confirm_fingerprint("Root", pub.kid)
+        enroll.write_pin(home, pub)
+    sign_passphrase = new_passphrase("New sign key passphrase: ")
+    request, request_fp = enroll.make_request(home, label, sign_passphrase)
+    if root_dir is None:
+        if not args.request_out:
+            raise UsageError("without --root-dir, give --request-out FILE and certify it where the root is")
+        write_new(Path(args.request_out), canonical(request), mode=0o644)
+        print(f"Request fingerprint: {enroll.grouped(request_fp)}")
+        print(f"Certify it with: gate root certify {args.request_out} --root-dir DIR --out CERTS")
+        return EXIT_OK
+    root = read_wrapped(root_dir / ROOT_KEY, "root", prompts.ask_secret("Root passphrase: "))
+    from .keys import read_pin
+    if root.public.kid != read_pin(home.pin_file)[0].kid:
+        raise UsageError("that root device does not hold the pinned root")
+    certs = enroll.certify_request(root, request, clock.now(), DEFAULT_POLICY.cert_days)
+    enroll.install_certs(home, certs, clock.now())
+    enroll.log_root_signed(home, "certs", enroll.cert_ids(certs))
+    print(f"Enrolled {label}.")
+    return EXIT_OK
+
+
+# --- gate root ... ----------------------------------------------------------------------------------------------
+
+
+def cmd_root_certify(args, home: Home) -> int:
+    try:
+        request = parse_strict(Path(args.request).read_bytes())
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {args.request}: {exc}") from None
+    need_terminal()
+    confirm_fingerprint("Request", enroll.request_fingerprint(request))
+    root_dir = Path(args.root_dir).expanduser()
+    root = read_wrapped(root_dir / ROOT_KEY, "root", prompts.ask_secret("Root passphrase: "))
+    certs = enroll.certify_request(root, request, clock.now(), DEFAULT_POLICY.cert_days)
+    write_new(Path(args.out), canonical(certs), mode=0o644)
+    enroll.log_root_signed(home, "certs", enroll.cert_ids(certs))
+    print(f"Wrote {len(certs)} certificates to {args.out}.")
+    return EXIT_OK
+
+
+def cmd_root_backup(args, home: Home) -> int:
+    src, dst = Path(args.root_dir).expanduser(), Path(args.to).expanduser()
+    if src.resolve() == dst.resolve():
+        raise UsageError("the backup must go to a different device")
+    _check_device(dst, home, args.force)
+    need_terminal()
+    src_pass = prompts.ask_secret("Root passphrase: ")
+    dst_pass = new_passphrase("Passphrase for the backup copy (may be the same): ")
+    kid = enroll.backup_root(src, dst, src_pass, dst_pass, force=args.force)
+    enroll.log_root_signed(home, "backup", [])
+    print(f"Backup written. Root fingerprint: {enroll.grouped(kid)}")
+    return EXIT_OK
+
+
+def cmd_root_check(args, home: Home) -> int:
+    need_terminal()
+    kid = enroll.check_root(Path(args.root_dir).expanduser(), prompts.ask_secret("Root passphrase: "))
+    enroll.log_root_signed(home, "check", [])
+    print(f"Root fingerprint: {enroll.grouped(kid)}")
+    return EXIT_OK
+
+
+# --- the parser -------------------------------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="gate", description="tesseract-gate: guards itself first, then what "
+                                                               "enters and leaves its system.")
+    parser.add_argument("--json", action="store_true", help="print decisions as JSON")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="make the root key on its device and pin it here")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_init)
+
+    p = sub.add_parser("enroll", help="make this machine's keys and get them certified")
+    p.add_argument("--machine")
+    p.add_argument("--root-dir")
+    p.add_argument("--root-pub")
+    p.add_argument("--request-out")
+    p.add_argument("--install", metavar="CERTS")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_enroll)
+
+    root = sub.add_parser("root", help="commands that open the root key")
+    root_sub = root.add_subparsers(dest="root_command", required=True)
+    p = root_sub.add_parser("certify", help="certify a machine's request")
+    p.add_argument("request")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(handler=cmd_root_certify)
+    p = root_sub.add_parser("backup", help="copy the root onto a second device")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--to", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_root_backup)
+    p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
+    p.add_argument("--root-dir", required=True)
+    p.set_defaults(handler=cmd_root_check)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
+    home = Home.locate()
+    try:
+        return args.handler(args, home)
+    except OwnerNeeded as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_OWNER_NEEDED
+    except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

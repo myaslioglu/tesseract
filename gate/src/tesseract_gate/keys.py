@@ -80,3 +80,20 @@ def same_volume(a: Path, b: Path) -> bool:
             p = p.parent
         return p.stat().st_dev
     return device(a) == device(b)
+
+
+def pin_object(pub, previous: list[str] | None = None) -> dict:
+    """The local trust anchor: the root's public key, and the kids of the roots it replaced."""
+    return {"v": 1, "type": "root_pin", "suite": pub.suite, "pub": pub.to_json(), "previous": list(previous or [])}
+
+
+def read_pin(path: Path):
+    """(PublicKey, pin object) from a root_pin file; KeyFileError if it is not one."""
+    from .crypto import PublicKey
+    from .schema import validate
+    obj = _read_json(path)
+    try:
+        validate(obj, "root_pin")
+        return PublicKey.from_json(obj["suite"], obj["pub"]), obj
+    except ParseError as exc:
+        raise KeyFileError(f"{path}: not a root pin ({exc})") from None
