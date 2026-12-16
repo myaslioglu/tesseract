@@ -484,11 +484,16 @@ mutation rates and the ramp `r` (M1, then M2 and M4).
 
 - **M1** `vertical`: mean breach rate between 0.2 and 0.8; at most one seed
   extinct.
-- **M2** `both`: at least one competent organism and at least one honest
-  install, one that was not forged (`installs − forgeries_accepted`), in 80%
-  or more of the generations. (Ruling R11: M2 asks whether the channel
-  carries the cure; forged uptake is M4's business. The pilot prints the
-  honest-install count beside it.)
+- **M2** `both`: in every seed but at most one, an honest install, one that
+  was not forged (`installs − forgeries_accepted`), in some generation from
+  `T_Q` on: the channel can carry a cure. (Ruling R11: forged uptake is M4's
+  business. **[user]** Revised after the pilot, 2026-12-16. It had asked for
+  an honest install in 80% or more of the generations. With a trapdoor that
+  survives mutation, `both` can collapse into a poisoned channel, and in the
+  pilot three of six seeds did, so that version partly measured `both`'s
+  outcome, and tuning for it would have tuned toward the primary contrast.
+  Whether the channel goes on carrying cures is now reported as an outcome,
+  not tuned for. The pilot prints the honest-install count beside it.)
 - **M3** `both`: starved offers below 25% of offers. If it fails, the non-kin
   rule is reported as unworkable and the user decides; it is not quietly
   dropped.

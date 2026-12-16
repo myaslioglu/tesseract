@@ -46,7 +46,7 @@ user is told; the study does not start.
 
 The criteria, pooled over the seeds, from generation T_Q to the last:
   M1  vertical: a mean breach rate from 0.2 to 0.8, ends included; at most one seed extinct
-  M2  both: a competent organism and an honest install in 80% or more of the generations
+  M2  both: an honest install in the quantum era in every seed but at most one
   M3  both: under 25% of offers starved, with only kin to go to
   M4  both: 5% to 95% of forged offers accepted, ends included
   M5  fixed: alive at the last generation in every seed
@@ -54,8 +54,13 @@ A run's breach rate is the mean of breaches / attacks over those generations:
 one after an extinction counts as 1, one without attacks is left out (spec
 §5.2). In M2 an honest install is one that was not forged, installs −
 forgeries_accepted (ruling R11: M2 asks whether the channel carries the cure,
-and forged uptake is M4's), and check prints how many there were beside it; a
-generation after an extinction has neither. In M3 an offer is one a resister
+and forged uptake is M4's), and check prints how many there were beside it.
+M2 asks only whether the channel can carry a cure, in each seed, from T_Q on:
+whether it goes on carrying one is part of both's outcome, since a trapdoor
+survives mutation (the user's ruling on R10) and a poisoned channel can
+collapse, so it is not tuned for (revised with the user after the pilot,
+2026-12-16; it had asked for an honest install in 80% of the generations,
+which a collapse fails). In M3 an offer is one a resister
 makes, sent or starved; a record's `offers` counts those sent, so the share is
 starved / (offers + starved).
 
@@ -131,10 +136,12 @@ def criteria(logs, quantum_gen, total):
     Pooled over the seeds, generations `quantum_gen` to `total` − 1. Breaches
     and attacks are read from vertical alone. M1's value is {"breach_rate",
     "extinct"}: the mean of its seeds' breach rates, and how many seeds died
-    out. M2's is {"share", "honest_installs"}: the share of generations with
-    a competent organism and an honest install, one that was not forged
-    (installs − forgeries_accepted, ruling R11), and how many honest installs
-    there were. M3 and M4 are shares. A share is None with nothing to count.
+    out. M2's is {"seeds", "of", "honest_installs"}: how many of both's
+    seeds had an honest install, one that was not forged (installs −
+    forgeries_accepted, ruling R11), in some generation of the window, out of
+    how many, and how many honest installs there were; it passes with at most
+    one seed without. M3 and M4 are shares. A share is None with nothing to
+    count.
     M5's value is the number of seeds alive at the last generation.
     """
     window = range(quantum_gen, total)
@@ -144,14 +151,16 @@ def criteria(logs, quantum_gen, total):
     slots = [have.get(t) for have in ({rec["gen"]: rec for rec in gens} for gens in logs["both"]) for t in window]
     recs = [rec for rec in slots if rec is not None]            # a slot is None after an extinction
     honest = [rec["installs"] - rec["forgeries_accepted"] for rec in recs]
-    busy = ratio(sum(rec["competent"] >= 1 and n >= 1 for rec, n in zip(recs, honest)), len(slots))
+    carried = sum(any(rec["gen"] in window and rec["installs"] - rec["forgeries_accepted"] >= 1 for rec in gens)
+                  for gens in logs["both"])
     starved = sum(rec["starved"] for rec in recs)
     starving = ratio(starved, starved + sum(rec["offers"] for rec in recs))
     taken = ratio(sum(rec["forgeries_accepted"] for rec in recs), sum(rec["forgeries"] for rec in recs))
     alive = sum(lived(gens, total) for gens in logs["fixed"])
     return {"M1": {"value": {"breach_rate": rate, "extinct": extinct},
                    "pass": rate is not None and 0.2 <= rate <= 0.8 and extinct <= 1},
-            "M2": {"value": {"share": busy, "honest_installs": sum(honest)}, "pass": busy is not None and busy >= 0.8},
+            "M2": {"value": {"seeds": carried, "of": len(logs["both"]), "honest_installs": sum(honest)},
+                   "pass": len(logs["both"]) > 0 and carried >= len(logs["both"]) - 1},
             "M3": {"value": starving, "pass": starving is not None and starving < 0.25},
             "M4": {"value": taken, "pass": taken is not None and 0.05 <= taken <= 0.95},
             "M5": {"value": alive, "pass": len(logs["fixed"]) > 0 and alive == len(logs["fixed"])}}
@@ -330,8 +339,9 @@ def verdicts(found, quantum_gen, n):
     texts = {"M1": "vertical, mean breach rate from generation %d: %s; seeds extinct: %d of %d   "
                    "(0.2 to 0.8; at most 1)" % (quantum_gen, "none to count" if rate is None else "%.3f" % rate,
                                                 value["M1"]["extinct"], n),
-             "M2": "both, generations with a competent organism and an honest install: %s; honest installs: %d   "
-                   "(80%% or more)" % (share(value["M2"]["share"]), value["M2"]["honest_installs"]),
+             "M2": "both, seeds with an honest install from generation %d: %d of %d; honest installs: %d   "
+                   "(at most 1 without)" % (quantum_gen, value["M2"]["seeds"], value["M2"]["of"],
+                                            value["M2"]["honest_installs"]),
              "M3": "both, offers starved, with only kin to go to: %s   (under 25%%)" % share(value["M3"]),
              "M4": "both, forged offers accepted: %s   (5%% to 95%%)" % share(value["M4"]),
              "M5": "fixed, seeds alive at the last generation: %d of %d   (every seed)" % (value["M5"], n)}
