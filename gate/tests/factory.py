@@ -88,3 +88,17 @@ def keys_of(trust: TrustState):
 def fold_of(trust: TrustState, *issuer_objs, now: int = T0) -> Effective:
     objects = {k.public.kid: objs for k, objs in issuer_objs}
     return fold(verify_chains(objects, keys_of(trust)), trust, now)
+
+
+# --- decisions (Task 8) -----------------------------------------------------------------------------------------
+
+from tesseract_gate.decide import Request, State  # noqa: E402
+
+
+def state(trust: TrustState, effective: Effective | None = None, **kw) -> State:
+    return State(True, trust, effective if effective is not None else Effective(), **kw)
+
+
+def req(kind: str, direction: str = "in", signature: object = None, subject: str = "tool.py",
+        boundary: str = "file") -> Request:
+    return Request(boundary, direction, kind, subject, b"", signature)
