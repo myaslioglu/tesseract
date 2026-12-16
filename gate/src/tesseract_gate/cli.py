@@ -225,12 +225,22 @@ def cmd_log_verify(args, home: Home) -> int:
     service = home.keys / "service.key"
     if not service.exists():
         raise UsageError("this machine is not enrolled: there is no log")
-    ok, bad = Log(home.log_dir, kid_in_file(service)).verify()
-    if ok:
-        print("log: intact")
-        return EXIT_OK
-    print(f"log: broken at entry {bad}")
-    return EXIT_DENIED
+    from .feedfiles import read_objects
+    from .log import entry_hash
+    log = Log(home.log_dir, kid_in_file(service))
+    ok, bad = log.verify()
+    if not ok:
+        print(f"log: broken at entry {bad}")
+        return EXIT_DENIED
+    hashes = {e["seq"]: entry_hash(e) for e in log.entries()}
+    published = read_objects(home.feed).manifests.get(kid_in_file(service), []) if home.feed.is_dir() else []
+    for m in published:
+        tip = m.get("log_tip") if isinstance(m, dict) else None
+        if tip and hashes.get(tip.get("seq")) != tip.get("hash"):
+            print(f"log: does not match the manifest published at {m.get('issued_at')} (entry {tip.get('seq')})")
+            return EXIT_DENIED
+    print(f"log: intact; {len(published)} published manifest(s) agree")
+    return EXIT_OK
 
 
 # --- sign and run -----------------------------------------------------------------------------------------------
@@ -538,6 +548,33 @@ def cmd_root_retire(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- attestation -------------------------------------------------------------------------------------------------
+
+
+def cmd_attest(args, home: Home) -> int:
+    import json as _json
+    from . import attest
+    gate = _open(home)
+    if args.check:
+        problems = attest.compare(gate)
+        for machine, problem in problems:
+            print(f"{machine}: {problem}")
+        if not problems:
+            print("every other gate's manifest matches")
+        return EXIT_DENIED if problems else EXIT_OK
+    manifest = attest.make_manifest(gate)
+    from .feedfiles import write_object
+    try:
+        write_object(home.feed, manifest)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    if (home.feed / ".git").exists():
+        from .feed import Feed
+        Feed(home, gate.config.feed_remote).commit(f"tesseract-gate: {gate.machine} attests")
+    print(_json.dumps({k: v for k, v in manifest.items() if k not in ("sig", "cert")}, sort_keys=True, indent=1))
+    return EXIT_OK
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -652,6 +689,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = feed_sub.add_parser("push", help="publish this machine's advisories, certificates and manifest")
     p.add_argument("--report", action="store_true", help="also write today's report")
     p.set_defaults(handler=cmd_feed)
+
+    p = sub.add_parser("attest", help="write this machine's manifest, or check the others'")
+    p.add_argument("--check", action="store_true")
+    p.set_defaults(handler=cmd_attest)
 
     p = sub.add_parser("retire", help="export this machine's retirement request")
     p.add_argument("--export", metavar="FILE")

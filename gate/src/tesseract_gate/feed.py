@@ -164,6 +164,12 @@ class Feed:
         if extra.get("pin_update"):
             from .gate import apply_pin_update
             apply_pin_update(self.home, extra["pin_update"], clock.now())
+        try:
+            from .attest import alert_mismatches
+            from .gate import Gate
+            alert_mismatches(Gate.open(self.home, clock.now()))
+        except Exception:
+            pass
         return PullResult(True, ())
 
     def _alert_ignored(self, effective) -> None:
