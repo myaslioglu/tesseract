@@ -64,7 +64,7 @@ class BreachRate(unittest.TestCase):
         self.assertIsNone(pilot.breach_rate(run_log(), T_Q, GENS))
         judged = pilot.criteria(healthy(), 99, GENS)
         self.assertEqual(judged["M1"], {"value": {"breach_rate": None, "extinct": 0}, "pass": False})
-        self.assertEqual(judged["M2"], {"value": {"share": None, "honest_installs": 0}, "pass": False})
+        self.assertEqual(judged["M2"], {"value": {"seeds": 0, "of": 6, "honest_installs": 0}, "pass": False})
         for criterion in ("M3", "M4"):
             self.assertEqual(judged[criterion], {"value": None, "pass": False}, criterion)
         self.assertEqual(judged["M5"], {"value": 6, "pass": True})      # alive at the last generation all the same
@@ -111,32 +111,44 @@ class Criteria(unittest.TestCase):
                 self.assertEqual(m1["value"]["extinct"], extinct)
                 self.assertIs(m1["pass"], passes)
 
-        # M2: both has a competent organism and an honest install, installs − forgeries_accepted (ruling R11), in 80%
-        # or more of the 6 × 15 generations from T_Q on; a generation after an extinction has neither. In healthy()
-        # every generation has one honest install, so its value also counts the honest installs.
-        def short_of_installs(n, died_at=GENS):
+        # M2 (revised with the user after the pilot): in every seed of both but at most one, an honest install,
+        # installs − forgeries_accepted (ruling R11), in some generation from T_Q on. Whether the channel goes on
+        # carrying cures is part of both's outcome, a poisoned channel can collapse, and M2 does not ask it.
+        def without_cure(n, how):
+            """healthy()'s both, with `n` seeds that carry no honest install from T_Q on, in the way `how` says."""
             logs = healthy()["both"]
-            del logs[0][died_at:]
-            for gens in logs:
-                for rec in gens[:T_Q]:
-                    rec.update(competent=0, accepted=0, installs=0, forgeries_accepted=0)
-            window = [rec for gens in logs for rec in gens[T_Q:]]
-            for i, rec in enumerate(window[:n]):        # not even competent; competent with nothing installed; or
-                rec.update(competent=3 if i % 3 else 0, accepted=0, installs=0, forgeries_accepted=0)
-                if i % 3 == 2:                          # competent, with two installs, both of them forged
-                    rec.update(accepted=2, installs=2, forgeries_accepted=2)
+            for gens in logs[:n]:
+                if how == "dead before T_Q":
+                    del gens[T_Q - 2:]
+                for rec in gens[T_Q:]:
+                    if how == "nothing installed":
+                        rec.update(accepted=0, installs=0, forgeries_accepted=0)
+                    elif how == "every install forged":
+                        rec.update(forgeries_accepted=rec["installs"])
             return logs
 
-        for short, died_at, met, passes in ((18, GENS, 72, True), (19, GENS, 71, False), (16, 27, 71, False)):
-            with self.subTest(M2="%d without an honest install, a seed dead at %d" % (short, died_at)):
-                self.assertEqual(judged("M2", both=short_of_installs(short, died_at)),
-                                 {"value": {"share": met / 90, "honest_installs": met}, "pass": passes})
-        with self.subTest(M2="every install forged"):           # a busy channel that carries only forgeries fails
+        honest_from_t_q = 6 * (GENS - T_Q) * 1                  # healthy(): one honest install a generation
+        for n, how, passes in ((1, "nothing installed", True), (2, "nothing installed", False),
+                               (1, "every install forged", True), (2, "every install forged", False),
+                               (1, "dead before T_Q", True), (2, "dead before T_Q", False)):
+            with self.subTest(M2="%d seeds, %s" % (n, how)):
+                m2 = judged("M2", both=without_cure(n, how))
+                self.assertEqual((m2["value"]["seeds"], m2["value"]["of"], m2["pass"]), (6 - n, 6, passes))
+                self.assertEqual(m2["value"]["honest_installs"], (6 - n) * (GENS - T_Q))
+        self.assertEqual(judged("M2")["value"], {"seeds": 6, "of": 6, "honest_installs": honest_from_t_q})
+        with self.subTest(M2="a channel that collapses after carrying a cure"):   # counts: it carried one
             both = healthy()["both"]
             for gens in both:
-                for rec in gens:
+                for rec in gens[T_Q + 2:]:                      # honest installs at 15 and 16, then only forgeries
                     rec.update(forgeries_accepted=rec["installs"])
-            self.assertEqual(judged("M2", both=both), {"value": {"share": 0.0, "honest_installs": 0}, "pass": False})
+            m2 = judged("M2", both=both)
+            self.assertEqual((m2["value"]["seeds"], m2["value"]["honest_installs"], m2["pass"]), (6, 12, True))
+        with self.subTest(M2="honest installs only before T_Q"):  # the window starts at T_Q
+            both = healthy()["both"]
+            for gens in both[:2]:
+                for rec in gens[T_Q:]:
+                    rec.update(accepted=0, installs=0, forgeries_accepted=0)
+            self.assertEqual(judged("M2", both=both)["value"]["seeds"], 4)
 
         # M3: under 25% of both's offers starved, an offer being sent or starved; before T_Q they all starved
         for starved, sent, passes in ((25, 75, False), (24, 76, True)):
@@ -203,8 +215,8 @@ class Diagnostic(unittest.TestCase):
         self.assertTrue(all(line.endswith("no breach to count")
                             for line in pilot.diagnostics({"mean": None, "costly": None}, T_Q)))
         m2 = [line for line in pilot.verdicts(pilot.criteria(healthy(), T_Q, GENS), T_Q, 6) if line.startswith("M2")]
-        self.assertEqual(m2, ["M2 PASS  both, generations with a competent organism and an honest install: 100.0%; "
-                              "honest installs: 90   (80% or more)"])
+        self.assertEqual(m2, ["M2 PASS  both, seeds with an honest install from generation 15: 6 of 6; "
+                              "honest installs: 90   (at most 1 without)"])
 
 
 class Rules(unittest.TestCase):

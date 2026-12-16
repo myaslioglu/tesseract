@@ -12,6 +12,7 @@ These rulings were made during the build. Each one is recorded in the spec, and 
   - To reverse it: change one formula in `immune.required_bits`, three expected values, and regenerate the imm-* goldens.
 - **R10: decided by the user on 2026-12-16 — a trapdoor survives mutation** (R10 had made a mutant clean). Expect that in `both` a population whose every member is trapdoored can stay breached, with every forgery accepted (a toy run: 12 of 12 trapdoored, breach rate 1 to the end). This is a possible outcome of the study, not a defect; the pilot's M4 shows whether the forger is all-powerful in the study's world.
 - **R11: the pilot's M2 counts honest installs** (`installs − forgeries_accepted`). Without this, forged installs alone could pass M2.
+- **M2 revised by the user after the pilot (2026-12-16).** M2 now asks only whether the channel can carry a cure: an honest install from `T_Q` on in every `both` seed but at most one. The old "honest installs in ≥80% of generations" failed in every setting because `both` collapses into a poisoned channel in about half the seeds (trapdoors survive mutation), so it partly measured the outcome. The share of `both` seeds that collapse, and when, belongs in `docs/EVOLVE4.md` as a reported outcome.
 - **I3: a breach can cost nothing.** A breach takes `round(λ · max(energy, 0))`, which is 0 at low energy.
   - The model is unchanged.
   - The pilot prints, for `vertical` only, the mean energy a breach took and the share of breaches that took at least 1.
