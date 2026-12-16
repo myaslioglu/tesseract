@@ -74,3 +74,42 @@ def fast_kdf(monkeypatch):
     monkeypatch.setattr(crypto, "KDF_PROFILES", {"root": light, "sign": light})
     monkeypatch.setattr(crypto, "KDF_FLOOR", light)
     return light
+
+
+class Script:
+    """Scripted terminal answers for the prompts module."""
+
+    def __init__(self) -> None:
+        self.tty = True
+        self.answers: list[str] = []
+        self.asked: list[str] = []
+
+
+@pytest.fixture
+def scripted(monkeypatch):
+    from tesseract_gate import prompts
+    script = Script()
+
+    def take(prompt: str) -> str:
+        script.asked.append(prompt)
+        if not script.answers:
+            pytest.fail(f"no scripted answer for {prompt!r}")
+        return script.answers.pop(0)
+
+    monkeypatch.setattr(prompts, "interactive", lambda: script.tty)
+    monkeypatch.setattr(prompts, "ask", take)
+    monkeypatch.setattr(prompts, "ask_secret", take)
+    return script
+
+
+@pytest.fixture
+def frozen_now(monkeypatch):
+    """clock.now() returns T0 until the returned setter moves it."""
+    from factory import T0
+    from tesseract_gate import clock
+    current = {"t": T0}
+    monkeypatch.setattr(clock, "now", lambda: current["t"])
+
+    def set_now(t: int) -> None:
+        current["t"] = t
+    return set_now
