@@ -300,3 +300,77 @@ def print_decision(decision: Decision) -> None:
                       "signer": decision.signer, "log_seq": decision.log_seq, "sig_status": decision.sig_status,
                       "findings": [{"rule": f.rule, "severity": f.severity, "location": f.location,
                                     "id": f.display_id} for f in decision.findings]}, sort_keys=True))
+
+
+# --- outgoing files (Task 15) -----------------------------------------------------------------------------------
+
+
+def _report_stops(decision: Decision) -> None:
+    for f in decision.findings:
+        if f.severity == "stop":
+            prompts.say(f"{f.rule} at {f.location} [id {f.display_id}]")
+            if f.overridable:
+                prompts.say(f"  if it is not a secret: gate out --override {f.display_id}")
+            else:
+                prompts.say("  this finding cannot be overridden")
+
+
+def send_out(gate: Gate, paths: list[Path], *, to: Path | None = None, as_json: bool = False) -> int:
+    """gate out: scan each file; stop secrets; sign provenance for the clean ones (spec §8)."""
+    import shutil
+    stopped = False
+    clean: list[tuple[Path, bytes, Decision]] = []
+    for path in map(Path, paths):
+        if not path.is_file():
+            prompts.say(f"{path}: not a file")
+            stopped = True
+            continue
+        decision = gate.check(Request("file", "out", "document", path.name, path, None))
+        if as_json:
+            print_decision(decision)
+        if decision.verdict == "ask" and "secret_stop" in decision.reasons:
+            prompts.say(f"stopped {path.name}:")
+            _report_stops(decision)
+            stopped = True
+        elif decision.verdict == "ask":
+            if not prompts.interactive():
+                raise OwnerNeeded(f"{path.name} cannot be scanned; sending it needs the owner at a terminal")
+            if prompts.ask(f"{path.name} cannot be scanned. Type yes to send it anyway: ").strip() != "yes":
+                stopped = True
+                continue
+            clean.append((path, _read(path), decision))
+        elif decision.verdict == "allow":
+            clean.append((path, _read(path), decision))
+        else:
+            prompts.say(f"denied {path.name}: {', '.join(decision.reasons)}")
+            stopped = True
+    if clean:
+        if not prompts.interactive():
+            raise OwnerNeeded("signing provenance needs the owner at a terminal")
+        key = gate.sign_key()
+        for path, data, decision in clean:
+            where = path
+            if to is not None:
+                Path(to).mkdir(parents=True, exist_ok=True)
+                where = Path(to) / path.name
+                if where.exists():
+                    raise UsageError(f"{where} already exists")
+                shutil.copyfile(path, where)
+            body = {"v": 1, "type": "sig", "purpose": "provenance", "basis": "authored",
+                    "subject": _file_subject(path, data), "signed_at": gate.now}
+            cert = _own_cert(gate)
+            if cert is not None:
+                body["cert"] = cert
+            sig = sign_object(key, body)
+            _write_signature(where, sig)
+            sigstore.store(gate.home, sig)
+            gate.log_event("sign", subject=path.name, sha256=body["subject"]["sha256"], size=len(data),
+                           actor="owner", sig_id=object_id(sig), detail={"basis": "authored", "purpose": "provenance",
+                                                                       "kind": "file"})
+            if any(f.severity == "opaque" for f in decision.findings):
+                print(f"{path.name}: opaque: not scanned")
+            for f in decision.findings:
+                if f.severity == "warn":
+                    print(f"{path.name}: warning: {f.rule} at {f.location} [id {f.display_id}]")
+            print(f"signed provenance for {where}")
+    return EXIT_DENIED if stopped else EXIT_OK

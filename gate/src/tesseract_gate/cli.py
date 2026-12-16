@@ -272,6 +272,30 @@ def cmd_quarantine(args, home: Home) -> int:
     return quarantine.purge(gate, held)
 
 
+# --- outgoing files and the git hook ---------------------------------------------------------------------------
+
+
+def cmd_out(args, home: Home) -> int:
+    from .adapters import files
+    if args.override:
+        if args.files:
+            raise UsageError("give either --override ID or files, not both")
+        from .overrides import add_override
+        return add_override(_open(home), args.override)
+    if not args.files:
+        raise UsageError("name the files to send")
+    return files.send_out(_open(home), [Path(f) for f in args.files],
+                          to=Path(args.to).expanduser() if args.to else None, as_json=args.json)
+
+
+def cmd_hook(args, home: Home) -> int:
+    import sys
+    from .adapters import git_hook
+    if args.hook_command == "install":
+        return git_hook.install_hook(Path(args.repo or ".").absolute())
+    return git_hook.pre_push(_open(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -328,6 +352,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--watch", action="store_true", help="watch the inbox in the foreground")
     p.add_argument("--inbox", metavar="DIR")
     p.set_defaults(handler=cmd_in)
+
+    p = sub.add_parser("out", help="scan outgoing files for secrets; sign provenance for clean ones")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--to", metavar="DIR")
+    p.add_argument("--override", metavar="ID", help="override one logged finding on this machine")
+    p.set_defaults(handler=cmd_out)
+
+    hook = sub.add_parser("hook", help="the git pre-push hook")
+    hook_sub = hook.add_subparsers(dest="hook_command", required=True)
+    p = hook_sub.add_parser("install", help="write the pre-push hook into a repository")
+    p.add_argument("repo", nargs="?")
+    p.set_defaults(handler=cmd_hook)
+    p = hook_sub.add_parser("pre-push", help="run by git before a push")
+    p.add_argument("remote")
+    p.add_argument("url")
+    p.set_defaults(handler=cmd_hook)
 
     p = sub.add_parser("quarantine", help="list, show, release or purge quarantined files")
     p.add_argument("action", choices=("list", "show", "release", "purge"))
