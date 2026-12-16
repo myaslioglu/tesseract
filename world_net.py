@@ -34,6 +34,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import random
 import re
 import shutil
@@ -524,8 +525,11 @@ def options():
         p.error("%s needs --immune" % given[0][0])
     if opt.immune is not None and opt.control:
         p.error("--immune runs in the evolving world, not with --control %s" % opt.control)
-    # what each value may be; nan fails every test. More than 16 rounds would spend an organism key: it has 16
-    # leaves, and a resister signs one offer a round with it
+    # what each value may be. Every one is finite: inf would reach the config as Infinity, or crash the run. More
+    # than 16 rounds would spend an organism key: it has 16 leaves, and a resister signs one offer a round with it
+    for flag, value in given:
+        if not math.isfinite(value):
+            p.error("%s takes a finite value, not %s" % (flag, value))
     for flags, ok, rule in ((("--attack-rate", "--forge-rate", "--breach-loss", "--bits-mu", "--scheme-mu"),
                              lambda v: 0 <= v <= 1, "a value from 0 to 1"),
                             (("--attack-rounds",), lambda v: 3 <= v <= 16, "3 to 16"),

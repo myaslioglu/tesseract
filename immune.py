@@ -208,8 +208,12 @@ def effective_bits(scheme, bits, quantum, trapdoored=False):
 
 
 def break_probability(budget, k_eff):
-    """The chance that one attack with `budget` bits breaks `k_eff` bits: two to the shortfall, at most 1."""
-    return min(1.0, 2 ** (budget - k_eff))
+    """The chance that one attack with `budget` bits breaks `k_eff` bits: two to the shortfall, at most 1.
+
+    1 wherever the budget reaches the bits, however far past them: the power
+    is taken only below them, so no budget, however large, overflows.
+    """
+    return 1.0 if budget >= k_eff else 2 ** (budget - k_eff)
 
 
 def required_bits(budget, quantum, margin=MARGIN):
@@ -219,10 +223,11 @@ def required_bits(budget, quantum, margin=MARGIN):
     and Grover halves its bits, the margin with them, 2·(`budget` + `margin`).
     Rounded up to a multiple of STEP, at most MAX_BITS. Below that cap, one
     attack on the required bits breaks them with probability at most
-    2**−`margin`, in either era.
+    2**−`margin`, in either era. The cap is applied first, so a budget too
+    large to double as a float still needs MAX_BITS, and raises nothing.
     """
     need = 2 * (budget + margin) if quantum else budget + margin
-    return min(MAX_BITS, STEP * math.ceil(need / STEP))
+    return MAX_BITS if need >= MAX_BITS else STEP * math.ceil(need / STEP)
 
 
 def sig_bytes(scheme, bits):

@@ -89,11 +89,18 @@ class Model(unittest.TestCase):
     def test_break_probability_is_two_to_the_shortfall(self):
         self.assertEqual([immune.break_probability(8, 12), immune.break_probability(8, 8),
                           immune.break_probability(8, 0)], [0.0625, 1.0, 1.0])
+        # a budget far past the bits is still a certain break, and one far short of them no chance: nothing overflows
+        self.assertEqual([immune.break_probability(2000, 0), immune.break_probability(1e308, 64),
+                          immune.break_probability(float("inf"), 64), immune.break_probability(8, 2000)],
+                         [1.0, 1.0, 1.0, 0.0])
 
     def test_required_bits_round_up_to_the_step(self):
         self.assertEqual([immune.required_bits(8, False), immune.required_bits(9, False),
                           immune.required_bits(immune.budget_bits(29, 8, 3), True),
                           immune.required_bits(40, True)], [12, 16, 44, 64])
+        # at the cap however large the budget, even where 2·(b + m) is too large for a float
+        self.assertEqual([immune.required_bits(1e308, False), immune.required_bits(1e308, True),
+                          immune.required_bits(float("inf"), True)], [64, 64, 64])
         for g in range(30):
             b = immune.budget_bits(g, 8, 3)
             for q in (False, True):

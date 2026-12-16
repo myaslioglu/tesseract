@@ -423,15 +423,31 @@ class Program(unittest.TestCase):
                 self.assertEqual(config["immune"]["rounds"], rounds)
 
     def test_immune_values_out_of_range_stop_the_run(self):
+        """A value must also be finite: inf would be written into the config as Infinity, and crash the run."""
         for flag, value in (("--attack-rate", "1.5"), ("--breach-loss", "-0.1"), ("--breach-poison", "0"),
                             ("--attack-double", "0"), ("--forge-rate", "-0.5"), ("--bits-mu", "2"),
                             ("--scheme-mu", "nan"), ("--attack-b0", "-8"), ("--quantum-gen", "-1"),
                             ("--quantum-ramp", "-3"), ("--immune-upkeep", "-0.05"), ("--immune-upkeep", "nan"),
-                            ("--immune-offer", "-1")):
+                            ("--immune-offer", "-1"), ("--attack-b0", "inf"), ("--attack-double", "inf"),
+                            ("--immune-upkeep", "inf"), ("--attack-rate", "inf")):
             with self.subTest(flag=flag, value=value):
                 said = self.refused(["--immune", "both", flag, value])
                 self.assertTrue(said.startswith(flag), said)
                 self.assertIn(value, said)
+
+    def test_a_budget_far_beyond_every_cassette_overflows_nothing(self):
+        """Finite and in range, however large: the attacker breaks every cassette, and nothing overflows (2 ** 2000 is
+        too large for a float). --attack-double 1e-300 adds 1e300 bits a generation, from the second on."""
+        for flag, value in (("--attack-b0", "1e308"), ("--attack-double", "1e-300")):
+            with self.subTest(flag=flag, value=value):
+                done = run(WORLD, SMALL + ["--immune", "both", "--attack-rate", "1", flag, value, "--out", self.out])
+                self.assertEqual(done.returncode, 0, done.stderr)
+                gens = jsonl(self.out / "net_world-immune-both.jsonl")
+                beyond = [r for r in gens if r["b"] > 64]
+                self.assertTrue(beyond, "no generation's budget passed 64 bits: the test shows nothing")
+                for r in beyond:
+                    self.assertEqual(r["breaches"], r["attacks"])
+                    self.assertEqual(r["forgeries_accepted"] > 0, r["forgeries"] > 0)
 
     def test_the_program_offers_exactly_the_arms_the_immune_world_knows(self):
         self.assertEqual(world_net.IMMUNE_ARMS, immune_world.ARMS)
