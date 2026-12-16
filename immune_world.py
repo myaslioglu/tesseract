@@ -17,9 +17,9 @@ at what a careful defender needs in the last generation of the quantum era,
 
 At birth a cassette mutates on the immune stream: its bits move 4 either
 way, clipped to 0..64, and now and then its scheme becomes one of the other
-two. A cassette that changed gets a new tag. A trapdoored cassette passes its
-trapdoor on to its mutant, and the runner enters the new tag in its ledger,
-a file no organism reads.
+two. A cassette that changed gets a new tag: it is a new design. A trapdoor
+is a property of the tag (spec §4.1, §4.3; ruling R10), so a cassette
+inherited unchanged keeps its trapdoor, and a mutant has none.
 
 Keys (spec §4.6). The runner holds every key and writes none. Its root
 certifies one notary a generation; that notary certifies each organism's key
@@ -178,10 +178,12 @@ class ImmuneWorld:
 
         The cassette is the parent's current one where the arm inherits, and
         the founder's elsewhere. Except in `fixed` it then mutates, and a
-        change gets a new tag, trapdoored if the old one was. A step that
-        clipping takes back is no change, and the tag stays. The record is a
-        new dict: write_child copies a genome shallowly, so the record the
-        child arrives with is still its parent's, and it is left alone.
+        change gets a new tag: a new design, which carries no trapdoor even
+        if the old tag did (ruling R10). A step that clipping takes back is no
+        change, and the tag stays, with its trapdoor if it has one. The
+        record is a new dict: write_child copies a genome shallowly, so the
+        record the child arrives with is still its parent's, and it is left
+        alone.
         """
         p = self.params
         source = parent["immune"] if p.arm in INHERITS else self.founder
@@ -193,9 +195,7 @@ class ImmuneWorld:
             if u[1] < p.scheme_mu:
                 scheme = str(self.rng.choice([s for s in SCHEMES if s != scheme]))
             if (scheme, bits) != (source["scheme"], source["bits"]):
-                tag = self.rng.bytes(8).hex()
-                if source["tag"] in self.trapdoors:
-                    self._trapdoor(gen, tag, source["tag"])
+                tag = self.rng.bytes(8).hex()               # a new design: no trapdoor comes with it (R10)
         return self._issue(child, cassette(scheme, bits, tag), gen)
 
     def rounds(self, gen, files, gmap, energy, exemplars):

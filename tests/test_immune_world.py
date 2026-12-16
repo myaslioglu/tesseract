@@ -195,22 +195,51 @@ class Births(Case):
         for g in (parent, a, b):
             self.assertTrue(immune.seal_holds(g, w.sealing_key))
 
-    def test_a_trapdoor_follows_its_cassette_through_mutation(self):
+    def test_a_trapdoor_is_inherited_with_an_unmutated_cassette(self):
+        # Ruling R10: a trapdoor is a property of the tag (spec §4.1, §4.3), and an unmutated cassette keeps its tag
+        w = self.world(bits_mu=0, scheme_mu=0)
+        parent = w.found(genome(0))
+        self.assertEqual(w.ledger.read_text(encoding="utf-8"), "")         # there from the start, and empty
+        w.trapdoors.add(parent["immune"]["tag"])
+        child = w.bear(parent, shallow_child(parent, 1), 0)
+        grandchild = w.bear(child, shallow_child(child, 2), 0)             # and on, one more birth down
+        for g in (child, grandchild):
+            self.assertEqual(cassette_of(g), cassette_of(parent))          # the same design, tag and all,
+            self.assertTrue(w.organism_fields(g)["imm_trapdoor"])          # so the same trapdoor
+        self.assertEqual(w.trapdoors, {parent["immune"]["tag"]})
+        self.assertEqual(w.ledger.read_text(encoding="utf-8"), "")         # a birth writes nothing in the ledger
+
+        # A step that clipping takes back is no change: the tag stays, and with it the trapdoor; a real step is not.
         w = self.world(bits_mu=1, scheme_mu=0)
         parent = w.found(genome(0))
-        source = parent["immune"]["tag"]
-        honest = w.bear(parent, shallow_child(parent, 1), 0)
-        self.assertNotIn(honest["immune"]["tag"], w.trapdoors)
-        self.assertEqual(w.ledger.read_text(encoding="utf-8"), "")         # there from the start, and empty
-        w.trapdoors.add(source)
-        child = w.bear(parent, shallow_child(parent, 2), 0)
-        tag = child["immune"]["tag"]
-        self.assertNotEqual(tag, source)
-        self.assertIn(tag, w.trapdoors)
-        self.assertEqual(jsonl(w.ledger), [{"gen": 0, "tag": tag, "from": source}])
-        grandchild = w.bear(child, shallow_child(child, 3), 0)               # and on, one more mutation down
-        self.assertIn(grandchild["immune"]["tag"], w.trapdoors)
-        self.assertEqual(jsonl(w.ledger)[1:], [{"gen": 0, "tag": grandchild["immune"]["tag"], "from": tag}])
+        recast(w, parent, "hash", 64)
+        w.trapdoors.add(TAG)
+        children = [w.bear(parent, shallow_child(parent, i), 0) for i in range(1, 21)]
+        self.assertEqual({c["immune"]["bits"] for c in children}, {60, 64})
+        for child in children:
+            kept = child["immune"]["bits"] == 64
+            self.assertEqual((child["immune"]["tag"] == TAG, w.organism_fields(child)["imm_trapdoor"]), (kept, kept))
+        self.assertEqual(w.trapdoors, {TAG})
+
+    def test_a_mutated_cassette_is_a_new_design_without_a_trapdoor(self):
+        # Ruling R10: a mutation draws a new tag (spec §4.1), a design the forger never made, so it has its bits
+        for bits_mu, scheme_mu in ((1, 0), (0, 1)):
+            with self.subTest(bits_mu=bits_mu, scheme_mu=scheme_mu):
+                w = self.world(bits_mu=bits_mu, scheme_mu=scheme_mu)
+                parent = w.found(genome(0))
+                source = parent["immune"]["tag"]
+                w.trapdoors.add(source)
+                child = w.bear(parent, shallow_child(parent, 1), 0)
+                grandchild = w.bear(child, shallow_child(child, 2), 0)
+                for g in (child, grandchild):
+                    self.assertNotEqual(cassette_of(g), cassette_of(parent))
+                    self.assertNotIn(g["immune"]["tag"], w.trapdoors)
+                    self.assertFalse(w.organism_fields(g)["imm_trapdoor"])
+                self.assertEqual(w.trapdoors, {source})
+                self.assertEqual(w.ledger.read_text(encoding="utf-8"), "")   # mutation never reaches the ledger
+                k = immune.effective_bits(child["immune"]["scheme"], child["immune"]["bits"], False,
+                                          child["immune"]["tag"] in w.trapdoors)
+                self.assertEqual(k, 0.0 if child["immune"]["scheme"] == "none" else child["immune"]["bits"])
 
 
 class Keys(Case):
