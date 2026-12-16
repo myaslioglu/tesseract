@@ -1,5 +1,6 @@
-"""The evolve-4 pilot, docs/pilot_evolve4.py: blind to every contrast, it judges five mechanism criteria and projects
-the study's compute, and it refuses the values the design fixes a priori. No world runs in these tests."""
+"""The evolve-4 pilot, docs/pilot_evolve4.py: blind to every contrast, it judges five mechanism criteria, shows what a
+breach cost in vertical as a diagnostic, and projects the study's compute; it refuses the values the design fixes a
+priori, the study's seeds, and a folder outside its own. No world runs in these tests."""
 import copy
 import importlib.util
 import re
@@ -16,8 +17,8 @@ pilot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pilot)
 
 T_Q, GENS = 15, 30      # the quantum era's first generation and a run's length, as in the pilot's world
-COUNTS = ("attacks", "breaches", "detected", "offers", "starved", "competent", "accepted", "installs", "reverts",
-          "forgeries", "forgeries_accepted", "sink", "imm_costs", "trapdoored")
+COUNTS = ("attacks", "breaches", "free_breaches", "detected", "offers", "starved", "competent", "accepted", "installs",
+          "reverts", "forgeries", "forgeries_accepted", "sink", "imm_costs", "trapdoored")
 
 
 def record(gen, **counts):
@@ -63,9 +64,11 @@ class BreachRate(unittest.TestCase):
         self.assertIsNone(pilot.breach_rate(run_log(), T_Q, GENS))
         judged = pilot.criteria(healthy(), 99, GENS)
         self.assertEqual(judged["M1"], {"value": {"breach_rate": None, "extinct": 0}, "pass": False})
-        for criterion in ("M2", "M3", "M4"):
+        self.assertEqual(judged["M2"], {"value": {"share": None, "honest_installs": 0}, "pass": False})
+        for criterion in ("M3", "M4"):
             self.assertEqual(judged[criterion], {"value": None, "pass": False}, criterion)
         self.assertEqual(judged["M5"], {"value": 6, "pass": True})      # alive at the last generation all the same
+        self.assertEqual(pilot.breach_cost(healthy(), 99, GENS), {"mean": None, "costly": None})
 
 
 class Criteria(unittest.TestCase):
@@ -108,8 +111,9 @@ class Criteria(unittest.TestCase):
                 self.assertEqual(m1["value"]["extinct"], extinct)
                 self.assertIs(m1["pass"], passes)
 
-        # M2: both has a competent organism and an install in 80% or more of the 6 × 15 generations from T_Q on;
-        # a generation after an extinction has neither
+        # M2: both has a competent organism and an honest install, installs − forgeries_accepted (ruling R11), in 80%
+        # or more of the 6 × 15 generations from T_Q on; a generation after an extinction has neither. In healthy()
+        # every generation has one honest install, so its value also counts the honest installs.
         def short_of_installs(n, died_at=GENS):
             logs = healthy()["both"]
             del logs[0][died_at:]
@@ -117,14 +121,22 @@ class Criteria(unittest.TestCase):
                 for rec in gens[:T_Q]:
                     rec.update(competent=0, accepted=0, installs=0, forgeries_accepted=0)
             window = [rec for gens in logs for rec in gens[T_Q:]]
-            for i, rec in enumerate(window[:n]):        # competent with nothing installed, or not even competent
-                rec.update(competent=3 if i % 2 else 0, accepted=0, installs=0, forgeries_accepted=0)
+            for i, rec in enumerate(window[:n]):        # not even competent; competent with nothing installed; or
+                rec.update(competent=3 if i % 3 else 0, accepted=0, installs=0, forgeries_accepted=0)
+                if i % 3 == 2:                          # competent, with two installs, both of them forged
+                    rec.update(accepted=2, installs=2, forgeries_accepted=2)
             return logs
 
         for short, died_at, met, passes in ((18, GENS, 72, True), (19, GENS, 71, False), (16, 27, 71, False)):
-            with self.subTest(M2="%d without an install, a seed dead at %d" % (short, died_at)):
+            with self.subTest(M2="%d without an honest install, a seed dead at %d" % (short, died_at)):
                 self.assertEqual(judged("M2", both=short_of_installs(short, died_at)),
-                                 {"value": met / 90, "pass": passes})
+                                 {"value": {"share": met / 90, "honest_installs": met}, "pass": passes})
+        with self.subTest(M2="every install forged"):           # a busy channel that carries only forgeries fails
+            both = healthy()["both"]
+            for gens in both:
+                for rec in gens:
+                    rec.update(forgeries_accepted=rec["installs"])
+            self.assertEqual(judged("M2", both=both), {"value": {"share": 0.0, "honest_installs": 0}, "pass": False})
 
         # M3: under 25% of both's offers starved, an offer being sent or starved; before T_Q they all starved
         for starved, sent, passes in ((25, 75, False), (24, 76, True)):
@@ -150,6 +162,49 @@ class Criteria(unittest.TestCase):
             with self.subTest(M5="one seed's log ends at generation %d" % (last - 1)):
                 fixed = [run_log(gens=last, attacks=10)] + seeds(5, attacks=10)
                 self.assertEqual(judged("M5", fixed=fixed), {"value": alive, "pass": passes})
+
+
+class Diagnostic(unittest.TestCase):
+    def test_what_a_breach_cost_is_read_from_vertical_alone(self):
+        """In vertical from T_Q on, 5 breaches a generation took 12 energy in all, and 1 of them took none: a breach
+        took 2.4 on average, and 80% took at least 1 (ruling I3). Every breach count of both and fixed changed, or
+        gone: the same numbers. Changed in vertical: not."""
+        logs = healthy()
+        for gens in logs["vertical"]:
+            for rec in gens:
+                rec.update(sink=12, free_breaches=1) if rec["gen"] >= T_Q else rec.update(sink=99, free_breaches=5)
+        seen = pilot.breach_cost(logs, T_Q, GENS)
+        self.assertAlmostEqual(seen["mean"], 12 / 5)
+        self.assertAlmostEqual(seen["costly"], 1 - 1 / 5)
+        changes = {"every attack a costly breach": lambda rec: rec.update(attacks=50, breaches=50, sink=500,
+                                                                           free_breaches=0),
+                   "every breach free": lambda rec: rec.update(breaches=5, sink=0, free_breaches=5),
+                   "no count recorded": lambda rec: [rec.pop(k) for k in ("breaches", "sink", "free_breaches")]}
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                changed = copy.deepcopy(logs)
+                for arm in ("both", "fixed"):
+                    for gens in changed[arm]:
+                        for rec in gens:
+                            change(rec)
+                self.assertEqual(pilot.breach_cost(changed, T_Q, GENS), seen)
+        changed = copy.deepcopy(logs)                   # the same change in vertical is seen: the check above can fail
+        for gens in changed["vertical"]:
+            for rec in gens:
+                changes["every breach free"](rec)
+        self.assertEqual(pilot.breach_cost(changed, T_Q, GENS), {"mean": 0.0, "costly": 0.0})
+
+    def test_check_prints_the_diagnostic_as_one_and_the_honest_installs_beside_m2(self):
+        lines = pilot.diagnostics({"mean": 2.4, "costly": 0.8}, T_Q)
+        self.assertEqual(lines, ["diagnostic, not a criterion: vertical from generation 15, the mean energy a breach "
+                                 "took: 2.40",
+                                 "diagnostic, not a criterion: vertical from generation 15, breaches that took at "
+                                 "least 1: 80.0%"])
+        self.assertTrue(all(line.endswith("no breach to count")
+                            for line in pilot.diagnostics({"mean": None, "costly": None}, T_Q)))
+        m2 = [line for line in pilot.verdicts(pilot.criteria(healthy(), T_Q, GENS), T_Q, 6) if line.startswith("M2")]
+        self.assertEqual(m2, ["M2 PASS  both, generations with a competent organism and an honest install: 100.0%; "
+                              "honest installs: 90   (80% or more)"])
 
 
 class Rules(unittest.TestCase):

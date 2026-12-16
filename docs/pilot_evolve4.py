@@ -8,8 +8,9 @@ gain runs `peace` with --immune-upkeep 0 and prints the median gain of a life
 over every organism record, and the c_u at which the fixed arm's cassette
 costs 25, 20, 15 or 10% of it (spec §4.7); a median gain not above 0 gives no
 c_u, and gain stops there. check runs `vertical`, `both` and `fixed` and
-prints M1 to M5, PASS or FAIL with their values, and the hours the study's 140
-runs would take on 8 workers, flagged above 4.
+prints M1 to M5, PASS or FAIL with their values; then a diagnostic of what a
+breach cost in vertical; and the hours the study's 140 runs would take on 8
+workers, flagged above 4.
 
 Both take --steps N (800), --max-layers 6|4 (6), --seeds A-B (101-106),
 --workers N (8 worlds at a time) and --label NAME (the command's name); check
@@ -21,9 +22,11 @@ computed: its log would read as an extinction.
 
 Blind. The pilot never computes or looks at both − vertical, or at any other
 difference the study tests. The one breach rate it computes is vertical's:
-criteria() reads breaches and attacks from no other arm, and nothing here
-prints a breach rate of both or fixed. A world's own output, which reports the
-breaches of every generation, goes to its run.log and never to the screen.
+criteria() reads breaches and attacks from no other arm, breach_cost() reads
+breaches, sink and free_breaches from vertical alone, and nothing here prints
+a breach rate of both or fixed, or anything drawn from their breaches. A
+world's own output, which reports the breaches of every generation, goes to
+its run.log and never to the screen.
 
 Fixed a priori, never set here: R = 3 rounds, f = a, m_p = 2, the margin
 m = 4, b0 = 8, N = 3, T_Q = 15, c_d = 1, and the rules for c_r and c_u; and
@@ -43,15 +46,24 @@ user is told; the study does not start.
 
 The criteria, pooled over the seeds, from generation T_Q to the last:
   M1  vertical: a mean breach rate from 0.2 to 0.8, ends included; at most one seed extinct
-  M2  both: a competent organism and an install in 80% or more of the generations
+  M2  both: a competent organism and an honest install in 80% or more of the generations
   M3  both: under 25% of offers starved, with only kin to go to
   M4  both: 5% to 95% of forged offers accepted, ends included
   M5  fixed: alive at the last generation in every seed
 A run's breach rate is the mean of breaches / attacks over those generations:
 one after an extinction counts as 1, one without attacks is left out (spec
-§5.2). In M2 a generation after an extinction has neither. In M3 an offer is
-one a resister makes, sent or starved; a record's `offers` counts those sent,
-so the share is starved / (offers + starved).
+§5.2). In M2 an honest install is one that was not forged, installs −
+forgeries_accepted (ruling R11: M2 asks whether the channel carries the cure,
+and forged uptake is M4's), and check prints how many there were beside it; a
+generation after an extinction has neither. In M3 an offer is one a resister
+makes, sent or starved; a record's `offers` counts those sent, so the share is
+starved / (offers + starved).
+
+Beside the criteria, and judged by none of them, check prints a diagnostic
+(ruling I3) for vertical alone, over the same generations: the mean energy a
+breach took, Σ sink / Σ breaches, and the share of breaches that took at least
+1, 1 − Σ free_breaches / Σ breaches. A breach takes a share λ of an energy
+that is rounded, so a poor organism's breach can cost it nothing.
 
 Seeds 101 to 106 unless --seeds says otherwise. The study's seeds, 7 to 26,
 are never run here: --seeds refuses them. Low --steps may be used to explore,
@@ -119,8 +131,11 @@ def criteria(logs, quantum_gen, total):
     Pooled over the seeds, generations `quantum_gen` to `total` − 1. Breaches
     and attacks are read from vertical alone. M1's value is {"breach_rate",
     "extinct"}: the mean of its seeds' breach rates, and how many seeds died
-    out. M2 to M4 are shares, None with nothing to count. M5's is the number
-    of seeds alive at the last generation.
+    out. M2's is {"share", "honest_installs"}: the share of generations with
+    a competent organism and an honest install, one that was not forged
+    (installs − forgeries_accepted, ruling R11), and how many honest installs
+    there were. M3 and M4 are shares. A share is None with nothing to count.
+    M5's value is the number of seeds alive at the last generation.
     """
     window = range(quantum_gen, total)
     rates = [r for r in (breach_rate(gens, quantum_gen, total) for gens in logs["vertical"]) if r is not None]
@@ -128,17 +143,34 @@ def criteria(logs, quantum_gen, total):
     extinct = sum(not lived(gens, total) for gens in logs["vertical"])
     slots = [have.get(t) for have in ({rec["gen"]: rec for rec in gens} for gens in logs["both"]) for t in window]
     recs = [rec for rec in slots if rec is not None]            # a slot is None after an extinction
-    busy = ratio(sum(rec["competent"] >= 1 and rec["installs"] >= 1 for rec in recs), len(slots))
+    honest = [rec["installs"] - rec["forgeries_accepted"] for rec in recs]
+    busy = ratio(sum(rec["competent"] >= 1 and n >= 1 for rec, n in zip(recs, honest)), len(slots))
     starved = sum(rec["starved"] for rec in recs)
     starving = ratio(starved, starved + sum(rec["offers"] for rec in recs))
     taken = ratio(sum(rec["forgeries_accepted"] for rec in recs), sum(rec["forgeries"] for rec in recs))
     alive = sum(lived(gens, total) for gens in logs["fixed"])
     return {"M1": {"value": {"breach_rate": rate, "extinct": extinct},
                    "pass": rate is not None and 0.2 <= rate <= 0.8 and extinct <= 1},
-            "M2": {"value": busy, "pass": busy is not None and busy >= 0.8},
+            "M2": {"value": {"share": busy, "honest_installs": sum(honest)}, "pass": busy is not None and busy >= 0.8},
             "M3": {"value": starving, "pass": starving is not None and starving < 0.25},
             "M4": {"value": taken, "pass": taken is not None and 0.05 <= taken <= 0.95},
             "M5": {"value": alive, "pass": len(logs["fixed"]) > 0 and alive == len(logs["fixed"])}}
+
+
+def breach_cost(logs, quantum_gen, total):
+    """What a breach took in vertical (ruling I3): a diagnostic, not a criterion, and nothing passes or fails on it.
+
+    Pooled over the seeds, generations `quantum_gen` to `total` − 1, and read
+    from vertical alone, as M1 is: {"mean": Σ sink / Σ breaches, the mean
+    energy a breach took, "costly": 1 − Σ free_breaches / Σ breaches, the
+    share of breaches that took at least 1}. Both are None without a breach.
+    """
+    recs = [rec for gens in logs["vertical"] for rec in gens if quantum_gen <= rec["gen"] < total]
+    breaches = sum(rec["breaches"] for rec in recs)
+    if not breaches:
+        return {"mean": None, "costly": None}
+    return {"mean": sum(rec["sink"] for rec in recs) / breaches,
+            "costly": 1 - sum(rec["free_breaches"] for rec in recs) / breaches}
 
 
 def cu_for(median_gain, share, fixed_bits=44):
@@ -298,12 +330,21 @@ def verdicts(found, quantum_gen, n):
     texts = {"M1": "vertical, mean breach rate from generation %d: %s; seeds extinct: %d of %d   "
                    "(0.2 to 0.8; at most 1)" % (quantum_gen, "none to count" if rate is None else "%.3f" % rate,
                                                 value["M1"]["extinct"], n),
-             "M2": "both, generations with a competent organism and an install: %s   (80%% or more)"
-                   % share(value["M2"]),
+             "M2": "both, generations with a competent organism and an honest install: %s; honest installs: %d   "
+                   "(80%% or more)" % (share(value["M2"]["share"]), value["M2"]["honest_installs"]),
              "M3": "both, offers starved, with only kin to go to: %s   (under 25%%)" % share(value["M3"]),
              "M4": "both, forged offers accepted: %s   (5%% to 95%%)" % share(value["M4"]),
              "M5": "fixed, seeds alive at the last generation: %d of %d   (every seed)" % (value["M5"], n)}
     return ["%s %s  %s" % (name, "PASS" if found[name]["pass"] else "FAIL", text) for name, text in texts.items()]
+
+
+def diagnostics(cost, quantum_gen):
+    """The lines check prints for breach_cost(): each says it is a diagnostic, not a criterion, and names vertical."""
+    head = "diagnostic, not a criterion: vertical from generation %d, " % quantum_gen
+    none = "no breach to count"
+    return [head + "the mean energy a breach took: %s" % (none if cost["mean"] is None else "%.2f" % cost["mean"]),
+            head + "breaches that took at least 1: %s" % (none if cost["costly"] is None
+                                                          else "%.1f%%" % (100 * cost["costly"]))]
 
 
 def compute(seconds, max_layers):
@@ -318,7 +359,8 @@ def compute(seconds, max_layers):
 
 
 def check(opt):
-    """vertical, both and fixed: M1 to M5, PASS or FAIL with their values, and the compute projection."""
+    """vertical, both and fixed: M1 to M5, PASS or FAIL with their values, vertical's breach cost as a diagnostic, and
+    the compute projection."""
     flags = ["--immune-upkeep", repr(opt.immune_upkeep)]
     for flag, _, _ in TUNED:
         value = getattr(opt, flag[2:].replace("-", "_"))
@@ -330,6 +372,7 @@ def check(opt):
     logs = {arm: [jsonl(folders[arm, seed] / ("net_world-immune-%s.jsonl" % arm)) for seed in opt.seeds]
             for arm in ARMS}
     print("\n".join(verdicts(criteria(logs, quantum_gen, total), quantum_gen, len(opt.seeds))))
+    print("\n".join(diagnostics(breach_cost(logs, quantum_gen, total), quantum_gen)))
     print(compute(seconds, opt.max_layers))
     exploring(opt, "every value, and the compute,")
 
