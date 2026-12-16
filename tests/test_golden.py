@@ -50,6 +50,8 @@ class Golden(unittest.TestCase):
 class ImmuneCoverage(unittest.TestCase):
     """The imm-* records, read and not run: between them every event of the immune world happens."""
 
+    ARMS = [name for name in CASES if name.startswith("imm-")]
+
     def total(self, name, key):
         return sum(r[key] for r in jsonl(GOLDEN / (name + ".jsonl")))
 
@@ -59,11 +61,37 @@ class ImmuneCoverage(unittest.TestCase):
                     "trapdoored"):
             self.assertGreater(both(key), 0, key)
         self.assertGreater(both("forgeries"), both("forgeries_accepted"))
+        self.assertGreater(both("installs"), both("forgeries_accepted"))     # honest uptake: not every install forged
         self.assertGreater(self.total("imm-horizontal", "starved"), 0)
         self.assertGreater(self.total("imm-sham", "accepted"), 0)
         self.assertEqual(self.total("imm-sham", "installs"), 0)
         self.assertEqual(self.total("imm-peace", "attacks"), 0)
         self.assertEqual(self.total("imm-vertical", "forgeries"), 0)
+
+    def test_every_immune_record_reaches_the_quantum_era(self):
+        """Every arm meets the quantum attacker (ruling R9), the fixed arm is attacked there, and an arm with the
+        channel open lives a generation past its first quantum one, so the channel works across a quantum birth."""
+        quantum = {name: [r for r in jsonl(GOLDEN / (name + ".jsonl")) if r["quantum_share"] == 1.0]
+                   for name in self.ARMS}
+        self.assertEqual(len(quantum), 7)
+        for name, records in quantum.items():
+            self.assertTrue(records, name)
+        self.assertTrue(any(r["attacks"] > 0 for r in quantum["imm-fixed"]))
+        self.assertTrue(any(len(quantum[name]) >= 2 for name in ("imm-horizontal", "imm-both", "imm-sham")),
+                        {name: [r["gen"] for r in quantum[name]] for name in quantum})
+
+    def test_each_organisms_share_adds_up_to_its_generation(self):
+        """What breaches took, and the forged cassettes installed (none in sham, where nothing is), organism by
+        organism, add up to the generation's sink and accepted forgeries."""
+        for name in self.ARMS:
+            with self.subTest(run=name):
+                orgs = jsonl(GOLDEN / (name + ".organisms.jsonl"))
+                for r in jsonl(GOLDEN / (name + ".jsonl")):
+                    mine = [o for o in orgs if o["gen"] == r["gen"]]
+                    self.assertEqual(sum(o["imm_loss"] for o in mine), r["sink"])
+                    installed = sum(o["forged_installed"] for o in mine)
+                    self.assertEqual(installed, 0 if name == "imm-sham" else r["forgeries_accepted"])
+                    self.assertLessEqual(r["free_breaches"], r["breaches"])
 
     def test_the_fixed_arm_carries_one_cassette_throughout(self):
         flags = CASES["imm-fixed"]
@@ -72,6 +100,7 @@ class ImmuneCoverage(unittest.TestCase):
                                                        value("--attack-double")), True)
         orgs = jsonl(GOLDEN / "imm-fixed.organisms.jsonl")
         self.assertEqual({(o["imm_scheme"], o["imm_bits"]) for o in orgs}, {("hash", bits)})
+        self.assertEqual(len({o["imm_tag"] for o in orgs}), 1)               # one tag: the very same cassette
 
 
 class Comparison(unittest.TestCase):
