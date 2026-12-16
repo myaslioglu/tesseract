@@ -494,11 +494,23 @@ reported as a deviation, with the reason.
 - **Starting again.** A run whose generation log is in `data/evolve4/` is
   skipped; the others start from scratch with the same seed.
 - **Guards while it runs.**
-  - Before every launch it checks again that the seven files are committed and unchanged, and that the branch is the one it started on. Its own backup commits move HEAD, so it accepts a later HEAD only if everything changed since the start lies under `data/evolve4/`; anything else stops the batch, and nothing new starts.
-  - One runner works at a time: a lock file in `runs/evolve4/`, and a refusal to start while world processes of an earlier batch are alive.
-  - Git commands run without a terminal prompt and with a timeout. A push is made outside the runner's lock, and a failed or timed-out push is retried at the next fifteen-minute mark.
-  - At the end, files kept but not committed get one sweep commit, and `batch.done` is withheld while any remain.
-  - It prints one line when the batch starts, one per kept run, one per git failure and one at the end, and never a result.
+  - Before every launch it checks again that the seven files are committed
+    and unchanged, and that the branch is the one it started on. Its own
+    backup commits move HEAD, so it accepts a later HEAD only if everything
+    changed since the start lies under `data/evolve4/`; anything else stops
+    the batch, and nothing new starts.
+  - One runner works at a time: a lock file in `runs/evolve4/`, and a
+    refusal to start while world processes of an earlier batch are alive. A
+    lock left by a runner whose process is no longer alive is stale: it is
+    noted and cleared.
+  - Git commands run without a terminal prompt and with a timeout. A push is
+    made outside the runner's internal lock, and a failed or timed-out push
+    is retried at the next fifteen-minute mark.
+  - With `--backup`, at the end, files kept but not committed get one sweep
+    commit, and `batch.done` is withheld while any remain.
+  - It prints one line when the batch starts, one per kept run, one per git
+    failure, one for whatever stops the batch and one at the end, and never
+    a result.
 
 The analysis script runs once, after all 140 runs are kept. Before that, two
 checks that read no result: every kept file is compared, byte for byte, with
