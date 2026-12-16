@@ -1,17 +1,22 @@
-"""evolve-4's planned analysis, docs/make_evolve4.py.
+"""evolve-4's planned analysis, docs/make_evolve4.py, and the script that makes the study's runs, docs/run_evolve4.py.
 
 No world runs in these tests. The analysis reads made-up runs, written here with numbers that add up as a world's
-do.
+do; the runner's worlds are stand-ins that write files or fail, and its git is a repository made for the test.
 """
+import dataclasses
 import importlib.util
 import inspect
 import json
+import os
 import random
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -28,7 +33,11 @@ def script(name):
 
 make = script("make_evolve4")
 pilot = script("pilot_evolve4")
+runner = script("run_evolve4")
 CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
+PLAN = ["pill.py", "world_net.py", "immune.py", "immune_world.py", "docs/EVOLVE4.md", "docs/make_evolve4.py",
+        "docs/run_evolve4.py"]
+KEPT = (".config.json", ".organisms.jsonl", ".trapdoors.jsonl", ".report.md", ".jsonl")
 
 G, T_Q, SEEDS = 30, 15, range(7, 27)
 ARMS = ("none", "vertical", "horizontal", "both", "sham", "fixed", "peace")
@@ -514,6 +523,336 @@ class Power(unittest.TestCase):
         self.assertEqual({k: defaults[k].default for k in ("diffs", "trials", "n", "splits", "seed")},
                          {"diffs": (0.5, 0.65, 0.8, 0.9, 1.0, 1.1), "trials": 1000, "n": 20, "splits": 2000,
                           "seed": 0})
+
+
+# ---------------------------------------------------------------- the runner
+def git(folder, *args):
+    done = subprocess.run(["git", "-C", str(folder)] + list(args), capture_output=True, text=True)
+    if done.returncode != 0:
+        raise AssertionError("git %s: %s" % (" ".join(args), done.stderr))
+    return done.stdout
+
+
+def repository(folder, files=PLAN, commit=True):
+    """A git repository in `folder` holding `files`, each a line of text, committed unless `commit` is false."""
+    folder = Path(folder)
+    git(folder.parent, "init", "-q", str(folder))
+    git(folder, "config", "user.name", "test")
+    git(folder, "config", "user.email", "test@example.invalid")
+    git(folder, "config", "commit.gpgsign", "false")
+    for name in files:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("%s as it stands\n" % name, encoding="utf-8")
+    if commit:
+        git(folder, "add", "--", *files)
+        git(folder, "commit", "-q", "-m", "the plan")
+    return folder
+
+
+def world_files(out, arm, report=True, extra=()):
+    """What a world of `arm` writes in `out`: its five files (the report only if `report`), with something in each,
+    and its bulk folders, net_pop and net_dead, each with a genome in it. `extra` names more files to write."""
+    out = Path(out)
+    for name, text in (("net_config-immune-%s.json" % arm, '{"arm": "%s"}' % arm),
+                       ("net_organisms-immune-%s.jsonl" % arm, '{"gen": 0, "id": "a"}\n'),
+                       ("net_trapdoors-immune-%s.jsonl" % arm, ""),
+                       ("net_world-immune-%s.jsonl" % arm, '{"gen": 0}\n{"gen": 1}\n')) + tuple(
+                           (name, "x") for name in extra):
+        (out / name).write_text(text, encoding="utf-8")
+    for bulk in ("net_pop-immune-%s/gen001" % arm, "net_dead-immune-%s" % arm):
+        (out / bulk).mkdir(parents=True)
+        (out / bulk / "001-0001.json").write_text("{}", encoding="utf-8")
+    if report:
+        (out / ("net_report-immune-%s.md" % arm)).write_text("# report\n", encoding="utf-8")
+
+
+class Stand:
+    """A stand-in for world_net.py: it writes what a world would, or fails, as told; and counts its launches."""
+
+    def __init__(self, fail=lambda arm, seed, attempt: False):
+        self.fail, self.launched = fail, []
+
+    def __call__(self, arm, seed, out):
+        self.launched.append((arm, seed))
+        attempt = self.launched.count((arm, seed))
+        if self.fail(arm, seed, attempt):
+            (Path(out) / ("net_config-immune-%s.json" % arm)).write_text("{}", encoding="utf-8")   # killed early
+            return 1
+        world_files(out, arm)
+        return 0
+
+
+def notes(batch):
+    return [json.loads(line) for line in batch.status.read_text(encoding="utf-8").splitlines()]
+
+
+class Runner(unittest.TestCase):
+    def folder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def batch(self, launch, backup=False, root=None):
+        root = root or self.folder()
+        b = runner.Batch(root, backup=backup, launch=launch)
+        b.runs.mkdir(parents=True, exist_ok=True)
+        b.data.mkdir(parents=True, exist_ok=True)
+        return b
+
+    def test_the_runner_refuses_to_start_unless_its_seven_files_are_committed_as_they_stand(self):
+        self.assertEqual(runner.PLAN, PLAN)
+        here = repository(self.folder() / "repo", commit=False)
+        self.assertRegex(runner.refusal(here), r"the plan comes before the runs")        # in no commit yet
+        git(here, "add", "--", *PLAN)
+        self.assertRegex(runner.refusal(here), r"docs/EVOLVE4\.md")                       # added, not committed
+        git(here, "commit", "-q", "-m", "the plan")
+        self.assertIsNone(runner.refusal(here))                                           # committed as it stands
+        (here / "immune_world.py").write_text("changed\n", encoding="utf-8")
+        self.assertRegex(runner.refusal(here), r"immune_world\.py")                       # changed since
+        git(here, "checkout", "--", "immune_world.py")
+        self.assertIsNone(runner.refusal(here))
+        git(here, "rm", "-q", "--cached", "docs/make_evolve4.py")
+        self.assertRegex(runner.refusal(here), r"docs/make_evolve4\.py")                  # no longer in git
+        self.assertIsNotNone(runner.refusal(self.folder()))                               # no repository at all
+        other = repository(self.folder() / "other", files=PLAN[:-1])                       # one never added
+        self.assertRegex(runner.refusal(other), r"the plan comes before the runs")
+
+    def test_the_runner_stops_before_anything_runs_when_it_refuses(self):
+        here = repository(self.folder() / "repo", commit=False)
+        shutil.copy(REPO / "docs" / "run_evolve4.py", here / "docs" / "run_evolve4.py")
+        done = run(here / "docs" / "run_evolve4.py", cwd=here, timeout=120)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertRegex(done.stderr, r"the plan comes before the runs")
+        self.assertFalse((here / "runs").exists())
+        self.assertFalse((here / "data").exists())
+
+    def test_the_queue_goes_seed_by_seed_so_the_seven_arms_advance_together(self):
+        self.assertEqual(len(runner.JOBS), 140)
+        self.assertEqual(len(set(runner.JOBS)), 140)
+        for k in range(20):
+            self.assertEqual(runner.JOBS[7 * k:7 * k + 7], [(arm, 7 + k) for arm in ARMS])
+
+    def test_eight_runs_at_a_time_unless_evolve4_workers_says_another_number(self):
+        self.assertEqual(runner.workers({}), 8)
+        self.assertEqual(runner.workers({"EVOLVE4_WORKERS": ""}), 8)
+        self.assertEqual(runner.workers({"EVOLVE4_WORKERS": "3"}), 3)
+        self.assertEqual(runner.workers({"EVOLVE4_WORKERS": "0"}), 1)
+
+    def test_each_world_is_the_plans_line_with_one_thread(self):
+        """The command is the line of docs/EVOLVE4.md, Design, with the arm, the seed and the run's own folder; and
+        its linear algebra has one thread, the macOS library's too."""
+        line = re.search(r"```\n(python3 world_net\.py .*?)```", (REPO / "docs" / "EVOLVE4.md").read_text("utf-8"),
+                         re.S).group(1).split()
+        out = Path("/somewhere/runs/evolve4/both-s12")
+        made = runner.command("both", 12, out)
+        self.assertEqual(made[0], sys.executable)
+        self.assertEqual(Path(made[1]).name, "world_net.py")
+        planned = [{"ARM": "both", "SEED": "12", "runs/evolve4/ARM-sSEED": str(out)}.get(t, t) for t in line[2:]]
+        self.assertEqual(made[2:], planned)
+        self.assertEqual(runner.ONE_THREAD, {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+                                             "MKL_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"})
+        with mock.patch.object(runner.subprocess, "run", return_value=mock.Mock(returncode=0)) as launched:
+            out = self.folder()
+            self.assertEqual(runner.world("fixed", 7, out), 0)
+        args, kwargs = launched.call_args
+        self.assertEqual(args[0], runner.command("fixed", 7, out))
+        self.assertTrue(all(kwargs["env"][k] == "1" for k in runner.ONE_THREAD))
+        self.assertTrue((out / "run.log").exists())                       # the world's output goes to its run.log
+
+    def test_the_analysis_checks_for_what_the_runners_line_makes_the_world_record(self):
+        """The world's own parser reads the runner's command; the settings it makes, and the immune parameters it
+        resolves, are those docs/make_evolve4.py's checks require of every config."""
+        sys.path.insert(0, str(REPO))
+        import immune_world
+        import world_net
+        for arm in ARMS:
+            with self.subTest(arm), mock.patch.object(sys, "argv", runner.command(arm, 7, Path("/x"))[1:]):
+                opt = world_net.options()
+            given = {field: getattr(opt, field) for _, field, _, _ in world_net.IMMUNE_FLAGS
+                     if getattr(opt, field) is not None}
+            params = immune_world.ImmuneParams(arm, gens=opt.gens, K=opt.K, **given)
+            resolved = dict(dataclasses.asdict(params), forge_rate=params.attack_rate if params.forge_rate is None
+                            else params.forge_rate)
+            self.assertEqual({k: resolved[k] for k in make.IMMUNE}, make.IMMUNE)
+            world = {"gens": opt.gens, "K": opt.K, "steps": opt.steps, "eras": opt.eras, "momentum": opt.momentum,
+                     "arch_mu": opt.arch_mu, "max_layers": opt.max_layers, "rank": opt.rank, "control": opt.control,
+                     "questions": opt.questions, "founder_layers": opt.layers or world_net.SEED["arch"]["layers"],
+                     "kin": opt.kin, "foreign": opt.foreign, "net": opt.net}
+            self.assertEqual(world, make.WORLD)
+            self.assertEqual((opt.immune, opt.seed, opt.out), (arm, 7, Path("/x")))
+
+    def test_a_run_is_complete_only_after_exit_0_with_its_report_and_one_of_each_log(self):
+        def made(exit_code=0, **kw):
+            out = self.folder()
+            world_files(out, "both", **kw)
+            return runner.complete(out, "both", exit_code), out
+
+        files, out = made()
+        self.assertEqual([p.name for p in files], ["net_config-immune-both.json", "net_organisms-immune-both.jsonl",
+                                                   "net_trapdoors-immune-both.jsonl", "net_report-immune-both.md",
+                                                   "net_world-immune-both.jsonl"])       # the generation log last
+        self.assertTrue(all(p.parent == out for p in files))
+        self.assertIsNone(made(exit_code=1)[0])                                          # exited with an error
+        self.assertIsNone(made(exit_code=-9)[0])                                         # killed
+        self.assertIsNone(made(report=False)[0])                                         # no report: cut short
+        self.assertIsNone(made(extra=["net_world-immune-both.jsonl.old"])[0])            # two generation logs
+        self.assertIsNone(made(extra=["net_config-immune-none.json"])[0])                # another arm's config
+        out = self.folder()
+        world_files(out, "both")
+        (out / "net_trapdoors-immune-both.jsonl").unlink()
+        self.assertIsNone(runner.complete(out, "both", 0))                               # no ledger
+        self.assertIsNone(runner.complete(out, "none", 0))                               # another arm's files
+
+    def test_the_keep_step_copies_the_five_files_unopened_each_through_a_part_file_the_generation_log_last(self):
+        b = self.batch(Stand())
+        out = b.runs / "sham-s9"
+        out.mkdir()
+        world_files(out, "sham")
+        moved, replace = [], os.replace
+
+        def renaming(source, target):
+            moved.append((Path(source).name, Path(target).name))
+            replace(source, target)
+
+        with mock.patch.object(runner.os, "replace", side_effect=renaming):
+            kept = b.keep("sham-s9", runner.complete(out, "sham", 0))
+        self.assertEqual(moved, [("sham-s9%s.part" % s, "sham-s9%s" % s) for s in KEPT])   # .jsonl last
+        self.assertEqual([p.name for p in kept], ["sham-s9" + s for s in KEPT])
+        for suffix, source in zip(KEPT, runner.complete(out, "sham", 0)):
+            self.assertEqual((b.data / ("sham-s9" + suffix)).read_bytes(), source.read_bytes())   # byte for byte
+        self.assertEqual(sorted(p.name for p in b.data.iterdir()), sorted("sham-s9" + s for s in KEPT))   # no .part
+
+    def test_a_kept_run_loses_its_pop_and_dead_folders_and_keeps_its_logs(self):
+        stand = Stand()
+        b = self.batch(stand)
+        b.job("vertical", 11)
+        out = b.runs / "vertical-s11"
+        self.assertEqual(stand.launched, [("vertical", 11)])
+        self.assertEqual(sorted(p.name for p in out.iterdir()),
+                         ["net_config-immune-vertical.json", "net_organisms-immune-vertical.jsonl",
+                          "net_report-immune-vertical.md", "net_trapdoors-immune-vertical.jsonl",
+                          "net_world-immune-vertical.jsonl"])
+        self.assertTrue(all((b.data / ("vertical-s11" + s)).exists() for s in KEPT))
+        said = notes(b)
+        self.assertEqual(said[0]["job"], "vertical-s11")
+        self.assertEqual((said[0]["attempt"], said[0]["exit"], said[0]["report"]), (1, 0, True))
+        self.assertEqual(said[0]["files"], {"net_config": 1, "net_organisms": 1, "net_trapdoors": 1,
+                                            "net_report": 1, "net_world": 1})
+        self.assertEqual((said[1]["kept"], said[1]["deleted"]), (5, ["net_pop-immune-vertical",
+                                                                    "net_dead-immune-vertical"]))
+
+    def test_bulk_folders_that_cannot_be_deleted_stop_nothing(self):
+        stand = Stand()
+        b = self.batch(stand)
+        with mock.patch.object(b, "drop_bulk", side_effect=PermissionError("busy")):
+            b.job("peace", 8)
+            b.job("peace", 9)
+        self.assertEqual(stand.launched, [("peace", 8), ("peace", 9)])
+        self.assertTrue(b.kept("peace", 8) and b.kept("peace", 9))
+        self.assertEqual([n["deleted"] for n in notes(b) if "kept" in n], ["not deleted: busy"] * 2)
+
+    def test_only_the_two_bulk_folders_of_a_run_folder_are_ever_deleted(self):
+        b = self.batch(Stand())
+        out = b.runs / "fixed-s7"
+        out.mkdir()
+        world_files(out, "fixed", extra=["net_pop-notes.txt"])
+        (out / "net_pop-immune-other").mkdir()                            # a folder by another name stays
+        self.assertEqual(b.drop_bulk(out, "fixed"), ["net_pop-immune-fixed", "net_dead-immune-fixed"])
+        self.assertEqual(sorted(p.name for p in out.iterdir() if p.is_dir()), ["net_pop-immune-other"])
+        self.assertTrue((out / "net_pop-notes.txt").exists())
+        elsewhere = self.folder() / "fixed-s7"                           # a run folder's name, elsewhere
+        elsewhere.mkdir()
+        for folder, arm in ((elsewhere, "fixed"), (b.runs, "fixed"), (out, ""), (out, "fixed/.."), (out, "both"),
+                            (b.runs / "fixed-s7" / "..", "fixed")):
+            with self.subTest(folder=str(folder), arm=arm), self.assertRaises(ValueError):
+                b.drop_bulk(folder, arm)
+
+    def test_a_run_already_kept_is_skipped(self):
+        stand = Stand()
+        b = self.batch(stand)
+        (b.data / "both-s20.jsonl").write_text('{"gen": 0}\n', encoding="utf-8")
+        b.job("both", 20)
+        self.assertEqual(stand.launched, [])
+        self.assertFalse((b.runs / "both-s20").exists())
+        (b.data / "both-s21.config.json").write_text("{}", encoding="utf-8")   # a keep cut short: made again
+        b.job("both", 21)
+        self.assertEqual(stand.launched, [("both", 21)])
+
+    def test_a_run_not_complete_is_made_again_from_scratch_three_times_in_all(self):
+        stand = Stand(fail=lambda arm, seed, attempt: attempt < 3)
+        b = self.batch(stand)
+        seen = []
+        launch = b.launch
+
+        def looking(arm, seed, out):                                       # what the folder holds before each try
+            seen.append(sorted(p.name for p in Path(out).iterdir()))
+            return launch(arm, seed, out)
+
+        b.launch = looking
+        b.job("horizontal", 13)
+        self.assertEqual(stand.launched, [("horizontal", 13)] * 3)
+        self.assertEqual(seen, [[]] * 3)                                   # from scratch: nothing left of a try
+        self.assertTrue((b.data / "horizontal-s13.jsonl").exists())
+        self.assertEqual([(n["attempt"], n["exit"]) for n in notes(b) if "attempt" in n], [(1, 1), (2, 1), (3, 0)])
+        self.assertFalse(b.stopping.is_set())
+
+    def test_a_run_that_fails_three_times_stops_the_batch_without_its_done_mark(self):
+        stand = Stand(fail=lambda arm, seed, attempt: (arm, seed) == ("horizontal", 7))
+        b = self.batch(stand)
+        jobs = runner.JOBS[:10]
+        self.assertRegex(b.run_all(jobs, workers=1), r"^8 runs are not kept")
+        self.assertEqual(stand.launched, [("none", 7), ("vertical", 7)] + [("horizontal", 7)] * 3)   # then no more
+        self.assertFalse((b.runs / "batch.done").exists())
+        said = notes(b)
+        self.assertEqual([(n["job"], n["error"]) for n in said if "error" in n],
+                         [("horizontal-s7", "not complete three times: the study stops")])
+        self.assertEqual(said[-1]["batch"], "finished")
+        self.assertEqual(said[-1]["not_kept"], ["%s-s%d" % j for j in jobs[2:]])
+        self.assertEqual(sum(1 for n in said if n.get("skipped")), 7)      # the seven queued behind it never start
+
+    def test_a_whole_batch_is_kept_noted_and_marked_done(self):
+        stand = Stand()
+        b = self.batch(stand)
+        (b.data / "none-s7.jsonl").write_text("{}\n", encoding="utf-8")   # kept by an earlier batch
+        self.assertIsNone(b.run_all(runner.JOBS[:14], workers=3))
+        self.assertEqual(sorted(stand.launched), sorted(runner.JOBS[1:14]))
+        self.assertTrue((b.runs / "batch.done").exists())
+        start = notes(b)[0]
+        self.assertEqual(start["batch"], "started")
+        for key in ("commit", "workers", "to_run", "of", "platform", "machine", "processor", "cpu", "python", "numpy"):
+            self.assertIn(key, start)
+        self.assertEqual((start["workers"], start["to_run"], start["of"]), (3, 13, 14))
+        self.assertEqual(start["numpy"], np.__version__)
+        self.assertEqual(start["python"], "%d.%d.%d" % sys.version_info[:3])
+        if sys.platform == "darwin":
+            self.assertTrue(start["cpu"])                                 # sysctl machdep.cpu.brand_string
+
+    def test_with_backup_each_kept_run_is_committed_alone_marked_skip_ci_and_pushed_every_fifteen_minutes(self):
+        top = self.folder()
+        remote = top / "remote.git"
+        git(top, "init", "-q", "--bare", str(remote))
+        here = repository(top / "repo")
+        git(here, "remote", "add", "origin", str(remote))
+        (here / "pill.py").write_text("an unrelated change, staged\n", encoding="utf-8")
+        git(here, "add", "pill.py")
+        b = self.batch(Stand(), backup=True, root=here)
+        self.assertEqual(b.push(), 0)                                     # as the batch starts
+        b.job("both", 7)
+        b.job("both", 8)                                                  # within fifteen minutes: not pushed
+        log = git(here, "log", "--format=%s%n%b%n--", "-2")
+        self.assertEqual(log.count("[skip ci]"), 2)
+        self.assertNotIn("Co-Authored-By", log)
+        self.assertIn("both-s8 is complete", log)
+        shown = git(here, "show", "--name-only", "--format=", "HEAD").split()
+        self.assertEqual(sorted(shown), sorted("data/evolve4/both-s8" + s for s in KEPT))   # logs only
+        self.assertEqual(git(here, "diff", "--cached", "--name-only").split(), ["pill.py"])  # left as it was
+        branch = "refs/heads/" + git(here, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        self.assertEqual(git(remote, "rev-parse", branch), git(here, "rev-parse", "HEAD~2"))   # the plan alone
+        b.pushed_at -= runner.PUSH_EVERY                                  # fifteen minutes later
+        b.job("both", 9)
+        self.assertEqual(git(remote, "rev-parse", branch), git(here, "rev-parse", "HEAD"))
+        said = [n for n in notes(b) if "commit_exit" in n]
+        self.assertEqual([(n["commit_exit"], n["push_exit"]) for n in said], [(0, None), (0, None), (0, 0)])
 
 
 if __name__ == "__main__":
