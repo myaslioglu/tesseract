@@ -198,6 +198,32 @@ def cmd_log_verify(args, home: Home) -> int:
     return EXIT_DENIED
 
 
+# --- sign and run -----------------------------------------------------------------------------------------------
+
+
+def _open(home: Home):
+    from .gate import Gate
+    return Gate.open(home, clock.now())
+
+
+def cmd_sign(args, home: Home) -> int:
+    from .adapters import files
+    gate = _open(home)
+    if args.bundle:
+        if args.files:
+            raise UsageError("give either --bundle DIR or files, not both")
+        return files.sign_bundle(gate, Path(args.bundle))
+    if not args.files:
+        raise UsageError("name the files to sign")
+    return files.sign_paths(gate, [Path(f) for f in args.files], inspect=args.inspect)
+
+
+def cmd_run(args, home: Home) -> int:
+    from .adapters import files
+    return files.run_path(_open(home), Path(args.file), list(args.args),
+                          interpreter=[args.with_program] if args.with_program else None)
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -236,6 +262,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
     p.add_argument("--root-dir", required=True)
     p.set_defaults(handler=cmd_root_check)
+
+    p = sub.add_parser("sign", help="sign code with this machine's sign key")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--bundle", metavar="DIR")
+    p.add_argument("--inspect", action="store_true", help="inspect, then sign now")
+    p.set_defaults(handler=cmd_sign)
+
+    p = sub.add_parser("run", help="check code and run exactly the verified bytes")
+    p.add_argument("--with", dest="with_program", metavar="PROGRAM")
+    p.add_argument("file")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    p.set_defaults(handler=cmd_run)
 
     p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
     p.set_defaults(handler=cmd_status)

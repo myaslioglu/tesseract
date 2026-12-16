@@ -1,0 +1,215 @@
+"""The files & code boundary: sign, run (Task 13), in (Task 14), out (Task 15)."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+from .. import prompts, runner, sigstore
+from ..checks.documents import builtin_findings, threat_findings
+from ..crypto import sign_object
+from ..decide import Decision, Request
+from ..errors import OwnerNeeded, UsageError
+from ..gate import Gate
+from ..schema import canonical, object_id, sha256_hex
+
+EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED = 0, 20, 21, 22
+PAGE = 40
+MAX_BUNDLE_FILES = 10_000
+
+
+def _read(path: Path) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError as exc:
+        raise UsageError(f"cannot read {path}: {exc.strerror or exc}") from None
+
+
+def _date(ts: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def _block_advisories(gate: Gate, sha: str) -> list:
+    chains = gate.extra.get("chains", {})
+    return [a for chain in chains.values() for a in chain.advisories
+            if a.action == "block_hash" and a.args.get("sha256") == sha]
+
+
+def blocks_allow_signing(gate: Gate, sha: str) -> bool:
+    """A root block refuses signing; a machine's block needs the whole digest typed after its evidence is shown."""
+    sources = gate.state.effective.blocks.get(sha, frozenset())
+    if not sources:
+        return True
+    if any(s.cls == "root" for s in sources):
+        prompts.say("refused: the root has blocked these bytes; only the root can cancel this block")
+        return False
+    for a in _block_advisories(gate, sha):
+        cert = gate.state.trust.key(a.issuer)
+        machine = cert.machine if cert else "?"
+        prompts.say(f"blocked by {machine} on {_date(a.issued_at)}: evidence {a.args.get('evidence')}")
+    typed = prompts.ask("Type the whole 64-character digest to sign these bytes anyway: ")
+    if typed.strip().lower() != sha:
+        prompts.say("not signed: the digest does not match")
+        return False
+    return True
+
+
+def _own_cert(gate: Gate) -> dict | None:
+    cert = gate.state.trust.key(gate.sign_kid) if gate.sign_kid else None
+    return cert.obj if cert else None
+
+
+def _write_signature(path: Path, sig: dict) -> None:
+    target = sigstore.gsig_path(path) if sig["subject"]["kind"] == "file" else path / sigstore.BUNDLE_SIG
+    tmp = target.with_name(target.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, canonical(sig))
+    finally:
+        os.close(fd)
+    os.replace(tmp, target)
+
+
+def _sign(gate: Gate, key, subject: dict, basis: str, where: Path, display: str, size: int) -> dict:
+    body = {"v": 1, "type": "sig", "purpose": "code", "basis": basis, "subject": subject, "signed_at": gate.now}
+    cert = _own_cert(gate)
+    if cert is not None:
+        body["cert"] = cert
+    sig = sign_object(key, body)
+    _write_signature(where, sig)
+    sigstore.store(gate.home, sig)
+    gate.log_event("sign", subject=display, sha256=subject.get("sha256"), size=size, actor="owner",
+                   sig_id=object_id(sig), detail={"basis": basis, "purpose": "code", "kind": subject["kind"]})
+    return sig
+
+
+def _file_subject(path: Path, data: bytes) -> dict:
+    return {"kind": "file", "name": Path(path).name, "size": len(data), "sha256": sha256_hex(data)}
+
+
+def sign_paths(gate: Gate, paths: list[Path], *, inspect: bool) -> int:
+    if not prompts.interactive():
+        raise OwnerNeeded("signing needs the owner at a terminal")
+    files = [(Path(p), _read(Path(p))) for p in paths]
+    if inspect:
+        for path, data in files:
+            if not inspect_and_sign(gate, path, data):
+                return EXIT_DENIED
+        return EXIT_OK
+    for path, data in files:
+        if not blocks_allow_signing(gate, sha256_hex(data)):
+            return EXIT_DENIED
+    key = gate.sign_key()
+    for path, data in files:
+        _sign(gate, key, _file_subject(path, data), "authored", path, path.name, len(data))
+        print(f"signed {path}")
+    return EXIT_OK
+
+
+def sign_bundle(gate: Gate, directory: Path) -> int:
+    if not prompts.interactive():
+        raise OwnerNeeded("signing needs the owner at a terminal")
+    directory = Path(directory)
+    if not directory.is_dir():
+        raise UsageError(f"{directory} is not a directory")
+    entries = []
+    for path in sorted(directory.rglob("*")):
+        rel = path.relative_to(directory)
+        if path.is_symlink() or not path.is_file() or any(part.startswith(".") for part in rel.parts):
+            continue
+        entries.append((rel.as_posix(), _read(path)))
+        if len(entries) > MAX_BUNDLE_FILES:
+            raise UsageError(f"a bundle holds at most {MAX_BUNDLE_FILES} files")
+    if not entries:
+        raise UsageError(f"{directory} holds no files to sign")
+    entries.sort(key=lambda e: e[0])
+    for _, data in entries:
+        if not blocks_allow_signing(gate, sha256_hex(data)):
+            return EXIT_DENIED
+    subject = {"kind": "bundle", "files": [{"path": rel, "size": len(data), "sha256": sha256_hex(data)}
+                                           for rel, data in entries]}
+    key = gate.sign_key()
+    _sign(gate, key, subject, "authored", directory, directory.name, sum(len(d) for _, d in entries))
+    print(f"signed {len(entries)} files in {directory}")
+    return EXIT_OK
+
+
+def _describe(data: bytes) -> tuple[str, list[str] | None]:
+    try:
+        text = data.decode("utf-8")
+        if "\x00" not in text:
+            return "text", text.splitlines()
+    except UnicodeDecodeError:
+        pass
+    return f"binary, starts with {data[:16].hex()}", None
+
+
+def inspect_and_sign(gate: Gate, path: Path, data: bytes) -> bool:
+    """The "inspect, then sign now" path (spec §8): show, page, type 8 digest characters, passphrase."""
+    if not prompts.interactive():
+        raise OwnerNeeded("inspecting needs the owner at a terminal")
+    sha = sha256_hex(data)
+    if not blocks_allow_signing(gate, sha):
+        return False
+    kind, lines = _describe(data)
+    threats = [f.rule for f in builtin_findings(path.name, data[:512], None)]
+    threats += [f.rule for f in threat_findings(path.name, path, gate.state.effective)]
+    prompts.say(f"file: {path}")
+    prompts.say(f"sha256: {sha}")
+    prompts.say(f"size: {len(data)} bytes")
+    prompts.say(f"type: {kind}")
+    prompts.say("threat lists: " + (", ".join(threats) if threats else "nothing matched"))
+    if lines is not None:
+        for start in range(0, len(lines), PAGE):
+            for line in lines[start:start + PAGE]:
+                prompts.say(f"  {line}")
+            if start + PAGE < len(lines):
+                if prompts.ask("-- more (Enter), or q to stop reading: ").strip().lower() == "q":
+                    break
+    typed = prompts.ask("Type the first 8 characters of the digest to sign it: ")
+    if typed.strip().lower() != sha[:8]:
+        prompts.say("not signed: the digest does not match")
+        return False
+    key = gate.sign_key()
+    _sign(gate, key, _file_subject(path, data), "inspected", path, path.name, len(data))
+    prompts.say(f"signed {path} after inspection")
+    return True
+
+
+def _way_forward(decision: Decision, path: Path) -> None:
+    prompts.say("denied: " + ", ".join(decision.reasons))
+    if "blocked_root" in decision.reasons:
+        prompts.say("only the root can cancel this block")
+    elif "blocked_manual" in decision.reasons or "blocked_auto" in decision.reasons:
+        prompts.say(f"sign it after inspection: gate sign --inspect {path}")
+
+
+def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] | None) -> int:
+    path = Path(path)
+    data = _read(path)
+    argv = runner.interpreter_for(path, gate.config, interpreter, data)
+    if argv is None:
+        raise UsageError(f"no interpreter for {path.name}: use --with PROGRAM, or add one in config.toml")
+    sig, files, name = sigstore.find_signature(gate.home, path, data)
+    context = {"bundle_files": files} if files else {}
+    decision = gate.check(Request("file", "in", "code", name, data, sig, context))
+    if decision.verdict == "ask":
+        if not prompts.interactive():
+            prompts.say("not signed: run it at a terminal to inspect and sign it, or sign it with gate sign")
+            return EXIT_OWNER_NEEDED
+        if not inspect_and_sign(gate, path, data):
+            return EXIT_DENIED
+        sig, files, name = sigstore.find_signature(gate.home, path, data)
+        context = {"bundle_files": files} if files else {}
+        decision = gate.check(Request("file", "in", "code", name, data, sig, context))
+    if decision.verdict != "allow":
+        _way_forward(decision, path)
+        return EXIT_DENIED
+    copy_root = runner.materialize(gate.home, files if files else {path.name: data})
+    try:
+        copy = copy_root.joinpath(*Path(name).parts) if files else copy_root / path.name
+        runner.before_exec(path)
+        return runner.execute(argv + [str(copy)] + list(args), {"GATE_RUN_ORIGINAL": str(path.absolute())})
+    finally:
+        runner.remove(copy_root)
