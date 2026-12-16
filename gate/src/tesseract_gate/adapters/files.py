@@ -61,14 +61,19 @@ def _own_cert(gate: Gate) -> dict | None:
 
 
 def _write_signature(path: Path, sig: dict) -> None:
+    """Write the signature beside its file; if the name cannot take '.gsig', the store copy is enough."""
     target = sigstore.gsig_path(path) if sig["subject"]["kind"] == "file" else path / sigstore.BUNDLE_SIG
     tmp = target.with_name(target.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     try:
-        os.write(fd, canonical(sig))
-    finally:
-        os.close(fd)
-    os.replace(tmp, target)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(fd, canonical(sig))
+        finally:
+            os.close(fd)
+        os.replace(tmp, target)
+    except OSError as exc:
+        prompts.say(f"note: cannot write {target.name[:40]}... beside the file ({exc.strerror}); "
+                    "the signature is kept in the gate's store")
 
 
 def _sign(gate: Gate, key, subject: dict, basis: str, where: Path, display: str, size: int) -> dict:
@@ -77,8 +82,8 @@ def _sign(gate: Gate, key, subject: dict, basis: str, where: Path, display: str,
     if cert is not None:
         body["cert"] = cert
     sig = sign_object(key, body)
-    _write_signature(where, sig)
     sigstore.store(gate.home, sig)
+    _write_signature(where, sig)
     gate.log_event("sign", subject=display, sha256=subject.get("sha256"), size=size, actor="owner",
                    sig_id=object_id(sig), detail={"basis": basis, "purpose": "code", "kind": subject["kind"]})
     return sig
@@ -221,7 +226,7 @@ def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] 
 def _companion_signature(path: Path) -> object | None:
     from ..schema import ParseError, parse_strict
     companion = sigstore.gsig_path(path)
-    if not companion.is_file():
+    if not sigstore.is_file(companion):
         return None
     try:
         return parse_strict(companion.read_bytes())
@@ -246,7 +251,7 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
             ids = [a.id for a in _block_advisories(gate, decision.sha256)] if decision.sha256 else []
             quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
             companion = sigstore.gsig_path(path)
-            if companion.exists():
+            if sigstore.exists(companion):
                 companion.unlink()
             prompts.say(f"quarantined {path.name}: {', '.join(decision.reasons)}")
             quarantined = True
@@ -261,8 +266,9 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
 def _free_name(folder: Path, name: str) -> Path:
     target = folder / name
     n = 1
-    while target.exists():
-        target = folder / f"{name}.{n}"
+    while sigstore.exists(target) or len(target.name.encode("utf-8", "surrogateescape")) > 255:
+        stem = name[: max(1, 240 - len(str(n)))]
+        target = folder / f"{stem}.{n}"
         n += 1
     return target
 
@@ -287,7 +293,7 @@ def watch_inbox(open_gate, inbox: Path, accepted: Path, *, interval: float = 2.0
                 companion = sigstore.gsig_path(entry)
                 target = _free_name(accepted, entry.name)
                 os.replace(entry, target)
-                if companion.exists():
+                if sigstore.exists(companion):
                     os.replace(companion, target.with_name(target.name + ".gsig"))
         seen = {p: m for p, m in current.items() if p.exists()}
         time.sleep(interval)
@@ -362,8 +368,8 @@ def send_out(gate: Gate, paths: list[Path], *, to: Path | None = None, as_json: 
             if cert is not None:
                 body["cert"] = cert
             sig = sign_object(key, body)
-            _write_signature(where, sig)
             sigstore.store(gate.home, sig)
+            _write_signature(where, sig)
             gate.log_event("sign", subject=path.name, sha256=body["subject"]["sha256"], size=len(data),
                            actor="owner", sig_id=object_id(sig), detail={"basis": "authored", "purpose": "provenance",
                                                                        "kind": "file"})

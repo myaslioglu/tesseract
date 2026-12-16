@@ -16,6 +16,21 @@ def gsig_path(path: Path) -> Path:
     return Path(path).with_name(Path(path).name + ".gsig")
 
 
+def is_file(path: Path) -> bool:
+    """Path.is_file without raising: on Python 3.11 a name over NAME_MAX raises ENAMETOOLONG."""
+    try:
+        return Path(path).is_file()
+    except OSError:
+        return False
+
+
+def exists(path: Path) -> bool:
+    try:
+        return Path(path).exists()
+    except OSError:
+        return False
+
+
 def _load(path: Path) -> object | None:
     try:
         return parse_strict(path.read_bytes())
@@ -37,14 +52,14 @@ def find_signature(home: Home, path: Path, data: bytes) -> tuple[object | None, 
     """(signature, the bundle's files read once or None, the name to classify with)."""
     path = Path(path).absolute()
     beside = gsig_path(path)
-    if beside.is_file():
+    if is_file(beside):
         sig = _load(beside)
         if sig is not None:
             return sig, None, path.name
     directory = path.parent
     for _ in range(MAX_UP):
         candidate = directory / BUNDLE_SIG
-        if candidate.is_file():
+        if is_file(candidate):
             sig = _load(candidate)
             listed = _listed(sig) if sig is not None else None
             rel = path.relative_to(directory).as_posix()

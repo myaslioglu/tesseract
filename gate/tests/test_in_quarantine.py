@@ -192,3 +192,25 @@ def test_quarantine_list_and_show(gate_home, tmp_path, capsys):
     assert main(["quarantine", "show", sha256_hex(EXE)[:12]]) == 0
     assert "double-extension" in capsys.readouterr().out
     assert main(["quarantine", "show", "abc"]) == 2
+
+
+def test_companion_probe_survives_a_name_too_long(gate_home, tmp_path, monkeypatch):
+    """Python 3.11's Path.is_file/exists raise ENAMETOOLONG where later versions return False."""
+    import errno
+    import pathlib
+    real_is_file, real_exists = pathlib.Path.is_file, pathlib.Path.exists
+
+    def strict(real):
+        def probe(self, *args, **kwargs):
+            if len(self.name.encode()) > 255:
+                raise OSError(errno.ENAMETOOLONG, "File name too long", str(self))
+            return real(self, *args, **kwargs)
+        return probe
+
+    f = tmp_path / ("n" * 251 + ".txt")
+    f.write_bytes(b"x")
+    monkeypatch.setattr(pathlib.Path, "is_file", strict(real_is_file))
+    monkeypatch.setattr(pathlib.Path, "exists", strict(real_exists))
+    assert main(["in", str(f)]) == 0
+    gate_home.scripted.tty = False
+    assert main(["run", "--with", "python3", str(f)]) in (EXIT_DENIED, 22)
