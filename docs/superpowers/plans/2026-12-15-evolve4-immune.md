@@ -309,6 +309,7 @@ class Model(unittest.TestCase):
         - if `u[1] < scheme_mu`, the scheme becomes `rng.choice(<the other two>)`;
         - any change draws a new tag;
       - a trapdoored source passes its trapdoor to the mutated tag: add the tag to `trapdoors` and append `{"gen", "tag", "from"}` to the ledger;
+        - **Superseded by ruling R10** (final review): a trapdoor is a property of the tag (spec §4.1, §4.3), so a mutated cassette, under its new tag, carries none and nothing enters the ledger; only a cassette inherited unchanged keeps its trapdoor;
       - the child gets a fresh key, `MerkleKey(rng.bytes(32), max(bits, 8), ORG_HEIGHT)`, kept in `keys[child["id"]]`, a birth certificate from notary `gen`, and a seal;
       - it sets a **new** dict, `child["immune"] = {scheme, bits, tag, pub (hex), cert, seal}`, and never mutates `parent["immune"]`.
     - `reseal(genome: dict) -> None`: renews the seal and remembers the memory as sealed (used in Task 5).
@@ -344,7 +345,7 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
   - `test_the_fixed_cassette_never_mutates`: with `bits_mu=scheme_mu=1`, still hash at 44.
   - `test_bits_stay_between_zero_and_sixty_four`: 200 births from a parent at 0 and from one at 64.
   - `test_siblings_never_share_an_immune_record`: two `bear(parent, shallow_child(parent, i), 0)`. The children's `immune` dicts are distinct objects, and the parent's dict is unchanged.
-  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line.
+  - `test_a_trapdoor_follows_its_cassette_through_mutation`: the parent's tag is in `trapdoors`, `bits_mu=1`. The child's new tag is in `trapdoors` and the ledger has one line. (Ruling R10 replaced it with `test_a_trapdoor_is_inherited_with_an_unmutated_cassette` and `test_a_mutated_cassette_is_a_new_design_without_a_trapdoor`.)
   - `test_a_child_is_certified_and_sealed`: `seal_holds` holds; `cert["cassette"]` equals the child's cassette; the certificate verifies through `offer_valid` on an offer the child signs.
   - `test_no_private_key_reaches_a_genome`: `set(child["immune"]) == {"scheme", "bits", "tag", "pub", "cert", "seal"}`, and the 16-byte secret part of the key seed is not in `json.dumps(child)`. Capture the seed by wrapping `w.rng.bytes`.
   - `test_the_same_seed_gives_the_same_immune_history`: two worlds, same births, equal genomes.
@@ -369,8 +370,9 @@ def shallow_child(parent, i):          # what write_child does: lists copied, di
   - `ImmuneWorld.rounds(gen: int, files: list, gmap: dict, energy: dict, exemplars: Callable[[int, np.random.Generator], list]) -> None`:
     - `exemplars(n, rng)` returns `n` memory items `[sequence: list[int], answer: int]`;
     - `rounds` changes `gmap` genomes and the `energy` values in place.
-  - `ImmuneWorld.organism_fields(genome: dict) -> dict` with the keys `imm_scheme`, `imm_bits`, `imm_tag`, `imm_trapdoor`, `attacked`, `breached`, `detected`, `offered`, `received`, `installed`, `forged_in` and `imm_cost`.
-  - `ImmuneWorld.generation_fields() -> dict` with the keys `b`, `quantum_share`, `attacks`, `breaches`, `detected`, `offers`, `starved`, `competent`, `accepted`, `installs`, `reverts`, `forgeries`, `forgeries_accepted`, `sink`, `imm_costs`, `mean_bits`, `scheme_hist` and `trapdoored`.
+  - `ImmuneWorld.organism_fields(genome: dict) -> dict` with the keys `imm_scheme`, `imm_bits`, `imm_tag`, `imm_trapdoor`, `attacked`, `breached`, `detected`, `offered`, `received`, `installed`, `forged_in`, `forged_installed`, `imm_cost` and `imm_loss`.
+  - `ImmuneWorld.generation_fields() -> dict` with the keys `b`, `quantum_share`, `attacks`, `breaches`, `free_breaches`, `detected`, `offers`, `starved`, `competent`, `accepted`, `installs`, `reverts`, `forgeries`, `forgeries_accepted`, `sink`, `imm_costs`, `mean_bits`, `scheme_hist` and `trapdoored`.
+    - the final review added `forged_installed` (forged cassettes installed, 0 in `sham`), `imm_loss` (the energy breaches took) and `free_breaches` (breaches that took none); Σ `imm_loss` = `sink`, and outside `sham` Σ `forged_installed` = `forgeries_accepted`;
     - `b` is rounded to 4 places;
     - `mean_bits`, `scheme_hist` and `trapdoored` describe the cassettes after the last round;
     - `competent` counts organisms that were competent at least once.
@@ -427,6 +429,7 @@ How the offer step works (spec §4.4–4.5):
    - the attack is quantum with probability `quantum_share(gen)`;
    - the forger succeeds with probability `break_probability(budget, effective_bits(M's cassette, quantum, M trapdoored))`;
    - the offered cassette is hash at `required_bits(budget, gen >= quantum_gen)` with a new tag, which goes into `trapdoors` and the ledger;
+     - since the final review the ledger line is written once the offer's delivery is settled, one line per forgery: `gen`, `round`, `tag`, `recipient`, `impersonated`, `impersonated_scheme`, `impersonated_bits`, `broke` and `accepted` (spec §4.10);
    - on success it is signed with `keys[M].copy()`; on failure with a throwaway `MerkleKey(rng.bytes(32), same bits, ORG_HEIGHT)`. Either way it carries `M`'s certificate;
    - it goes into `c`'s inbox. Count `forgeries` and the recipient's `forged_in`.
 3. **Delivery.** Every offer that arrives adds 1 to the recipient's `received`. Only a competent recipient acts:
@@ -524,7 +527,7 @@ The hooks in `main()`, and nothing else, when `immune` is not None:
   - `test_immune_values_out_of_range_stop_the_run`: `--attack-rate 1.5`, `--breach-loss -0.1`, `--breach-poison 0`, `--attack-double 0`.
   - `test_the_program_offers_exactly_the_arms_the_immune_world_knows`: `world_net.IMMUNE_ARMS == immune_world.ARMS`.
   - `test_an_immune_run_records_what_happened`, with `--gens 2 --K 6 --steps 2 --eras 2 --immune both --attack-rate 1 --kin 0`:
-    - every generation record has the 18 keys of `generation_fields`, and every organism record the 12 of `organism_fields`;
+    - every generation record has the 18 keys of `generation_fields`, and every organism record the 12 of `organism_fields` (19 and 14 since the final review's fields);
     - `config["immune"]["arm"] == "both"` and `config["immune"]["forge_rate"] == 1.0` (it defaults to the attack rate);
     - `config["code"]` names all four files;
     - `net_trapdoors-immune-both.jsonl` exists, and no file under `net_pop-immune-both/` contains the word "trapdoor".
