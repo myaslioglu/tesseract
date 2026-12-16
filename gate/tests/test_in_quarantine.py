@@ -214,3 +214,75 @@ def test_companion_probe_survives_a_name_too_long(gate_home, tmp_path, monkeypat
     assert main(["in", str(f)]) == 0
     gate_home.scripted.tty = False
     assert main(["run", "--with", "python3", str(f)]) in (EXIT_DENIED, 22)
+
+
+def test_visible_escapes_what_a_terminal_would_obey():                              # final review I5, I6
+    from tesseract_gate.prompts import visible
+    shown = visible("bad\udcffname\x1b[2K‮\n\tok é.txt")
+    assert shown == "bad\\udcffname\\x1b[2K\\u202e\\x0a\tok é.txt"
+    shown.encode("utf-8")
+
+
+def test_names_are_shown_escaped(gate_home, tmp_path, capfd):                     # final review I6
+    f = tmp_path / "a\x1b[2Kb\nc.txt"
+    f.write_bytes(b"text")
+    capfd.readouterr()
+    assert main(["in", str(f)]) == 0
+    out, err = capfd.readouterr()
+    assert "\x1b" not in out + err and "a\\x1b[2Kb\\x0ac.txt" in out
+
+
+def test_undecodable_name_does_not_crash(gate_home, tmp_path, monkeypatch):        # final review I6
+    import io
+    import sys
+    raw = os.fsencode(str(tmp_path)) + b"/bad\xffname.txt"
+    try:
+        fd = os.open(raw, os.O_WRONLY | os.O_CREAT, 0o600)
+    except OSError:
+        pytest.skip("this filesystem refuses names that are not UTF-8")
+    os.write(fd, b"text")
+    os.close(fd)
+    stream = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stream)
+    assert main(["in", os.fsdecode(raw)]) == 0
+    stream.flush()
+    assert b"bad\\udcffname.txt" in stream.buffer.getvalue()
+
+
+def test_watch_sends_alerts_and_decides_a_denied_file_once(gate_home, tmp_path, monkeypatch, fake_gh):   # I7
+    import time as time_module
+    from tesseract_gate.adapters import files as files_module
+    home = gate_home.home
+    home.config_file.write_text('release_repo = "owner/gate-feed"\n')
+    (home.inbox / "invoice.pdf.exe").write_bytes(EXE)
+    unreadable = home.inbox / "locked.txt"
+    unreadable.write_bytes(b"secret plans")
+    os.chmod(unreadable, 0)
+    (home.inbox / "boom.txt").write_bytes(b"x")
+    (home.inbox / "clean.txt").write_bytes(b"fine")
+    real_check_in = files_module.check_in
+
+    def flaky(gate, paths, **kw):
+        if paths[0].name == "boom.txt":
+            raise RuntimeError("boom")
+        return real_check_in(gate, paths, **kw)
+
+    monkeypatch.setattr(files_module, "check_in", flaky)
+    sleeps, sent_while_watching = {"n": 0}, []
+
+    def fake_sleep(_):
+        sleeps["n"] += 1
+        if sleeps["n"] == 3:
+            sent_while_watching.append(fake_gh.exists() and len(fake_gh.read_text().splitlines()))
+        if sleeps["n"] >= 5:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(time_module, "sleep", fake_sleep)
+    try:
+        assert main(["in", "--watch"]) == 0
+    finally:
+        os.chmod(unreadable, 0o600)
+    assert sent_while_watching and sent_while_watching[0]                # alerts went out during the watch
+    decisions = [e for e in Log(home.log_dir, "").entries() if e["event"] == "decision" and e["subject"] == "locked.txt"]
+    assert len(decisions) == 1                                          # a denied file is decided once
+    assert (home.accepted / "clean.txt").exists() and (home.inbox / "boom.txt").exists()

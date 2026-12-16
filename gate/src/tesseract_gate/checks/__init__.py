@@ -13,6 +13,7 @@ class Finding:
     source: str              # "secret", "builtin", "root" or "machine"
     keyed: str | None = None  # HMAC of the rule and the matched bytes; never the bytes themselves
     overridable: bool = True
+    advisories: tuple[str, ...] = ()  # the machine advisories whose name or literal matched, for the wide-match alert
 
     @property
     def display_id(self) -> str | None:

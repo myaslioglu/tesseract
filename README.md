@@ -448,6 +448,33 @@ they did not reach 0.9 in, and their accuracy after extinction counts as 0.
 Every number above is rebuilt from the run records by
 `python3 docs/make_evolve3.py`.
 
+### 3.4 evolve-5: tesseract-gate, the immune system as a tool
+
+evolve-4 ([docs/EVOLVE4.md](docs/EVOLVE4.md), pull requests #21 to #27) gave
+the organisms an immune system: a cassette that a cracker attacks, a
+self-check that finds a breach, a channel on which an organism that held
+offers its signed cassette to one that is not its kin, and a forger that
+poisons that channel. In its world, passing the cassette sideways on top of
+inheritance lowered the breach rate (0.515 against 0.791), and the same
+channel left half of those populations wholly trapdoored. Its cryptography is
+a model at toy sizes, made to be studied, not to protect anything.
+
+evolve-5 takes that structure out of the simulation and builds a real tool
+for the author's own machines: [`gate/`](gate/), a gatekeeper that checks its
+own code first and then what enters and leaves the machine it runs on. The
+chain root → notary → organism became root → machine certificate → signed
+statement, with real hybrid signatures (Ed25519 and ML-DSA, both of which must
+hold); a cassette that held became a signed countermeasure that every machine
+applies; the channel became a private git feed the machines share; and the
+forger's lesson became a rule: an automatic countermeasure never stops signed
+code and never changes a verdict on a document, so a poisoned channel can make
+noise but cannot make the machines block one another's work. It is a separate
+Python project with its own tests and CI. Its releases go out in its private
+feed repository, never as Tesseract releases, so that Zenodo does not archive
+them as versions of this research. The design is
+[docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md](docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md);
+how to install and use it is in [gate/README.md](gate/README.md).
+
 ## 4. Discussion
 
 ### 4.1 Version 1: what the repairs showed, and what they needed

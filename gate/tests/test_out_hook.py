@@ -185,3 +185,50 @@ def test_pre_push_one_log_entry_per_push(gate_home, repo, monkeypatch):
     push_hook(repo, monkeypatch, line_for(repo))
     after = decisions(gate_home.home)
     assert len(after) == before + 1 and after[-1]["kind"] == "commits" and after[-1]["actor"] == "hook"
+
+
+def test_out_sends_the_bytes_it_scanned(gate_home, tmp_path, monkeypatch):           # final review I3
+    from tesseract_gate import prompts
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"clean notes\n")
+
+    def autosave_while_typing(prompt):
+        f.write_bytes(b"clean notes\nkey = " + AWS + b"\n")
+        return SIGN_PASS
+
+    monkeypatch.setattr(prompts, "ask_secret", autosave_while_typing)
+    outbox = tmp_path / "outbox"
+    assert main(["out", str(f), "--to", str(outbox)]) == 0
+    assert (outbox / "notes.txt").read_bytes() == b"clean notes\n"
+    f.write_bytes(b"clean notes\n")
+    assert main(["out", str(f)]) == EXIT_DENIED                    # in place, the file changed after its scan
+    assert not (tmp_path / "notes.txt.gsig").exists()
+
+
+def test_out_keeps_a_code_signature_beside_the_file(gate_home, tmp_path):            # final review I4
+    import sys
+    s = tmp_path / "s.py"
+    s.write_bytes(b"print('S')\n")
+    gate_home.scripted.answers = [SIGN_PASS]
+    assert main(["sign", str(s)]) == 0
+    assert out(gate_home, s, answers=[SIGN_PASS]) == 0
+    assert json.loads((tmp_path / "s.py.gsig").read_bytes())["purpose"] == "code"
+    gate_home.scripted.tty = False
+    assert main(["run", "--with", sys.executable, str(s)]) == 0
+    (tmp_path / "s.py.gsig").unlink()
+    assert main(["run", "--with", sys.executable, str(s)]) == 0    # the store's code signature wins
+
+
+def test_pre_push_scans_a_merge_resolution(gate_home, repo, monkeypatch):           # final review I8
+    commit(repo, "a.txt", b"base\n")
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "checkout", "-q", "-b", "topic")
+    commit(repo, "a.txt", b"topic side\n")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, "a.txt", b"main side\n")
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@invalid", "merge", "-q",
+                    "topic"], capture_output=True)
+    (repo / "a.txt").write_bytes(b"resolved\nkey = " + AWS + b"\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-q", "--no-edit")
+    assert push_hook(repo, monkeypatch, line_for(repo)) == EXIT_DENIED

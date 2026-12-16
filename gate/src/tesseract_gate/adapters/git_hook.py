@@ -38,7 +38,7 @@ def install_hook(repo: Path) -> int:
     tmp.write_text(f'#!/bin/sh\n{HOOK_MARK}\nexec gate hook pre-push "$@"\n')
     os.chmod(tmp, 0o755)
     os.replace(tmp, target)
-    print(f"installed {target}")
+    print(f"installed {prompts.visible(target)}")
     return EXIT_OK
 
 
@@ -64,17 +64,27 @@ def _added_lines(diff: bytes) -> dict[str, list[tuple[int, bytes]]]:
 def _commit_findings(repo: Path, commit: str, key: bytes) -> list[Finding]:
     short = commit[:7]
     found: list[Finding] = []
-    patch = _git(repo, "diff-tree", "-r", "-p", "--unified=0", "--no-color", "--root", "--no-commit-id", commit)
+    seen: set[tuple[str, str, str | None]] = set()
+    # -m: a merge commit is compared with each parent, so what its conflict resolution adds is scanned too
+    patch = _git(repo, "diff-tree", "-r", "-m", "-p", "--unified=0", "--no-color", "--root", "--no-commit-id", commit)
     for path, lines in _added_lines(patch).items():
         joined = b"\n".join(text for _, text in lines)
         for f in scan_bytes(joined, name="", key=key):
             k = int(f.location.rsplit(" ", 1)[1])
-            found.append(replace(f, location=f"commit {short} {path} line {lines[k - 1][0]}"))
-    names = _git(repo, "diff-tree", "-r", "--name-only", "--diff-filter=A", "--root", "--no-commit-id", commit)
+            _add(found, seen, replace(f, location=f"commit {short} {path} line {lines[k - 1][0]}"))
+    names = _git(repo, "diff-tree", "-r", "-m", "--name-only", "--diff-filter=A", "--root", "--no-commit-id", commit)
     for name in filter(None, names.decode("utf-8", "surrogateescape").split("\n")):
         for f in scan_bytes(b"", name=name, key=key):
-            found.append(replace(f, location=f"commit {short} {name} name"))
+            _add(found, seen, replace(f, location=f"commit {short} {name} name"))
     return found
+
+
+def _add(found: list[Finding], seen: set, finding: Finding) -> None:
+    """A merge compared with two parents shows the same added line twice; report it once."""
+    mark = (finding.rule, finding.location, finding.keyed)
+    if mark not in seen:
+        seen.add(mark)
+        found.append(finding)
 
 
 def pre_push(gate, remote: str, url: str, lines: Iterable[str], repo: Path) -> int:
@@ -105,7 +115,7 @@ def pre_push(gate, remote: str, url: str, lines: Iterable[str], repo: Path) -> i
         return EXIT_UNHEALTHY
     for f in decision.findings:
         if f.severity == "stop":
-            prompts.say(f"{f.rule} at {f.location} [id {f.display_id}]")
+            prompts.say(f"{f.rule} at {prompts.visible(f.location)} [id {f.display_id}]")
             if f.overridable:
                 prompts.say(f"  if it is not a secret: gate out --override {f.display_id}")
     prompts.say("push blocked: " + ", ".join(decision.reasons))

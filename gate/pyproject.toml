@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 dependencies = ["cryptography>=51", "argon2-cffi>=25.1"]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "hypothesis>=6"]
+test = ["pytest>=8", "hypothesis>=6", "hatchling>=1.25"]
 
 [project.scripts]
 gate = "tesseract_gate.cli:main"

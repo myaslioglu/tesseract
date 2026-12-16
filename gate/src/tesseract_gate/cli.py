@@ -13,10 +13,10 @@ import time
 
 from . import __version__, alerts, clock, enroll, prompts, selfcheck
 from .crypto import KeyFileError, passphrase_ok
-from .errors import OwnerNeeded, UsageError
+from .errors import OwnerNeeded, Unhealthy, UsageError
 from .home import ConfigError, Home
 from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
-from .log import Log
+from .log import Log, LogError
 from .policy import DEFAULT_POLICY, policy_to_dict
 from .schema import ParseError, canonical, parse_strict
 
@@ -76,6 +76,19 @@ def _read_certs(path: Path) -> list:
 
 
 def cmd_enroll(args, home: Home) -> int:
+    if args.reroot:
+        from . import rootcmds
+        from .keys import read_pin
+        if not args.root_pub:
+            raise UsageError("re-rooting needs --root-pub FILE with the new root's public key")
+        need_terminal()
+        pub = read_pin(Path(args.root_pub).expanduser())[0]
+        print(f"New root fingerprint: {enroll.grouped(pub.kid)}")
+        typed = prompts.ask("Type the first 16 characters of the new root's fingerprint to confirm: ")
+        rootcmds.reroot(home, Path(args.root_pub).expanduser(), typed, now=clock.now(),
+                        request_out=Path(args.request_out) if args.request_out else None)
+        print("Re-rooted. Have the new root certify this machine, then: gate enroll --install CERTS")
+        return EXIT_OK
     if args.install:
         enroll.install_certs(home, _read_certs(Path(args.install)), clock.now())
         print("Certificates installed.")
@@ -123,10 +136,15 @@ def cmd_enroll(args, home: Home) -> int:
 
 
 def cmd_root_certify(args, home: Home) -> int:
+    if args.renew is not None or args.all:
+        return cmd_root_renew(args, home)
+    if not args.request or not args.out:
+        raise UsageError("root certify needs REQUEST and --out CERTS (or --renew KID... / --all)")
     try:
         request = parse_strict(Path(args.request).read_bytes())
     except (OSError, ParseError) as exc:
         raise UsageError(f"cannot read {args.request}: {exc}") from None
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     confirm_fingerprint("Request", enroll.request_fingerprint(request))
     root_dir = Path(args.root_dir).expanduser()
@@ -143,6 +161,7 @@ def cmd_root_backup(args, home: Home) -> int:
     if src.resolve() == dst.resolve():
         raise UsageError("the backup must go to a different device")
     _check_device(dst, home, args.force)
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     src_pass = prompts.ask_secret("Root passphrase: ")
     dst_pass = new_passphrase("Passphrase for the backup copy (may be the same): ")
@@ -153,6 +172,7 @@ def cmd_root_backup(args, home: Home) -> int:
 
 
 def cmd_root_check(args, home: Home) -> int:
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     kid = enroll.check_root(Path(args.root_dir).expanduser(), prompts.ask_secret("Root passphrase: "))
     enroll.log_root_signed(home, "check", [])
@@ -179,6 +199,24 @@ def cmd_status(args, home: Home) -> int:
             until = _date(cert.not_after) if cert else "-"
             lines.append(f"key {role} {kid[:16]}: {s.trust.standing(kid, g.now)}, certified until {until}")
     lines.append("policy: " + ", ".join(f"{k}={v}" for k, v in policy_to_dict(s.effective.policy).items()))
+    if g.extra.get("feed_present"):
+        age = g.extra.get("feed_age_days")
+        lines.append(f"feed: {age} days old" if age is not None else "feed: no signed time yet")
+        if s.feed_stale:
+            lines.append(f"warning: the feed is stale (max {s.effective.policy.max_feed_age_days} days; "
+                         f"stale_feed={s.effective.policy.stale_feed})")
+    else:
+        lines.append("feed: none")
+    ignored = {adv_id for adv_id, _ in s.effective.ignored}
+    for issuer, chain in sorted(g.extra.get("chains", {}).items()):
+        active = [a for a in chain.advisories if a.id not in ignored and (a.expires_at is None or a.expires_at >= g.now)]
+        if active:
+            cert = s.trust.key(issuer)
+            who = "root" if issuer in s.trust.roots else (f"{cert.machine}/{cert.role}" if cert else "unknown")
+            lines.append(f"advisories {issuer[:16]} ({who}): {len(active)} active")
+    if g.service_kid:
+        from .advise import _automatic_today
+        lines.append(f"automatic blocks today: {_automatic_today(g)}")
     lines.append(f"alerts queued: {len(alerts.pending(home))}")
     lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
     lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
@@ -190,20 +228,43 @@ def cmd_log_verify(args, home: Home) -> int:
     service = home.keys / "service.key"
     if not service.exists():
         raise UsageError("this machine is not enrolled: there is no log")
-    ok, bad = Log(home.log_dir, kid_in_file(service)).verify()
-    if ok:
-        print("log: intact")
-        return EXIT_OK
-    print(f"log: broken at entry {bad}")
-    return EXIT_DENIED
+    from .feedfiles import read_objects
+    from .log import entry_hash
+    log = Log(home.log_dir, kid_in_file(service))
+    ok, bad = log.verify()
+    if not ok:
+        print(f"log: broken at entry {bad}")
+        return EXIT_DENIED
+    hashes = {e["seq"]: entry_hash(e) for e in log.entries()}
+    published = read_objects(home.feed).manifests.get(kid_in_file(service), []) if home.feed.is_dir() else []
+    for m in published:
+        tip = m.get("log_tip") if isinstance(m, dict) else None
+        if tip and hashes.get(tip.get("seq")) != tip.get("hash"):
+            print(f"log: does not match the manifest published at {m.get('issued_at')} (entry {tip.get('seq')})")
+            return EXIT_DENIED
+    print(f"log: intact; {len(published)} published manifest(s) agree")
+    return EXIT_OK
 
 
 # --- sign and run -----------------------------------------------------------------------------------------------
 
 
-def _open(home: Home):
+def _checks(home: Home):
+    """The gate for a command whose checks decide on their own, and log, that an unhealthy gate denies."""
     from .gate import Gate
     return Gate.open(home, clock.now())
+
+
+def _open(home: Home, allow: tuple[str, ...] = ()):
+    """The gate for a command that acts. An unhealthy gate refuses to act, with exit 23 and an alert (spec §11):
+    only status, log verify and attest work then. `allow` names problems this command may run with."""
+    gate = _checks(home)
+    problems = [p for p in gate.state.health if p not in allow]
+    if problems:
+        gate.alert("unhealthy", gate.machine or "unknown", machine=gate.machine, problems=",".join(gate.state.health))
+        raise Unhealthy(f"the gate is unhealthy ({', '.join(gate.state.health)}); it will not act until gate "
+                        "status shows it healthy (status, log verify and attest still work)")
+    return gate
 
 
 def cmd_sign(args, home: Home) -> int:
@@ -220,7 +281,7 @@ def cmd_sign(args, home: Home) -> int:
 
 def cmd_run(args, home: Home) -> int:
     from .adapters import files
-    return files.run_path(_open(home), Path(args.file), list(args.args),
+    return files.run_path(_checks(home), Path(args.file), list(args.args),
                           interpreter=[args.with_program] if args.with_program else None)
 
 
@@ -234,14 +295,16 @@ def cmd_in(args, home: Home) -> int:
             raise UsageError("give either --watch or files, not both")
         config, _ = home.load_config()
         inbox = Path(args.inbox).expanduser() if args.inbox else config.inbox
+        _open(home)
         prompts.say(f"watching {inbox} (Ctrl-C to stop)")
         try:
-            return files.watch_inbox(lambda: _open(home), inbox, inbox / "accepted")
+            return files.watch_inbox(lambda: _checks(home), inbox, inbox / "accepted",
+                                     after_pass=lambda: _after_command(home))
         except KeyboardInterrupt:
             return EXIT_OK
     if not args.files:
         raise UsageError("name the files to check, or use --watch")
-    return files.check_in(_open(home), [Path(f) for f in args.files], as_json=args.json)
+    return files.check_in(_checks(home), [Path(f) for f in args.files], as_json=args.json)
 
 
 def _held(home: Home, digest: str):
@@ -256,7 +319,8 @@ def cmd_quarantine(args, home: Home) -> int:
     from . import quarantine
     if args.action == "list":
         for h in quarantine.list_held(home):
-            print(f"{h.sha256[:16]}  {h.year}  {h.meta.get('original_name')}  {', '.join(h.meta.get('reasons', []))}")
+            print(f"{h.sha256[:16]}  {h.year}  {prompts.visible(h.meta.get('original_name'))}  "
+                  f"{', '.join(h.meta.get('reasons', []))}")
         return EXIT_OK
     if not args.digest:
         raise UsageError(f"quarantine {args.action} needs a digest")
@@ -264,7 +328,7 @@ def cmd_quarantine(args, home: Home) -> int:
     if args.action == "show":
         for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
                      "rule_ids", "advisory_ids", "log_seq"):
-            print(f"{name}: {held.meta.get(name)}")
+            print(f"{name}: {prompts.visible(held.meta.get(name))}")
         return EXIT_OK
     gate = _open(home)
     if args.action == "release":
@@ -284,7 +348,7 @@ def cmd_out(args, home: Home) -> int:
         return add_override(_open(home), args.override)
     if not args.files:
         raise UsageError("name the files to send")
-    return files.send_out(_open(home), [Path(f) for f in args.files],
+    return files.send_out(_checks(home), [Path(f) for f in args.files],
                           to=Path(args.to).expanduser() if args.to else None, as_json=args.json)
 
 
@@ -293,7 +357,308 @@ def cmd_hook(args, home: Home) -> int:
     from .adapters import git_hook
     if args.hook_command == "install":
         return git_hook.install_hook(Path(args.repo or ".").absolute())
-    return git_hook.pre_push(_open(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
+    return git_hook.pre_push(_checks(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
+
+
+# --- the feed ---------------------------------------------------------------------------------------------------
+
+
+def _write_report(home: Home) -> None:
+    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4)."""
+    from .gate import Gate
+    from .report import daily_report
+    g = Gate.open(home, clock.now())
+    day = _date(g.now)
+    folder = home.feed / "reports" / (g.machine or "machine")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / f"{day}.md").write_text(daily_report(g, day), encoding="utf-8")
+
+
+def cmd_feed(args, home: Home) -> int:
+    from .feed import Feed
+    _open(home)
+    config, _ = home.load_config()
+    feed = Feed(home, config.feed_remote)
+    if args.feed_command == "pull":
+        result = feed.pull()
+    else:
+        if getattr(args, "report", False):
+            from .feed import FeedError
+            try:
+                feed.ensure_repo()
+            except FeedError as exc:
+                prompts.say(f"feed push refused: git:{exc}")
+                return EXIT_DENIED
+            _write_report(home)
+        result = feed.push(f"tesseract-gate: {config.machine or 'machine'} publishes")
+    if result.ok:
+        print(f"feed {args.feed_command}: done")
+        return EXIT_OK
+    for problem in result.problems:
+        prompts.say(f"feed {args.feed_command} refused: {problem}")
+    return EXIT_DENIED
+
+
+# --- machine advisories by hand ---------------------------------------------------------------------------------
+
+
+def _advise_args(what: str, value: str) -> tuple[str, dict]:
+    from .schema import is_hex64, sha256_hex
+    if what == "block":
+        path = Path(value).expanduser()
+        if path.is_file():
+            sha = sha256_hex(path.read_bytes())
+        elif is_hex64(value.lower()):
+            sha = value.lower()
+        else:
+            raise UsageError("block takes a file or a 64-character digest")
+        return "block_hash", {"sha256": sha, "evidence": "manual", "claimed": None}
+    if what == "name":
+        return "quarantine_name", {"name": value}
+    if what == "literal":
+        return "quarantine_literal", {"hex": value.lower()}
+    return "raise_min_suite", {"suite": value}
+
+
+def cmd_advise(args, home: Home) -> int:
+    from . import advise
+    gate = _open(home)
+    if args.renew:
+        need_terminal()
+        adv_id = advise.renew(gate, args.renew)
+        print(f"renewed as {adv_id[:16]}")
+        return EXIT_OK
+    if args.what == "revoke-self":
+        need_terminal()
+        ids = advise.revoke_self(gate)
+        print("revoked: " + ", ".join(i[:16] for i in ids))
+        return EXIT_OK
+    if args.what is None or args.value is None:
+        raise UsageError("advise needs what to bind (block, name, literal, min-suite) and its value")
+    action, adv_args = _advise_args(args.what, args.value)
+    problem = advise.manual_problem(gate, action, adv_args)
+    if problem:
+        raise UsageError(f"a machine may not sign this ({problem})")
+    need_terminal()
+    days = gate.state.effective.policy.machine_advisory_days
+    print(f"This binds on every gate for {days} days: {action} {adv_args}")
+    reason = prompts.ask("Reason (kept in this machine's log only): ").strip()
+    if not reason:
+        raise UsageError("an advisory by hand needs a reason")
+    try:
+        adv_id = advise.issue_manual(gate, action, adv_args, reason)
+    except ValueError as exc:
+        raise UsageError(f"a machine may not sign this ({exc})") from None
+    print(f"issued {adv_id[:16]}")
+    return EXIT_OK
+
+
+# --- root statements ---------------------------------------------------------------------------------------------
+
+
+def _pull_first(home: Home) -> None:
+    _open(home)                                          # an unhealthy gate does not pull, nor use the root
+    config, _ = home.load_config()
+    if config.feed_remote:
+        from .feed import Feed
+        result = Feed(home, config.feed_remote).pull()
+        if not result.ok:
+            raise UsageError("pull refused, nothing signed: " + ", ".join(result.problems))
+
+
+def _root_args(args, gate) -> tuple[str, dict]:
+    from . import rootcmds
+    from .schema import validate_args
+    value = args.value
+    needs_value = {"block", "name", "glob", "literal", "min-suite", "revoke-key", "set-policy", "revoke-release"}
+    if args.action in needs_value and not value:
+        raise UsageError(f"root advise {args.action} needs a value")
+    if args.action == "block":
+        action, adv = "block_hash", {"sha256": value.lower(), "evidence": "manual", "claimed": None}
+    elif args.action in ("name", "glob"):
+        action, adv = "quarantine_name", {args.action: value}
+    elif args.action == "literal":
+        action, adv = "quarantine_literal", {"hex": value.lower()}
+    elif args.action == "min-suite":
+        action, adv = "raise_min_suite", {"suite": value}
+    elif args.action == "revoke-key":
+        proposed = rootcmds.propose_through_seq(gate, value)
+        print(f"chain of {value[:16]}: {proposed} advisories")
+        print(f"proposed through_seq: {proposed}")
+        if args.through_seq is not None:
+            through = args.through_seq
+        else:
+            typed = prompts.ask(f"through_seq [{proposed}] (lower it to cut off what a thief published): ").strip()
+            try:
+                through = proposed if typed == "" else int(typed)
+            except ValueError:
+                raise UsageError("through_seq is a number") from None
+        if not 0 <= through <= proposed:
+            raise UsageError(f"through_seq must be between 0 and {proposed}")
+        action, adv = "revoke_key", {"kid": value, "through_seq": through}
+    elif args.action == "cancel":
+        if args.ids:
+            action, adv = "cancel", {"ids": list(args.ids)}
+        elif args.issuer and args.through_seq is not None:
+            action, adv = "cancel", {"issuer": args.issuer, "through_seq": args.through_seq}
+        else:
+            raise UsageError("cancel needs --ids ID... or --issuer KID --through-seq N")
+    elif args.action == "set-policy":
+        try:
+            policy = parse_strict(Path(value).expanduser().read_bytes())
+        except (OSError, ParseError) as exc:
+            raise UsageError(f"cannot read {value}: {exc}") from None
+        action, adv = "set_policy", {"policy": policy}
+    else:
+        action, adv = "revoke_release", {"version": value}
+    try:
+        validate_args(action, adv)
+    except ParseError as exc:
+        raise UsageError(f"not a valid {action}: {exc}") from None
+    return action, adv
+
+
+def cmd_root_advise(args, home: Home) -> int:
+    from . import rootcmds
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    action, adv = _root_args(args, gate)
+    adv_id = rootcmds.root_advise(gate, Path(args.root_dir).expanduser(), action, adv,
+                                  expires_days=args.expires_days)
+    print(f"the root signed {action} {adv_id[:16]}")
+    return EXIT_OK
+
+
+def cmd_root_renew(args, home: Home) -> int:
+    from . import rootcmds
+    if not args.all and not args.renew:
+        raise UsageError("name the keys to renew with --renew KID..., or use --all")
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    certs = rootcmds.renew_certs(gate, Path(args.root_dir).expanduser(), None if args.all else list(args.renew))
+    rootcmds.publish(gate, "tesseract-gate: the root renews certificates")
+    print(f"renewed {len(certs)} certificate(s)")
+    return EXIT_OK
+
+
+def cmd_root_rotate(args, home: Home) -> int:
+    from . import rootcmds
+    new_dir = Path(args.new_root_dir).expanduser()
+    _check_device(new_dir, home, args.force)
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    old = rootcmds.open_root(gate, Path(args.root_dir).expanduser())
+    passphrase = new_passphrase("New root passphrase: ")
+    kid = rootcmds.rotate(gate, Path(args.root_dir).expanduser(), new_dir, passphrase, old_key=old)
+    print(f"Root rotated. New root fingerprint: {enroll.grouped(kid)}")
+    print("Write it down, and make a new backup: gate root backup --root-dir NEWDIR --to SECOND-DEVICE")
+    return EXIT_OK
+
+
+def cmd_root_release(args, home: Home) -> int:
+    """The root signs a release statement for a wheel, then the wheel goes up as a release of the feed repository."""
+    import shlex
+    import shutil
+    import subprocess
+    import zipfile
+    from . import release, rootcmds
+    from .schema import validate_args
+    wheel = Path(args.wheel).expanduser()
+    if not wheel.is_file():
+        raise UsageError(f"{wheel}: not a file")
+    try:
+        claimed = release.wheel_version(wheel)
+        adv = release.release_args(wheel, args.version)
+        validate_args("release", adv)
+    except (OSError, ValueError, ParseError, zipfile.BadZipFile) as exc:
+        raise UsageError(f"{wheel.name}: not a release this gate can sign ({exc})") from None
+    if claimed != args.version:
+        raise UsageError(f"{wheel.name} says version {claimed}, not {args.version}")
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    adv_id = rootcmds.root_advise(gate, Path(args.root_dir).expanduser(), "release", adv, expires_days=None)
+    print(f"the root signed release {args.version} {adv_id[:16]}")
+    repo, gh = gate.config.release_repo, shutil.which("gh")
+    upload = ["release", "create", f"v{args.version}", str(wheel), "-R", repo or "OWNER/FEED-REPO",
+              "--title", f"tesseract-gate {args.version}", "--notes", f"Release statement {adv_id[:16]}, signed by the root."]
+    done = False
+    if repo and gh:
+        try:
+            done = subprocess.run([gh, *upload], stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=600).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+    if done:
+        print(f"uploaded {wheel.name} to the releases of {repo}")
+    else:
+        print("Upload the wheel by hand: " + shlex.join(["gh", *upload[:6]]))
+    return EXIT_OK
+
+
+def cmd_update(args, home: Home) -> int:
+    from . import release
+    return release.update(_open(home))
+
+
+# --- retirement --------------------------------------------------------------------------------------------------
+
+
+def cmd_retire(args, home: Home) -> int:
+    from .retire import export_request
+    if not args.export:
+        raise UsageError("retire --export FILE writes this machine's retirement request")
+    request = export_request(_open(home))
+    write_new(Path(args.export), canonical(request), mode=0o644)
+    print(f"Wrote {args.export}: {len(request['sig_ids'])} signature(s) to keep valid.")
+    print(f"Request fingerprint: {enroll.grouped(enroll.request_fingerprint(request))}")
+    print(f"On the root device: gate root retire {args.export} --root-dir DIR")
+    return EXIT_OK
+
+
+def cmd_root_retire(args, home: Home) -> int:
+    from .retire import root_retire
+    from .trust import RETIRE_LIST_MAX
+    try:
+        request = parse_strict(Path(args.request).read_bytes(), max_bytes=RETIRE_LIST_MAX)
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {args.request}: {exc}") from None
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    ids = root_retire(gate, Path(args.root_dir).expanduser(), request)
+    print(f"the root signed {len(ids)} retirement(s)")
+    return EXIT_OK
+
+
+# --- attestation -------------------------------------------------------------------------------------------------
+
+
+def cmd_attest(args, home: Home) -> int:
+    import json as _json
+    from . import attest
+    gate = _checks(home)
+    if args.check:
+        problems = attest.compare(gate)
+        for machine, problem in problems:
+            print(f"{machine}: {problem}")
+        if not problems:
+            print("every other gate's manifest matches")
+        return EXIT_DENIED if problems else EXIT_OK
+    manifest = attest.make_manifest(gate)
+    from .feedfiles import write_object
+    try:
+        write_object(home.feed, manifest)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    if (home.feed / ".git").exists():
+        from .feed import Feed
+        Feed(home, gate.config.feed_remote).commit(f"tesseract-gate: {gate.machine} attests")
+    print(_json.dumps({k: v for k, v in manifest.items() if k not in ("sig", "cert")}, sort_keys=True, indent=1))
+    return EXIT_OK
 
 
 # --- the parser -------------------------------------------------------------------------------------------------
@@ -316,16 +681,38 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--root-pub")
     p.add_argument("--request-out")
     p.add_argument("--install", metavar="CERTS")
+    p.add_argument("--reroot", action="store_true", help="pin a new root by hand after the old one was lost")
     p.add_argument("--force", action="store_true")
     p.set_defaults(handler=cmd_enroll)
 
     root = sub.add_parser("root", help="commands that open the root key")
     root_sub = root.add_subparsers(dest="root_command", required=True)
-    p = root_sub.add_parser("certify", help="certify a machine's request")
+    p = root_sub.add_parser("certify", help="certify a machine's request, or renew certificates")
+    p.add_argument("request", nargs="?")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--out")
+    p.add_argument("--renew", nargs="*", metavar="KID")
+    p.add_argument("--all", action="store_true", help="renew every live or lapsed key")
+    p.set_defaults(handler=cmd_root_certify)
+    p = root_sub.add_parser("advise", help="sign a root advisory")
+    p.add_argument("action", choices=("block", "name", "glob", "literal", "min-suite", "revoke-key", "cancel",
+                                      "set-policy", "revoke-release"))
+    p.add_argument("value", nargs="?")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--expires-days", type=int)
+    p.add_argument("--through-seq", type=int)
+    p.add_argument("--ids", nargs="+")
+    p.add_argument("--issuer")
+    p.set_defaults(handler=cmd_root_advise)
+    p = root_sub.add_parser("retire", help="retire a leaving machine's keys from its request")
     p.add_argument("request")
     p.add_argument("--root-dir", required=True)
-    p.add_argument("--out", required=True)
-    p.set_defaults(handler=cmd_root_certify)
+    p.set_defaults(handler=cmd_root_retire)
+    p = root_sub.add_parser("rotate", help="move to a new root: the old one signs, the new one renews")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--new-root-dir", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_root_rotate)
     p = root_sub.add_parser("backup", help="copy the root onto a second device")
     p.add_argument("--root-dir", required=True)
     p.add_argument("--to", required=True)
@@ -334,6 +721,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
     p.add_argument("--root-dir", required=True)
     p.set_defaults(handler=cmd_root_check)
+    p = root_sub.add_parser("release", help="sign a release statement for a wheel and upload the wheel")
+    p.add_argument("wheel")
+    p.add_argument("--version", required=True)
+    p.add_argument("--root-dir", required=True)
+    p.set_defaults(handler=cmd_root_release)
+
+    p = sub.add_parser("update", help="install the newest root-signed release, checked by this gate first")
+    p.set_defaults(handler=cmd_update)
 
     p = sub.add_parser("sign", help="sign code with this machine's sign key")
     p.add_argument("files", nargs="*")
@@ -375,6 +770,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", metavar="DIR")
     p.set_defaults(handler=cmd_quarantine)
 
+    p = sub.add_parser("advise", help="publish a bounded countermeasure by hand (sign key passphrase)")
+    p.add_argument("what", nargs="?", choices=("block", "name", "literal", "min-suite", "revoke-self"))
+    p.add_argument("value", nargs="?")
+    p.add_argument("--renew", metavar="ID")
+    p.set_defaults(handler=cmd_advise)
+
+    feed = sub.add_parser("feed", help="sync the signed feed with the owner's other machines")
+    feed_sub = feed.add_subparsers(dest="feed_command", required=True)
+    p = feed_sub.add_parser("pull", help="fetch, verify and apply the feed")
+    p.set_defaults(handler=cmd_feed)
+    p = feed_sub.add_parser("push", help="publish this machine's advisories, certificates and manifest")
+    p.add_argument("--report", action="store_true", help="also write today's report")
+    p.set_defaults(handler=cmd_feed)
+
+    p = sub.add_parser("attest", help="write this machine's manifest, or check the others'")
+    p.add_argument("--check", action="store_true")
+    p.set_defaults(handler=cmd_attest)
+
+    p = sub.add_parser("retire", help="export this machine's retirement request")
+    p.add_argument("--export", metavar="FILE")
+    p.set_defaults(handler=cmd_retire)
+
     p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
     p.set_defaults(handler=cmd_status)
     log = sub.add_parser("log", help="the hash-chained log")
@@ -382,6 +799,38 @@ def build_parser() -> argparse.ArgumentParser:
     p = log_sub.add_parser("verify", help="recompute the whole chain")
     p.set_defaults(handler=cmd_log_verify)
     return parser
+
+
+def _push_issued(home: Home) -> None:
+    """After a command that issued an advisory, try to publish it at once (best effort, spec §7.2)."""
+    from . import advise
+    if not advise.issued_this_run:
+        return
+    advise.issued_this_run.clear()
+    try:
+        config, _ = home.load_config()
+        if config.feed_remote:
+            from .feed import Feed
+            Feed(home, config.feed_remote).push(f"tesseract-gate: {config.machine or 'machine'} publishes")
+    except Exception:
+        pass
+
+
+def _send_alerts(home: Home) -> None:
+    """As every command exits, send the queued alerts as gh issues (best effort; each gh call times out at 30 s)."""
+    try:
+        from .alerts import send_pending
+        config, _ = home.load_config()
+        send_pending(home, config, None)
+    except Exception:
+        pass
+
+
+def _after_command(home: Home) -> None:
+    """What every command does as it ends, and the watcher after every pass: publish the advisories it issued, then
+    send the queued alerts. Both are best effort."""
+    _push_issued(home)
+    _send_alerts(home)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -398,9 +847,17 @@ def main(argv: list[str] | None = None) -> int:
     except OwnerNeeded as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_OWNER_NEEDED
+    except Unhealthy as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_UNHEALTHY
+    except LogError as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_DENIED
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
+    finally:
+        _after_command(home)
 
 
 if __name__ == "__main__":  # pragma: no cover
