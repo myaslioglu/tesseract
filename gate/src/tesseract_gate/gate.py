@@ -270,7 +270,7 @@ class Gate:
         except Exception:
             problems.append("pin_unreadable")
         try:
-            more, mode = selfcheck.health(home, config, now, log, pin_kid)
+            more, mode = selfcheck.health(home, config, now, log, pin_kid, state.effective)
         except Exception:
             more, mode = ["internal_error"], "dev"
         problems.extend(p for p in more if p not in problems)

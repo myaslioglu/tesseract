@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import crypto
+from . import __version__, crypto, release
 from .home import Config, Home
 from .log import Log, LogError
 from .schema import ParseError, parse_strict
@@ -30,11 +30,19 @@ def expected_root(log: Log) -> str | None:
 
 
 def current_mode(home: Home) -> str:
-    """'dev' until a root-signed release names this version (Task 22)."""
-    return "dev"
+    """'release' when an unrevoked root-signed release names this version, else 'dev' (also when unreadable)."""
+    try:
+        from . import clock
+        from .gate import load_state
+        config, _ = home.load_config()
+        state, _ = load_state(home, config, clock.now())
+        return release.running_mode(state.effective, __version__)[0]
+    except Exception:
+        return "dev"
 
 
-def health(home: Home, config: Config, now: int, log: Log | None, pin_kid: str | None) -> tuple[list[str], str]:
+def health(home: Home, config: Config, now: int, log: Log | None, pin_kid: str | None,
+           effective=None) -> tuple[list[str], str]:
     problems: list[str] = []
     if not crypto.mldsa_available():
         problems.append("mldsa_missing")
@@ -57,7 +65,14 @@ def health(home: Home, config: Config, now: int, log: Log | None, pin_kid: str |
         expected = expected_root(log)
         if pin_kid is not None and expected is not None and expected != pin_kid:
             problems.append("pin_mismatch")
-    return problems, current_mode(home)
+    mode = "dev"
+    if effective is not None:
+        try:
+            mode, more = release.running_mode(effective, __version__)
+        except Exception:
+            mode, more = "release", ["release_check_failed"]
+        problems.extend(more)
+    return problems, mode
 
 
 def _last_ts(log: Log) -> int | None:

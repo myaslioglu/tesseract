@@ -537,6 +537,52 @@ def cmd_root_rotate(args, home: Home) -> int:
     return EXIT_OK
 
 
+def cmd_root_release(args, home: Home) -> int:
+    """The root signs a release statement for a wheel, then the wheel goes up as a release of the feed repository."""
+    import shlex
+    import shutil
+    import subprocess
+    import zipfile
+    from . import release, rootcmds
+    from .schema import validate_args
+    wheel = Path(args.wheel).expanduser()
+    if not wheel.is_file():
+        raise UsageError(f"{wheel}: not a file")
+    try:
+        claimed = release.wheel_version(wheel)
+        adv = release.release_args(wheel, args.version)
+        validate_args("release", adv)
+    except (OSError, ValueError, ParseError, zipfile.BadZipFile) as exc:
+        raise UsageError(f"{wheel.name}: not a release this gate can sign ({exc})") from None
+    if claimed != args.version:
+        raise UsageError(f"{wheel.name} says version {claimed}, not {args.version}")
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    adv_id = rootcmds.root_advise(gate, Path(args.root_dir).expanduser(), "release", adv, expires_days=None)
+    print(f"the root signed release {args.version} {adv_id[:16]}")
+    repo, gh = gate.config.release_repo, shutil.which("gh")
+    upload = ["release", "create", f"v{args.version}", str(wheel), "-R", repo or "OWNER/FEED-REPO",
+              "--title", f"tesseract-gate {args.version}", "--notes", f"Release statement {adv_id[:16]}, signed by the root."]
+    done = False
+    if repo and gh:
+        try:
+            done = subprocess.run([gh, *upload], stdin=subprocess.DEVNULL, capture_output=True,
+                                  timeout=600).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+    if done:
+        print(f"uploaded {wheel.name} to the releases of {repo}")
+    else:
+        print("Upload the wheel by hand: " + shlex.join(["gh", *upload[:6]]))
+    return EXIT_OK
+
+
+def cmd_update(args, home: Home) -> int:
+    from . import release
+    return release.update(_open(home))
+
+
 # --- retirement --------------------------------------------------------------------------------------------------
 
 
@@ -654,6 +700,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
     p.add_argument("--root-dir", required=True)
     p.set_defaults(handler=cmd_root_check)
+    p = root_sub.add_parser("release", help="sign a release statement for a wheel and upload the wheel")
+    p.add_argument("wheel")
+    p.add_argument("--version", required=True)
+    p.add_argument("--root-dir", required=True)
+    p.set_defaults(handler=cmd_root_release)
+
+    p = sub.add_parser("update", help="install the newest root-signed release, checked by this gate first")
+    p.set_defaults(handler=cmd_update)
 
     p = sub.add_parser("sign", help="sign code with this machine's sign key")
     p.add_argument("files", nargs="*")
