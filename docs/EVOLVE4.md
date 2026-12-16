@@ -637,5 +637,278 @@ generator; the share of trials with p ≤ 0.05.
 
 ## Results
 
-To be added after the runs. Everything above this heading is the plan as it
-was committed before the first run, unchanged.
+Everything above this heading is the plan as it was committed before the
+first run, unchanged.
+
+### How the runs went
+
+- The plan was committed with PR #26 (merge c8d595a, 10:58:35 UTC on 16
+  December 2026). The batch started from that commit, on the branch
+  `evolve-4-runs`, at 10:58:59 UTC and ended at 17:41:07 UTC the same day: 6
+  hours 42 minutes, against the 6.1 the pilot projected. The script was
+  started once. All 140 runs exited 0 with their report at the first attempt;
+  none was made again. A run took 12.7 to 42.4 minutes, 52.9 hours summed
+  over the runs (the plan expected about 49).
+- One machine made every run: an Apple M4 (arm64, macOS), Python 3.15.2 and
+  numpy 2.5.4, eight runs at a time, one BLAS thread each, under
+  `caffeinate`. The machine did not change while the study ran.
+- Every run was committed as it was kept (140 commits, all succeeded). The
+  commits were pushed when the batch started, 22 times while it ran and when
+  it ended; every push succeeded. No sweep commit was needed and `batch.done`
+  was written.
+- Until the analysis only exit statuses and the existence of files were
+  read. `python3 docs/run_evolve4.py --verify` then compared the 700 kept
+  files, byte for byte, with the files in their run folders: 700 match, 0
+  differ, 0 missing. The other check the plan names, the script tried from
+  its first line to its figure with `--try` on made-up records, was made
+  when the package was built and reviewed, before the plan was committed; no
+  note records it being repeated after the runs.
+- The analysis script ran once, with `~/.venvs/tesseract-analysis/bin/python`
+  (Python 3.15.2, numpy 2.5.4, matplotlib 3.11.2), in 3 seconds, exit 0, on
+  `evolve-4-runs` at 6031459, the last backup commit, whose programs and
+  scripts are those of c8d595a. What
+  it printed is kept in `tests/expected/make_evolve4.txt`, which
+  `tests/test_analysis.py` compares with a fresh run of the script on every
+  change; every number below is copied from it. Its checks (output 0) all passed: 140 runs with their five files,
+  each with its arm, its seed and the settings of Design, all made with
+  committed code and the same four programs (`pill.py` 29be97d59a,
+  `world_net.py` 336ee1f0a4, `immune.py` 05415aec46, `immune_world.py`
+  26b2feb4d6); the organism records and the ledger add up to every
+  generation's record; the arms without a channel have no offer, install,
+  forgery or channel cost, `peace` no attack, and every organism of `fixed`
+  holds `hash` at 44 bits.
+- The plan, the scripts and the code were reviewed before the runs, and the
+  review's fixes were made before the plan was committed. This write-up has
+  not been checked by an independent reviewer.
+
+### The numbers
+
+<p align="center"><img src="img/evolve4.png" width="620" alt="The breach rate by generation, a mean over twenty seeds with an extinct seed counting 1, for the six attacked arms (none, vertical, horizontal, both, sham, fixed), the start of the quantum era at generation 15 marked and peace in the legend as having no attacker; below it, the share of the population holding a trapdoored cassette in the three channel arms"></p>
+
+Output 3, by arm: mean (standard deviation), and least to greatest. The
+breach rate is over generations 15 to 29; the strength is the bits that stand
+against the last generation's attacker, of which a careful defender has 22.
+
+| arm | breach rate | mean energy | final mean effective strength | extinct |
+|---|---|---|---|---|
+| `none` | 0.937 (0.014), 0.910 to 0.955 | 23.214 (1.302) | 0.616 (0.630), 0 to 1.846 | 0 |
+| `vertical` | 0.791 (0.152), 0.418 to 0.993 | 23.651 (1.970) | 2.994 (3.729), 0 to 13.091 | 0 |
+| `horizontal` | 0.942 (0.024), 0.893 to 0.989 | 15.742 (2.457) | 0.018 (0.081), 0 to 0.364 | 7 |
+| `both` | 0.515 (0.199), 0.195 to 0.738 | 20.556 (1.709) | 10.786 (11.276), 0 to 26.333 | 1 |
+| `sham` | 0.658 (0.127), 0.424 to 0.996 | 19.879 (2.287) | 4.998 (4.951), 0 to 17.833 | 0 |
+| `fixed` | 0.012 (0.007), 0.002 to 0.028 | 23.935 (1.490) | 22.000 (0.000) | 0 |
+| `peace` | none: no attacker | 29.953 (2.220) | 2.100 (2.050), 0 to 7.636 | 0 |
+
+### Primary test
+
+**`both` against `vertical`, breach rate: 0.515 against 0.791, a difference
+of −0.276, two-sided permutation p = 0.00003.** Beside it, descriptively:
+the difference is −1.56 pooled standard deviations (0.177), and a 95%
+percentile bootstrap interval of it is [−0.381, −0.169].
+
+Of the outcomes the plan named, this is the first: `both` is significantly
+below `vertical`. In the plan's words, passing the cassette sideways, on top
+of inheritance, protects in this world although a forger shares the channel.
+
+The case the plan named in advance happened too, without cancelling the
+difference. `both` split in two (output 8): **10 of its 20 seeds collapsed**
+into a poisoned channel, each between generations 23 and 27, none before
+`T_Q`. The collapsed seeds' breach rates run from 0.624 to 0.738, mean 0.685;
+the other ten from 0.195 to 0.561, mean 0.344. The split is made by an
+outcome, so it is a description and no comparison, and no test is made on
+it. As a description only: the collapsed seeds' mean, 0.685, is still below
+`vertical`'s mean, 0.791; their breach rate counts the generations from 15
+to the collapse as well as those after it.
+
+This is not a finding that the channel is safe. Half the seeds of `both`
+ended with every organism trapdoored, an effective strength of 0 and no
+organism protected, a state the rules give no way out of; one of them died
+out. Nor is it a finding about anything outside this simulated world, with
+this forger, at this one intensity (Limits).
+
+### Secondary tests
+
+Two-sided permutation tests; the last column is the p-value after Holm's
+correction over the six. Tests 1, 2, 4 and 5 survive it; 3 and 6 do not.
+
+| | result | p | Holm |
+|---|---|---|---|
+| 1. `both` against `sham`, breach rate | 0.515 against 0.658 | 0.01020 | 0.03060 |
+| 2. `vertical` against `none`, breach rate | 0.791 against 0.937 | 0.00005 | 0.00020 |
+| 3. `horizontal` against `none`, breach rate | 0.942 against 0.937 | 0.43675 | 0.73555 |
+| 4. `both` against `fixed`, breach rate | 0.515 against 0.012 | 0.00001 | 0.00006 |
+| 5. `both` against `fixed`, mean energy | 20.556 against 23.935 | 0.00001 | 0.00006 |
+| 6. `vertical` against `peace`, final mean effective strength | 2.994 against 2.100 | 0.36778 | 0.73555 |
+
+1. The cassette, not the channel's costs: a channel that installs what it
+   carries is breached less than one that is paid for and ignored. `sham` is
+   not cost-identical to `both` (output 9, below).
+2. Inheritance does something: a population whose children start from their
+   parent's cassette is breached less than one whose children start from the
+   founder's.
+3. The channel alone is not told apart from nothing. Both sanity arms are
+   near the floor, as the plan expected, which leaves a difference little
+   room; this is "not separated", not "no effect".
+4. The fixed arm is safer, as it is by construction; the test shows how far
+   from it `both` stays.
+5. The fixed arm is also richer. "Adapting in time is cheaper than paying
+   for the final defence from the start" is not what this world shows: the
+   arm that paid 5 a life from generation 0 ended its lives with more energy
+   than the arm that adapted through the channel. `fixed` knows the horizon,
+   which no real defender does, and `both`'s costs are those of its channel
+   and its breaches (output 9), not of adapting alone.
+6. Not separated. `vertical` ends with 2.994 bits of effective strength and
+   `peace` with 2.100, with standard deviations of 3.729 and 2.050; neither
+   is near the careful defender's 22. The test shows neither that a costly
+   defence evolves under attack by inheritance alone nor that it decays
+   without attack.
+
+### Descriptive, as planned (no test)
+
+- **Extinctions (output 1).** `horizontal` 7 of 20 (s12 and s22, last
+  generation 20; s21, 22; s23, 23; s24, 26; s16, 27; s19, 28); `both` 1 of 20
+  (s21, last generation 28); no other arm lost a run.
+- **The cassettes by generation (output 6, the figure).** `both` is below
+  `vertical` before the quantum era as well: over generations 10 to 14 its
+  breach rate is 0.109 to 0.124 against `vertical`'s 0.519 to 0.567. Its
+  trapdoored share falls from 0.21 at generation 1 to 0.03 or less from
+  generation 5 to 15, then rises to about a half (0.50 at generation 29). At
+  generation 29 the breach rate is 1.000 in `none` and `horizontal`, 0.975 in
+  `vertical`, 0.914 in `sham`, 0.643 in `both` and 0.052 in `fixed`. Mean
+  bits at generation 29: `none` 11.95, `vertical` 15.41 (its share of `hash`
+  never above 0.41), `sham` 27.31, `both` 45.30 (0.97 `hash`), `horizontal`
+  42.32, of which 0.95 trapdoored: the forger's cassettes declare the careful
+  length and stand with none of it.
+- **Forgeries (output 7).** No forgery was accepted without a broken key, in
+  any arm, period or cell. In `both` from `T_Q`: 4443 forged offers, 2750
+  keys broken, 2529 accepted. Of the 2529, 1471 were in the name of a member
+  whose cassette was already trapdoored (every one of the 1511 such offers
+  had its key broken) and 1058 in the name of a clean one. Among forgeries in
+  the name of `hash` members, 1236 of the 1523 accepted came through
+  trapdoored members and 287 through clean ones; of the 1399 impersonations
+  of a clean `hash` member the key broke in 349 (25%), against 554 of 1197
+  (46%) for a clean `classical` member and all 336 for `none`. Before `T_Q`
+  `both` had 1642 forged offers, 495 broken, 424 accepted (clean `hash`: 39
+  of 418 broken). In `horizontal` from `T_Q`, 5626 of 6067 keys broke and
+  5498 forgeries were accepted; in `sham`, 3967 of 5556 and 3596, none
+  installed.
+- **The collapse (output 8).** `both`: 10 of 20 (s18 at generation 23; s7,
+  s8, s9, s12 at 24; s25 at 26; s11, s17, s20, s21 at 27), all alive at the
+  end but s21. `horizontal`: 12 of 20, between generations 20 and 29, none
+  before `T_Q`, 5 of them extinct; its other two extinctions (s16, s21) ended
+  without meeting the definition. An honest install (in `sham`, an honest
+  offer taken) in the generations from 15 on: 0.35 of 263 recorded
+  generations in `horizontal`, 0.83 of 299 in `both`, 0.85 of 300 in `sham`.
+  Every seed of `both` that did not collapse had one in each of the fifteen
+  generations; in the ten that collapsed the last came at generation 23 to
+  26. In `horizontal` the last came at generation 18 to 23 in every seed.
+- **Channel volumes and costs (output 9).** Over all generations `both` made
+  11233 offers and 703 more starved (a share of 0.059), `sham` 8272 and 733
+  (0.081), `horizontal` 4536 and 747 (0.141); from generation 15 on almost
+  none starved (0, 2 and 0). Installs:
+  4532 in `both`, of which 2953 forged; 8708 in `horizontal`, of which 7565
+  forged; in `sham` 7025 offers were taken, 4885 of them forged, and none
+  installed. Per life:
+
+  | arm | upkeep | channel | lost to breaches | `imm_costs` a run | `sink` a run |
+  |---|---|---|---|---|---|
+  | `none` | 0.076 | 0.000 | 5.212 | 26.8 | 1827.8 |
+  | `vertical` | 0.420 | 0.000 | 4.615 | 146.2 | 1606.2 |
+  | `horizontal` | 1.503 | 5.849 | 3.201 | 2247.4 | 978.6 |
+  | `both` | 1.852 | 4.138 | 1.954 | 2031.8 | 662.8 |
+  | `sham` | 0.680 | 4.691 | 2.695 | 1831.8 | 919.2 |
+  | `fixed` | 5.000 | 0.000 | 0.054 | 1708.2 | 18.4 |
+  | `peace` | 0.226 | 0.000 | 0.000 | 77.8 | 0.0 |
+
+  As the plan foresaw, `sham` pays the channel more per life than `both`
+  (4.691 against 4.138); it pays less upkeep, so its `imm_costs` a run are
+  lower. `both` lost 1.954 a life to breaches where `vertical` lost 4.615,
+  and paid the channel 4.138.
+- **What a breach took (output 10, ruling I3).** From generation 15 on a
+  breach took at least 1 in 95.2% of cases in `none`, 96.1% in `vertical` and
+  100.0% in `fixed` (means 2.33, 2.40 and 3.32), but in 48.3% in
+  `horizontal`, 61.7% in `both` and 59.4% in `sham` (means 1.09, 1.49 and
+  1.48). I3 was left as it is on the pilot's 94.0%, a diagnostic of
+  `vertical`. In the channel arms it does not hold: four to five breaches in
+  ten found an organism with too little energy to lose any. The breach rate
+  counts them all the same, so in these arms it is further from "energy lost"
+  than in the others; mean energy and `sink` are given beside it for that
+  reason.
+- **Protected at the end (output 11).** The mean share of generation 29
+  holding `hash`, not trapdoored, at 44 bits or more: `fixed` 1.000 (20 of 20
+  runs at a half or more), `both` 0.372 (9 of 20), `sham` 0.026, `vertical`
+  0.017, `none`, `horizontal` and `peace` 0.000 (0 of 20 each). In `both` the
+  ten collapsed seeds are at 0; the other ten run from 0.462 to 1.000.
+- **The world beside it (output 12).** Mean energy over generations 0 to 14
+  and 15 to 29: `none` 27.19 and 19.24, `vertical` 27.03 and 20.27,
+  `horizontal` 25.09 and 6.39, `both` 27.98 and 13.14, `sham` 26.73 and
+  13.02, `fixed` 27.49 and 20.38, `peace` 34.16 and 25.75. Energy falls in
+  the second half in every arm, `peace` included; `both` is level with
+  `fixed` in the first half and well below it in the second. Accuracy over
+  generations 15 to 29 is 0.975 to 0.987 and retention 1.000 in every arm:
+  the immune system left learning where it was. Mean layers drift from 2.01
+  to between 2.68 and 3.15 at generation 29. From generation 2 on, hunts
+  stay between about 0.5 and 2 a generation, except in `horizontal`, where
+  they fall to 0.2 to 0.7 from generation 20 as its populations shrink (7.8 organisms at generation
+  29 against 9.9 to 12.2 elsewhere).
+
+### Deviations
+
+None in the runs: the Procedure was followed as written, on one machine, with
+no restart, no retry and no failed commit or push. None in the analysis: the
+script ran once, as committed, and nothing was added to what it computes; no
+test, split or outcome here is outside the plan. Two things differ from the
+plan's expectations and not from its rules: the batch took 6 hours 42
+minutes, not 6.1; and the `--try` check was made before the plan was
+committed, not between the runs and the analysis (How the runs went).
+
+What the plan did not foresee, and a reader should know:
+
+- **`sham` is not `vertical` with costs.** Its breach rate, 0.658, lies
+  below `vertical`'s 0.791, and its cassettes grow longer (27.31 mean bits at
+  generation 29 against 15.41), though nothing it takes is installed. No test
+  was planned on this and none is made; nothing measured here says why. It
+  matters for reading test 1: the control that `both` beats is itself
+  breached less than inheritance alone.
+- **Four to five breaches in ten in the channel arms took nothing** (output
+  10, above).
+- **Every collapse came after `T_Q`**, in `both` and in `horizontal`; before it `both`'s
+  populations had all but cleared the trapdoors they started with.
+
+### What the results say, and what they do not
+
+- **In this world, a population that passes its cassette sideways as well as
+  down is breached less than one that only inherits it** (0.515 against
+  0.791, p = 0.00003), and less than one that pays for the same channel
+  without its payload (Holm p = 0.031). The effect is large by the plan's
+  own scale (1.56 pooled standard deviations, where the test had a power of
+  about 0.9 at 1.1).
+- **The same channel poisoned half of those populations.** The mean hides a
+  two-valued outcome: ten seeds that end protected in part or in whole, ten
+  that end wholly trapdoored. The primary test compares means and says
+  nothing about which a population becomes.
+- **Sideways alone does not help here.** `horizontal` is not told apart from
+  `none`, lost 7 of 20 runs and collapsed in 12; what protects is the channel
+  on top of inheritance.
+- **Knowing the end beats adapting to it, in safety and in energy.** That is
+  a statement about `fixed`, which was given the horizon.
+- **Inheritance alone lowered the breach rate but did not build the defence
+  the quantum era needs**: `vertical` ends with 0.017 of its organisms
+  protected, and its strength is not told apart from `peace`'s.
+
+### Limits the results make concrete
+
+The plan's Limits stand, and some now have numbers. One forger intensity was
+run, `f = a = 0.9`; with it half of `both` collapsed, and another intensity
+could move that share and with it the sign of the primary contrast. Twenty
+seeds an arm see large effects only: the two tests that did not separate
+(3 and 6) are not evidence of no effect, and the split of `both` rests on ten
+seeds a side. `a`, `λ`, the mutation rates and the ramp were tuned to put
+`vertical` in the middle of the scale; it came out at 0.791, near the top of
+that band, with `none` and `horizontal` above 0.93, so arms worse than
+`vertical` had little room to show it. `sham` is not cost-identical to
+`both`, and turned out to differ from `vertical` in more than cost; `fixed`
+knows the horizon. Detection is certain, strength is a formula at toy sizes,
+the runner holds every key, and the brain at one hop is close to a constant
+(accuracy 0.98 in every arm). The results are about this simulated world at
+these values, and say nothing about the security of any real system.

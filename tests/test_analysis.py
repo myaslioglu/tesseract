@@ -15,7 +15,10 @@ run for the study (its random splits are seeded). docs/seen_before_ranking.py
 does for the ranking study's plan what the first of these does for the
 single-brain study's, and docs/make_ranking.py is that study's planned
 analysis: tests/expected/make_ranking.txt is what it printed the one time it
-was run for the study.
+was run for the study. docs/make_evolve4.py is evolve-4's planned analysis, and
+tests/expected/make_evolve4.txt is what it printed the one time it was run for
+the study; it imports matplotlib before it reads a record, so without matplotlib
+it prints nothing and is compared only where matplotlib is installed.
 """
 import importlib.util
 import os
@@ -34,7 +37,9 @@ SCRIPTS = {"docs/make_evolve2.py": ["docs/img/evolve2.png", "docs/img/evolve2_s8
            "docs/seen_before_single_brain.py": [],
            "docs/seen_before_ranking.py": [],
            "docs/make_single_brain.py": ["docs/img/single_brain.png"],
-           "docs/make_ranking.py": ["docs/img/ranking.png"]}
+           "docs/make_ranking.py": ["docs/img/ranking.png"],
+           "docs/make_evolve4.py": ["docs/img/evolve4.png"]}
+STOPS_FIRST = {"docs/make_evolve4.py"}   # imports matplotlib before it reads a record: without it, prints nothing
 CAN_DRAW = importlib.util.find_spec("matplotlib") is not None
 
 
@@ -70,6 +75,8 @@ class WriteUps(unittest.TestCase):
     def test_the_numbers_of_each_write_up_are_the_ones_recorded(self):
         for script in SCRIPTS:
             with self.subTest(script=script):
+                if script in STOPS_FIRST and not CAN_DRAW:
+                    continue                           # it prints no number without matplotlib; CI has it
                 kept = (EXPECTED / (Path(script).stem + ".txt")).read_text(encoding="utf-8").splitlines()
                 self.assertEqual(self.printed(script), kept)
 
