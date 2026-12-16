@@ -236,3 +236,12 @@ def test_feed_push_report_with_an_unreachable_remote_is_refused(gate_home, tmp_p
     gate_home.home.config_file.write_text(f'feed_remote = "{tmp_path / "missing.git"}"\n')
     assert main(["feed", "push", "--report"]) == EXIT_DENIED
     assert "feed push refused" in capsys.readouterr().err
+
+
+def test_alerts_go_to_release_repo_when_the_feed_is_not_a_github_url(gate_home, fake_gh, tmp_path):
+    home = gate_home.home
+    home.config_file.write_text(f'feed_remote = "{tmp_path / "feed.git"}"\nrelease_repo = "owner/named-feed"\n')
+    config, _ = home.load_config()
+    queue_alert(home, "quarantine", "ab" * 32, {"machine": "laptop", "name": "x.pdf"})
+    assert send_pending(home, config, None) == 1
+    assert gh_calls(fake_gh)[0][:4] == ["issue", "create", "-R", "owner/named-feed"]

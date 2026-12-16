@@ -196,3 +196,16 @@ def test_paired_signature_poisoning(fleet, tmp_path):
     assert main(["feed", "pull"]) == 0
     assert sha256_hex(s_bytes) in Gate.open(lap, T0).state.effective.blocks
     assert run(s_lap) == 0
+
+
+def test_renew_takes_the_printed_short_id(fleet, capsys):
+    on(fleet, fleet.desktop)
+    fleet.scripted.answers = ["a reason", SIGN_PASS]
+    capsys.readouterr()
+    assert main(["advise", "name", "x.exe"]) == 0
+    short = capsys.readouterr().out.split("issued ", 1)[1].split()[0]
+    assert len(short) == 16
+    fleet.scripted.answers = [SIGN_PASS]
+    assert main(["advise", "--renew", short]) == 0
+    assert main(["advise", "--renew", short[:11]]) == EXIT_USAGE            # too short to name one advisory
+    assert main(["advise", "--renew", "0" * 16]) == EXIT_USAGE

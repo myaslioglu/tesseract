@@ -145,13 +145,14 @@ def _gh(gh: str, repo: str, title: str, body: str) -> bool:
 
 
 def send_pending(home, config, repo: str | None) -> int:
-    """Send the queued alerts as gh issues in owner/repo (by default the feed's GitHub repository); the number sent.
+    """Send the queued alerts as gh issues in owner/repo (by default the feed's GitHub repository: release_repo, which
+    is read from feed_remote unless set); the number sent.
 
     A kind and key sent within 24 hours is not sent again: it is counted in alerts/sent.json and dropped from the
     queue. The first failure stops the run, and what is left stays queued for the next command.
     """
     from .home import github_repo
-    repo = repo or github_repo(config.feed_remote)
+    repo = repo or config.release_repo or github_repo(config.feed_remote)
     gh = shutil.which("gh")
     if not config.alerts or not repo or not gh or not any(_queue_dir(home).glob("*.json")):
         return 0

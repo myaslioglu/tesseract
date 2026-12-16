@@ -173,15 +173,25 @@ def issue_manual(gate, action: str, args: dict, reason: str) -> str:
     return adv_id
 
 
+RENEW_PREFIX_MIN = 12
+
+
 def renew(gate, advisory_id: str) -> str:
-    for kid in filter(None, (gate.sign_kid, gate.service_kid)):
-        for obj in _own_chain(gate.home, kid):
-            if object_id(obj) == advisory_id:
-                args = dict(obj["args"])
-                if obj["action"] == "block_hash":
-                    args = {"sha256": args["sha256"], "evidence": "manual", "claimed": None}
-                return issue_manual(gate, obj["action"], args, f"renewal of {advisory_id}")
-    raise UsageError(f"no advisory of this machine has the id {advisory_id}")
+    """Issue one of this machine's advisories again, by hand; the id may be the 16 characters gate advise prints."""
+    wanted = advisory_id.strip().lower()
+    if len(wanted) < RENEW_PREFIX_MIN:
+        raise UsageError(f"give at least {RENEW_PREFIX_MIN} characters of the advisory id")
+    found = [obj for kid in filter(None, (gate.sign_kid, gate.service_kid))
+             for obj in _own_chain(gate.home, kid) if object_id(obj).startswith(wanted)]
+    if not found:
+        raise UsageError(f"no advisory of this machine has the id {advisory_id}")
+    if len({object_id(obj) for obj in found}) > 1:
+        raise UsageError(f"{advisory_id} names more than one advisory: give more of its id")
+    obj = found[0]
+    args = dict(obj["args"])
+    if obj["action"] == "block_hash":
+        args = {"sha256": args["sha256"], "evidence": "manual", "claimed": None}
+    return issue_manual(gate, obj["action"], args, f"renewal of {object_id(obj)}")
 
 
 def revoke_self(gate) -> list[str]:
