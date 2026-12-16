@@ -6,6 +6,7 @@ do; the runner's worlds are stand-ins that write files or fail, and its git is a
 import dataclasses
 import importlib.util
 import inspect
+import io
 import json
 import os
 import random
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -804,10 +806,14 @@ class Runner(unittest.TestCase):
         return Path(tmp.name)
 
     def batch(self, launch, backup=False, root=None):
-        root = root or self.folder()
+        """A batch in a repository made for the test, its plan committed, begun as run_all begins one; what it would
+        print on the terminal is kept in b.out."""
+        root = root or repository(self.folder() / "repo")
         b = runner.Batch(root, backup=backup, launch=launch)
+        b.out = io.StringIO()
         b.runs.mkdir(parents=True, exist_ok=True)
         b.data.mkdir(parents=True, exist_ok=True)
+        b.begin()
         return b
 
     def test_the_runner_refuses_to_start_unless_its_seven_files_are_committed_as_they_stand(self):
@@ -1030,8 +1036,17 @@ class Runner(unittest.TestCase):
         self.assertTrue((b.runs / "batch.done").exists())
         start = notes(b)[0]
         self.assertEqual(start["batch"], "started")
-        for key in ("commit", "workers", "to_run", "of", "platform", "machine", "processor", "cpu", "python", "numpy"):
+        for key in ("commit", "branch", "workers", "to_run", "of", "platform", "machine", "processor", "cpu",
+                    "python", "numpy"):
             self.assertIn(key, start)
+        lines = b.out.getvalue().splitlines()                         # one line to start, one a kept run, one to end
+        self.assertEqual(len(lines), 1 + 13 + 1, lines)
+        self.assertRegex(lines[0], r"13 of 14 runs to make, 3 at a time")
+        for line in lines[1:-1]:
+            self.assertRegex(line, r"^\d\d:\d\d:\d\d  [a-z]+ +s\d+ +kept after \d+\.\d min; \d+ of 14 runs kept$")
+        self.assertEqual(sorted(int(re.search(r"(\d+) of 14 runs kept", line).group(1)) for line in lines[1:-1]),
+                         list(range(2, 15)))
+        self.assertRegex(lines[-1], r"every run is kept; batch\.done written")
         self.assertEqual((start["workers"], start["to_run"], start["of"]), (3, 13, 14))
         self.assertEqual(start["numpy"], np.__version__)
         self.assertEqual(start["python"], "%d.%d.%d" % sys.version_info[:3])
@@ -1103,21 +1118,26 @@ class Runner(unittest.TestCase):
         top = self.folder()
         remote = top / "remote.git"
         git(top, "init", "-q", "--bare", str(remote))
-        here = repository(top / "repo")
+        here = repository(top / "repo", files=PLAN + ["notes.txt"])
         git(here, "remote", "add", "origin", str(remote))
-        (here / "pill.py").write_text("an unrelated change, staged\n", encoding="utf-8")
-        git(here, "add", "pill.py")
-        b = self.batch(Stand(), backup=True, root=here)
+        (here / "notes.txt").write_text("an unrelated change, staged\n", encoding="utf-8")
+        git(here, "add", "notes.txt")
+        stand = Stand()
+        b = self.batch(stand, backup=True, root=here)
         self.assertEqual(b.push(), 0)                                     # as the batch starts
-        b.job("both", 7)
-        b.job("both", 8)                                                  # within fifteen minutes: not pushed
+        with mock.patch.dict(os.environ, {"COMMIT_TRAILER": "\n\nCo-Authored-By: Someone <someone@example.invalid>"}):
+            b.job("both", 7)
+            b.job("both", 8)                                              # within fifteen minutes: not pushed
+        self.assertEqual(git(here, "log", "-1", "--format=%B").rstrip("\n"),       # exactly this, whatever the
+                         "evolve-4: backup of a kept run's logs (not analysed) [skip ci]\n\n"   # environment holds
+                         "both-s8 is complete (exit 0, its report written); 2 of 140 runs are now in\n"
+                         "data/evolve4/. Copied without analysis.")
         log = git(here, "log", "--format=%s%n%b%n--", "-2")
         self.assertEqual(log.count("[skip ci]"), 2)
         self.assertNotIn("Co-Authored-By", log)
-        self.assertIn("both-s8 is complete", log)
         shown = git(here, "show", "--name-only", "--format=", "HEAD").split()
         self.assertEqual(sorted(shown), sorted("data/evolve4/both-s8" + s for s in KEPT))   # logs only
-        self.assertEqual(git(here, "diff", "--cached", "--name-only").split(), ["pill.py"])  # left as it was
+        self.assertEqual(git(here, "diff", "--cached", "--name-only").split(), ["notes.txt"])  # left as it was
         branch = "refs/heads/" + git(here, "rev-parse", "--abbrev-ref", "HEAD").strip()
         self.assertEqual(git(remote, "rev-parse", branch), git(here, "rev-parse", "HEAD~2"))   # the plan alone
         b.pushed_at -= runner.PUSH_EVERY                                  # fifteen minutes later
@@ -1125,6 +1145,206 @@ class Runner(unittest.TestCase):
         self.assertEqual(git(remote, "rev-parse", branch), git(here, "rev-parse", "HEAD"))
         said = [n for n in notes(b) if "commit_exit" in n]
         self.assertEqual([(n["commit_exit"], n["push_exit"]) for n in said], [(0, None), (0, None), (0, 0)])
+        self.assertEqual(stand.launched, [("both", 7), ("both", 8), ("both", 9)])   # its own commits stop nothing
+
+    def test_git_never_waits_for_a_terminal_and_never_waits_forever(self):
+        with mock.patch.object(runner.subprocess, "run", return_value=mock.Mock(returncode=0)) as ran:
+            runner.git_in(Path("/somewhere"), "status")
+            runner.git_in(Path("/somewhere"), "push", timeout=runner.PUSH_TIMEOUT)
+        for call, timeout in zip(ran.call_args_list, (runner.GIT_TIMEOUT, runner.PUSH_TIMEOUT)):
+            self.assertIs(call.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(call.kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(call.kwargs["timeout"], timeout)
+        self.assertEqual((runner.GIT_TIMEOUT, runner.PUSH_TIMEOUT), (120, 120))
+
+    def test_a_push_that_fails_is_noted_and_tried_again_at_the_next_fifteen_minute_mark(self):
+        here = repository(self.folder() / "repo")
+        git(here, "remote", "add", "origin", str(self.folder() / "no-such-remote.git"))
+        b = self.batch(Stand(), backup=True, root=here)
+        with mock.patch.object(runner, "PUSH_WAITS", (0, 0)):
+            b.job("vertical", 7)                                          # due at once: tried, and it failed
+            b.job("vertical", 8)                                          # fifteen minutes not passed: not tried
+        said = [n for n in notes(b) if "commit_exit" in n]
+        self.assertEqual([n["commit_exit"] for n in said], [0, 0])
+        self.assertNotIn(said[0]["push_exit"], (0, None))
+        self.assertIsNone(said[1]["push_exit"])
+        self.assertTrue(b.kept("vertical", 8))                            # the batch went on
+        self.assertEqual(len(re.findall(r"git push exited", b.out.getvalue())), 1)
+        with mock.patch.object(runner, "PUSH_WAITS", (0,)):
+            why = b.run_all([("vertical", 7), ("vertical", 8)], workers=1)
+        self.assertRegex(why, r"could not be pushed")                    # every run kept, but not pushed:
+        self.assertFalse((b.runs / "batch.done").exists())                # no done mark
+
+    def test_a_push_that_hangs_is_cut_off_and_tried_again_fifteen_minutes_later(self):
+        b = self.batch(Stand(), backup=True)
+        real, asked = b.git, []
+
+        def git_(*args, timeout=runner.GIT_TIMEOUT):
+            if args[0] == "push":
+                asked.append(timeout)
+                self.assertFalse(b.lock.locked() or b.keeping.locked())   # nothing else waits on the network
+                raise subprocess.TimeoutExpired(["git", "push"], timeout)
+            return real(*args, timeout=timeout)
+
+        b.git = git_
+        b.job("peace", 7)
+        self.assertEqual(asked, [runner.PUSH_TIMEOUT])                    # one try, cut off; no other try now
+        said = [n for n in notes(b) if "commit_exit" in n]
+        self.assertEqual((said[0]["commit_exit"], said[0]["push_exit"]), (0, "timeout"))
+        b.job("peace", 8)
+        self.assertEqual(asked, [runner.PUSH_TIMEOUT])                    # the next waits fifteen minutes
+        self.assertEqual(len(re.findall(r"git push timed out after 120 s", b.out.getvalue())), 1)
+        self.assertTrue(b.kept("peace", 8))
+
+    def test_a_commit_that_hangs_is_cut_off_and_its_run_stays_kept(self):
+        b = self.batch(Stand(), backup=True)
+        real = b.git
+
+        def git_(*args, timeout=runner.GIT_TIMEOUT):
+            if args[0] == "commit":
+                raise subprocess.TimeoutExpired(["git", "commit"], timeout)
+            return real(*args, timeout=timeout)
+
+        b.git, b.pushed_at = git_, time.time()                            # no push due
+        b.job("sham", 7)
+        said = [n for n in notes(b) if "commit_exit" in n]
+        self.assertEqual(said[0]["commit_exit"], "timeout")
+        self.assertTrue(b.kept("sham", 7))
+        self.assertRegex(b.out.getvalue(), r"git commit for sham-s7 timed out after 120 s")
+
+    def test_with_backup_a_batch_ends_with_data_evolve4_committed_or_without_its_done_mark(self):
+        top = self.folder()
+        remote = top / "remote.git"
+        git(top, "init", "-q", "--bare", str(remote))
+        here = repository(top / "repo")
+        git(here, "remote", "add", "origin", str(remote))
+        b = self.batch(Stand(), backup=True, root=here)
+        real = b.commit
+        b.commit = lambda name, kept: 1 if name == "both-s8" else real(name, kept)   # one run's commit failed
+        jobs = [("both", 7), ("both", 8), ("both", 9)]
+        self.assertIsNone(b.run_all(jobs, workers=1))
+        self.assertTrue((b.runs / "batch.done").exists())
+        self.assertEqual(git(here, "status", "--porcelain", "--", "data/evolve4"), "")
+        self.assertEqual(git(here, "log", "-1", "--format=%B").rstrip("\n"),            # the sweep's commit
+                         "evolve-4: backup of kept logs left uncommitted (not analysed) [skip ci]\n\n"
+                         "At the end of the batch, the files of data/evolve4/ that no commit holds yet.\n"
+                         "Copied without analysis.")
+        self.assertEqual(sorted(git(here, "show", "--name-only", "--format=", "HEAD").split()),
+                         sorted("data/evolve4/both-s8" + s for s in KEPT))
+        (here / "data" / "evolve4" / "both-s7.report.md").unlink()       # a kept file gone: no sweep commits that
+        self.assertRegex(b.run_all(jobs, workers=1), r"data/evolve4/ holds changes not committed")
+        self.assertFalse((b.runs / "batch.done").exists())
+
+    def test_no_run_starts_once_the_plan_its_commit_or_its_branch_has_changed(self):
+        changes = {"a plan file changed": lambda here: (here / "immune.py").write_text("edited\n"),
+                   "a commit by someone else": lambda here: (
+                       (here / "notes.md").write_text("x\n"), git(here, "add", "notes.md"),
+                       git(here, "commit", "-q", "-m", "x")),
+                   "another branch": lambda here: git(here, "checkout", "-q", "-b", "elsewhere"),
+                   "a commit of data alone, without --backup": lambda here: (
+                       git(here, "add", "data/evolve4"), git(here, "commit", "-q", "-m", "data"))}
+        for name, change in changes.items():
+            with self.subTest(name):
+                stand = Stand()
+                b = self.batch(stand)
+                b.job("none", 7)                                          # as it began: made
+                change(b.root)
+                b.job("none", 8)
+                b.job("none", 9)
+                self.assertEqual(stand.launched, [("none", 7)])           # nothing launched after the change
+                self.assertTrue(b.stopping.is_set())
+                said = notes(b)
+                self.assertEqual([n["job"] for n in said if "stopped" in n], ["none-s8"])
+                self.assertEqual([n["job"] for n in said if "skipped" in n], ["none-s9"])
+                self.assertRegex(b.out.getvalue(), r"no run starts")
+
+    def test_one_runner_at_a_time(self):
+        runs = self.folder() / "runs" / "evolve4"
+        self.assertIsNone(runner.take_lock(runs))
+        self.assertEqual((runs / "runner.lock").read_text().strip(), str(os.getpid()))
+        self.assertRegex(runner.take_lock(runs), r"another runner holds .*runner\.lock.*%d" % os.getpid())
+        (runs / "runner.lock").write_text("99999999\n")                  # another's: left alone
+        runner.drop_lock(runs)
+        self.assertTrue((runs / "runner.lock").exists())
+        (runs / "runner.lock").write_text("%d\n" % os.getpid())
+        runner.drop_lock(runs)
+        self.assertFalse((runs / "runner.lock").exists())
+
+    def test_worlds_already_at_work_in_runs_evolve4_are_found(self):
+        def ran(args, **kwargs):
+            if args[0] == "pgrep":
+                return mock.Mock(returncode=0, stdout="101\n102\n103\n", stderr="")
+            return mock.Mock(returncode=0, stderr="", stdout=(
+                "101 /usr/bin/python3 /study/world_net.py --gens 30 --immune both --seed 7 "
+                "--out /study/runs/evolve4/both-s7\n"
+                "102 /usr/bin/python3 /elsewhere/world_net.py --gens 3 --out /scratch/x\n"
+                "103 /usr/bin/python3 /study/world_net.py --gens 6 --out /study/runs/pilot4/check/both-s101\n"))
+
+        with mock.patch.object(runner.subprocess, "run", side_effect=ran) as asked:
+            found = runner.worlds_running(Path("/study/runs/evolve4"))
+        self.assertEqual([pid for pid, _ in found], [101])
+        self.assertEqual(asked.call_args_list[0].args[0], ["pgrep", "-f", "world_net.py"])
+
+    def test_main_refuses_a_second_runner_or_worlds_already_at_work_and_starts_nothing(self):
+        here = repository(self.folder() / "repo")
+        lock = here / "runs" / "evolve4" / "runner.lock"
+        with mock.patch.object(runner, "ROOT", here), mock.patch.object(runner, "stay_awake", return_value=None), \
+                mock.patch.object(runner.Batch, "run_all", side_effect=AssertionError("no run may start")):
+            lock.parent.mkdir(parents=True)
+            lock.write_text("4242\n")
+            with self.assertRaises(SystemExit) as stopped:
+                runner.main([])
+            self.assertRegex(str(stopped.exception.code), r"another runner holds")
+            self.assertEqual(lock.read_text(), "4242\n")                  # not ours: left alone
+            lock.unlink()
+            with mock.patch.object(runner, "worlds_running", return_value=[(4243, "world_net.py --out x")]), \
+                    self.assertRaises(SystemExit) as stopped:
+                runner.main([])
+            self.assertRegex(str(stopped.exception.code), r"already at work")
+            self.assertFalse(lock.exists())                               # dropped on the way out
+            with mock.patch.object(runner, "worlds_running", return_value=[]), \
+                    mock.patch.object(runner.Batch, "run_all", return_value=None):
+                self.assertEqual(runner.main([]), 0)
+            self.assertFalse(lock.exists())
+
+    def test_an_unexpected_error_in_a_job_is_noted_and_stops_the_batch(self):
+        stand = Stand()
+        b = self.batch(stand)
+        with mock.patch.object(b, "keep", side_effect=OSError(28, "No space left on device")):
+            b.job("fixed", 7)
+        b.job("fixed", 8)
+        self.assertEqual(stand.launched, [("fixed", 7)])
+        said = notes(b)
+        self.assertEqual([(n["job"], n["error"]) for n in said if "error" in n],
+                         [("fixed-s7", "unexpected: OSError: [Errno 28] No space left on device")])
+        self.assertTrue(b.stopping.is_set())
+        self.assertIn("No space left on device", [n["skipped"] for n in said if "skipped" in n][0])
+
+    def test_an_interrupt_stops_the_batch_and_says_so(self):
+        def interrupted(arm, seed, out):
+            raise KeyboardInterrupt
+
+        b = self.batch(interrupted)
+        with self.assertRaises(KeyboardInterrupt):
+            b.run_all(runner.JOBS[:4], workers=1)
+        self.assertIn("interrupted", [n.get("batch") for n in notes(b)])
+        self.assertTrue(b.stopping.is_set())
+        self.assertFalse((b.runs / "batch.done").exists())
+        b.job("vertical", 7)                                              # a run under way when it came: not made
+        skipped = [n["skipped"] for n in notes(b) if "skipped" in n]
+        self.assertTrue(skipped and all("interrupted" in s and "three times" not in s for s in skipped))
+        self.assertRegex(b.out.getvalue(), r"interrupted")
+
+    def test_on_macos_caffeinate_watches_this_process_and_elsewhere_nothing_starts(self):
+        with mock.patch.object(runner.sys, "platform", "darwin"), \
+                mock.patch.object(runner.shutil, "which", return_value="/usr/bin/caffeinate"), \
+                mock.patch.object(runner.subprocess, "Popen") as started:
+            runner.stay_awake()
+        self.assertEqual(started.call_args.args[0], ["caffeinate", "-i", "-w", str(os.getpid())])
+        with mock.patch.object(runner.sys, "platform", "linux"), \
+                mock.patch.object(runner.subprocess, "Popen") as started:
+            self.assertIsNone(runner.stay_awake())
+        started.assert_not_called()
 
 
 if __name__ == "__main__":
