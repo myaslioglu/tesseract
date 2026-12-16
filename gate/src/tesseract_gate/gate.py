@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable
@@ -31,6 +32,7 @@ CHUNK = 1 << 20
 DAY = 86_400
 CLOCK_SKEW = 300
 _ALERT_REASONS = ("false_signature", "revoked_signature", "retired_unlisted")
+WIDE_MATCH = 10              # a machine advisory quarantining more different files than this in a day alerts
 
 
 def _json_files(directory: Path) -> list[object]:
@@ -222,8 +224,11 @@ def _default_config(home: Home) -> Config:
 
 
 def _finding_dict(f: Finding) -> dict:
-    return {"rule": f.rule, "severity": f.severity, "location": f.location, "source": f.source, "keyed": f.keyed,
-            "overridable": f.overridable}
+    out = {"rule": f.rule, "severity": f.severity, "location": f.location, "source": f.source, "keyed": f.keyed,
+           "overridable": f.overridable}
+    if f.advisories:
+        out["advisories"] = list(f.advisories)
+    return out
 
 
 class Gate:
@@ -276,7 +281,26 @@ class Gate:
         gate = cls(home, config, now, state, log, machine, sign_kid, service_kid, mode, extra)
         if state.feed_stale:
             gate.alert("stale_feed", machine or "unknown", machine=machine, age_days=extra.get("feed_age_days"))
+        gate._key_alerts()
         return gate
+
+    def _key_alerts(self) -> None:
+        """An own certificate within cert_warn_days of expiry, or an own key lapsed: each at most once a day."""
+        try:
+            warn = self.state.effective.policy.cert_warn_days * DAY
+            for role, kid in (("sign", self.sign_kid), ("service", self.service_kid)):
+                cert = self.state.trust.key(kid) if kid else None
+                if cert is None:
+                    continue
+                standing = self.state.trust.standing(kid, self.now)
+                summary = {"machine": self.machine, "role": role,
+                           "until": time.strftime("%Y-%m-%d", time.gmtime(cert.not_after))}
+                if standing == "live" and cert.not_after - self.now <= warn:
+                    alerts.queue_daily(self.home, "cert_expiring", kid, summary, self.now)
+                elif standing == "lapsed":
+                    alerts.queue_daily(self.home, "key_lapsed", kid, summary, self.now)
+        except Exception:
+            pass
 
     # --- keys ---------------------------------------------------------------------------------------------------
 
@@ -350,9 +374,30 @@ class Gate:
         if d.verdict == "quarantine":
             self.alert("quarantine", d.sha256 or "none", machine=self.machine, name=name,
                        reasons=",".join(d.reasons))
+            matched = sorted({a for f in d.findings for a in f.advisories})
+            if matched:
+                self._wide_match(matched)
         if "unhealthy" in d.reasons:
             self.alert("unhealthy", self.machine or "unknown", machine=self.machine,
                        problems=",".join(self.state.health))
+
+    def _wide_match(self, advisory_ids: list[str]) -> None:
+        """A machine's advisory that quarantined more than WIDE_MATCH different files today, counted from the log."""
+        if self.log is None:
+            return
+        start = self.now - self.now % DAY
+        digests: dict[str, set[str]] = {a: set() for a in advisory_ids}
+        for e in self.log.entries():
+            if e["ts"] < start or e["event"] != "decision" or e["verdict"] != "quarantine" or not e["sha256"]:
+                continue
+            for f in (e["detail"] or {}).get("findings", ()):
+                for a in f.get("advisories", ()):
+                    if a in digests:
+                        digests[a].add(e["sha256"])
+        for adv_id, seen in digests.items():
+            if len(seen) > WIDE_MATCH:
+                self.alert("wide_match", adv_id, machine=self.machine, files=len(seen),
+                           day=time.strftime("%Y-%m-%d", time.gmtime(self.now)))
 
     def log_event(self, event: str, **fields) -> int | None:
         if self.log is None:

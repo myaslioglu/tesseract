@@ -35,8 +35,8 @@ def _extensions(name: str) -> list[str]:
     return ["." + p for p in parts[1:]] if len(parts) > 1 else []
 
 
-def _threat(rule: str, location: str, source: str = "builtin") -> Finding:
-    return Finding(rule, "threat", location, source)
+def _threat(rule: str, location: str, source: str = "builtin", advisories: tuple[str, ...] = ()) -> Finding:
+    return Finding(rule, "threat", location, source, advisories=tuple(advisories))
 
 
 def _zip_has_vba(path: Path) -> bool:
@@ -104,7 +104,7 @@ def threat_findings(name: str, path: Path, effective: Effective, chunk: int = 1 
     normalized = normalize_name(_base(name))
     source = effective.names.get(normalized)
     if source is not None:
-        out.append(_threat("threat-name", "name", source))
+        out.append(_threat("threat-name", "name", source, effective.machine_names.get(normalized, ())))
     if any(fnmatch.fnmatchcase(normalized, normalize_name(g)) for g in effective.globs):
         out.append(_threat("threat-glob", "name", "root"))
     if effective.literals:
@@ -113,5 +113,7 @@ def threat_findings(name: str, path: Path, effective: Effective, chunk: int = 1 
         except OSError:
             offsets = {}
         for i in sorted(offsets, key=lambda i: (offsets[i], i)):
-            out.append(_threat("threat-literal", f"offset {offsets[i]}", effective.literals[i][1]))
+            literal, source = effective.literals[i]
+            out.append(_threat("threat-literal", f"offset {offsets[i]}", source,
+                               effective.machine_literals.get(literal, ())))
     return tuple(out)

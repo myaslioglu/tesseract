@@ -176,3 +176,20 @@ def fleet(tmp_path, monkeypatch, fast_kdf, frozen_now, scripted, root_dir):
     assert main(["feed", "push"]) == 0
     return SimpleNamespace(laptop=Home(laptop), desktop=Home(desktop), root_dir=root_dir, remote=remote, use=use,
                            scripted=scripted, set_now=frozen_now, git=_git)
+
+
+@pytest.fixture
+def fake_gh(tmp_path, monkeypatch):
+    """A gh on PATH that appends its argv as one JSON line to a file and exits 0; returns that file's path."""
+    import os
+    import sys
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "gh-calls.jsonl"
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!{sys.executable}\nimport json, sys\n"
+                  f"with open({str(calls)!r}, 'a', encoding='utf-8') as fh:\n"
+                  "    fh.write(json.dumps(sys.argv[1:]) + '\\n')\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return calls

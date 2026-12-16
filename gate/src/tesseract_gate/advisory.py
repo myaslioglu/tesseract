@@ -56,6 +56,8 @@ class Effective:
     names: Mapping[str, str] = field(default_factory=dict)
     globs: tuple[str, ...] = ()
     literals: tuple[tuple[bytes, str], ...] = ()
+    machine_names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)      # name -> machine advisory ids
+    machine_literals: Mapping[bytes, tuple[str, ...]] = field(default_factory=dict)  # literal -> machine advisory ids
     min_suite: str = SUITES[0]
     releases: Mapping[str, dict] = field(default_factory=dict)
     ignored: tuple[tuple[str, str], ...] = ()
@@ -286,6 +288,8 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
     names: dict[str, str] = {}
     globs: set[str] = set()
     literals: set[tuple[bytes, str]] = set()
+    machine_names: dict[str, list[str]] = {}
+    machine_literals: dict[bytes, list[str]] = {}
     ignored: list[tuple[str, str]] = []
     root_min: int | None = None
     machine_max: int | None = None
@@ -334,8 +338,13 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
                     name = normalize_name(a.args["name"])
                     if names.get(name) != "root":
                         names[name] = source
+                    if role != "root":
+                        machine_names.setdefault(name, []).append(a.id)
             elif a.action == "quarantine_literal":
-                literals.add((bytes.fromhex(a.args["hex"]), source))
+                literal = bytes.fromhex(a.args["hex"])
+                literals.add((literal, source))
+                if role != "root":
+                    machine_literals.setdefault(literal, []).append(a.id)
             elif a.action == "raise_min_suite":
                 rank = suite_rank(a.args["suite"])
                 if role == "root":
@@ -356,6 +365,8 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
         names=names,
         globs=tuple(sorted(globs)),
         literals=tuple(sorted(literals)),
+        machine_names={n: tuple(sorted(ids)) for n, ids in machine_names.items()},
+        machine_literals={lit: tuple(sorted(ids)) for lit, ids in machine_literals.items()},
         min_suite=SUITES[max(ranks)],
         releases={v: args for v, args in releases.items() if v not in revoked_versions},
         ignored=tuple(sorted(ignored)),

@@ -344,6 +344,17 @@ def cmd_hook(args, home: Home) -> int:
 # --- the feed ---------------------------------------------------------------------------------------------------
 
 
+def _write_report(home: Home) -> None:
+    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4)."""
+    from .gate import Gate
+    from .report import daily_report
+    g = Gate.open(home, clock.now())
+    day = _date(g.now)
+    folder = home.feed / "reports" / (g.machine or "machine")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / f"{day}.md").write_text(daily_report(g, day), encoding="utf-8")
+
+
 def cmd_feed(args, home: Home) -> int:
     from .feed import Feed
     config, _ = home.load_config()
@@ -351,6 +362,14 @@ def cmd_feed(args, home: Home) -> int:
     if args.feed_command == "pull":
         result = feed.pull()
     else:
+        if getattr(args, "report", False):
+            from .feed import FeedError
+            try:
+                feed.ensure_repo()
+            except FeedError as exc:
+                prompts.say(f"feed push refused: git:{exc}")
+                return EXIT_DENIED
+            _write_report(home)
         result = feed.push(f"tesseract-gate: {config.machine or 'machine'} publishes")
     if result.ok:
         print(f"feed {args.feed_command}: done")
@@ -722,6 +741,16 @@ def _push_issued(home: Home) -> None:
         pass
 
 
+def _send_alerts(home: Home) -> None:
+    """As every command exits, send the queued alerts as gh issues (best effort; each gh call times out at 30 s)."""
+    try:
+        from .alerts import send_pending
+        config, _ = home.load_config()
+        send_pending(home, config, None)
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -744,6 +773,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     finally:
         _push_issued(home)
+        _send_alerts(home)
 
 
 if __name__ == "__main__":  # pragma: no cover
