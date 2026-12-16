@@ -149,6 +149,52 @@ def made_up_study(folder, seeds=SEEDS):
             made_up_run(folder, arm, seed, **dict({"breach": 0.3 + 0.02 * (seed % 10)}, **special.get((arm, seed), {})))
 
 
+def stub_matplotlib(folder, working):
+    """A stand-in for matplotlib, to put on PYTHONPATH: one that cannot be imported (`working` false), as on an
+    interpreter without it; or one that draws nothing and writes a placeholder figure, so that every output can be
+    tried where the real library is missing. Returns the folder to put on the path."""
+    package = Path(folder) / "matplotlib"
+    package.mkdir(parents=True)
+    if not working:
+        (package / "__init__.py").write_text('raise ImportError("No module named \'matplotlib\' (a stand-in)")\n')
+        return Path(folder)
+    (package / "__init__.py").write_text("def use(*args, **kwargs):\n    pass\n")
+    (package / "pyplot.py").write_text('''from pathlib import Path
+
+
+class Anything:
+    """Takes any call, attribute or item, and gives itself back; unpacked, it is two empty lists."""
+    def __getattr__(self, name):
+        return self
+
+    def __call__(self, *args, **kwargs):
+        return self
+
+    def __getitem__(self, key):
+        return self
+
+    def __iter__(self):
+        return iter([[], []])
+
+
+class Figure(Anything):
+    def savefig(self, path, **kwargs):
+        Path(path).write_bytes(b"a stand-in figure\\n")
+
+
+rcParams = {}
+
+
+def subplots(*args, **kwargs):
+    return Figure(), (Anything(), Anything())
+
+
+def close(*args, **kwargs):
+    pass
+''')
+    return Path(folder)
+
+
 def record(gen, **counts):
     """A generation record with what breach_rate reads, its counts 0 unless given."""
     return {"gen": gen, "pop": 12, "born": 12, "attacks": 0, "breaches": 0, **counts}
@@ -260,6 +306,20 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(make.collapse(shuffled), 20)
 
 
+class Plan(unittest.TestCase):
+    def test_the_constants_are_the_plans(self):
+        self.assertEqual((make.G, make.T_Q, list(make.SEEDS), make.REPS, make.RESAMPLES, make.ALPHA),
+                         (30, 15, list(range(7, 27)), 100_000, 10_000, 0.05))
+        self.assertEqual((make.ARMS, make.CHANNEL, make.CAREFUL), (ARMS, CHANNEL, 44))
+        self.assertEqual(make.PRIMARY, ("both", "vertical", "breach rate"))
+        self.assertEqual(make.SECONDARY, (("both", "sham", "breach rate"), ("vertical", "none", "breach rate"),
+                                          ("horizontal", "none", "breach rate"), ("both", "fixed", "breach rate"),
+                                          ("both", "fixed", "mean energy"),
+                                          ("vertical", "peace", "final mean effective strength")))
+        self.assertEqual(make.OUTCOME, {"breach rate": "breach", "mean energy": "energy",
+                                        "final mean effective strength": "strength"})
+
+
 class Statistics(unittest.TestCase):
     def test_identical_samples_give_p_1(self):
         x = [0.5, 0.7, 0.9, 0.6]
@@ -293,6 +353,31 @@ class Statistics(unittest.TestCase):
             self.assertEqual(make.perm_two_sided(x, y, reps=reps, seed=seed), (hits + 1) / (reps + 1))
         defaults = inspect.signature(make.perm_two_sided).parameters
         self.assertEqual((defaults["reps"].default, defaults["seed"].default), (100_000, 0))
+
+    def test_the_pooled_standard_deviation_is_the_textbooks(self):
+        """x = 1, 2, 3, 4 and y = 2, 4, 6: squares about the means 5 and 8, over 3 + 2 degrees of freedom: 2.6."""
+        self.assertAlmostEqual(make.pooled_sd([1, 2, 3, 4], [2, 4, 6]), 2.6 ** 0.5)
+        self.assertAlmostEqual(make.pooled_sd([0.5, 0.5, 0.5], [0.1, 0.3]), (0.02 / 3) ** 0.5)
+        self.assertIsNone(make.pooled_sd([1], [2, 3]))
+
+    def test_the_bootstrap_interval_is_the_percentiles_of_differences_of_resampled_means(self):
+        """Counted again by hand: x's 10,000 resamples, then y's, as indices from default_rng(0); the difference of
+        their means; and the linear percentiles 2.5 and 97.5 of the differences, sorted."""
+        r = np.random.default_rng(11)
+        x, y = list(r.uniform(0, 1, 20)), list(r.uniform(0.2, 1, 20))
+        rng = np.random.default_rng(0)
+        ix, iy = rng.integers(0, 20, size=(10_000, 20)), rng.integers(0, 20, size=(10_000, 20))
+        d = sorted(sum(x[i] for i in a) / 20 - sum(y[j] for j in b) / 20 for a, b in zip(ix.tolist(), iy.tolist()))
+
+        def percentile(q):
+            at = q / 100 * (len(d) - 1)
+            low = int(at)
+            return d[low] + (d[low + 1] - d[low]) * (at - low)
+
+        low, high = make.bootstrap(x, y)
+        self.assertAlmostEqual(low, percentile(2.5), places=12)
+        self.assertAlmostEqual(high, percentile(97.5), places=12)
+        self.assertEqual(make.bootstrap(x, y), (low, high))                  # default_rng(0), every time
 
     def test_holm_on_a_known_vector(self):
         """Sorted upward the six are 0.005, 0.01, 0.02, 0.03, 0.04, 0.5; times 6, 5, 4, 3, 2, 1 they are 0.03, 0.05,
@@ -446,6 +531,14 @@ class Checks(unittest.TestCase):
             "a channel cost without a channel": ("none-s7", edit(".organisms.jsonl", at(6, "imm_cost", 1)),
                                                  r"channel cost"),
             "an attack in peace": ("peace-s7", edit(".jsonl", at(2, "attacks", 1)), r"attacks.*peace"),
+            "an organism record missing": ("both-s12", edit(".organisms.jsonl",
+                                                            lambda recs: [o for o in recs if o["id"] != "005-0001"]),
+                                           r"2 organism records, its pop is 3"),
+            "a generation record repeated": ("sham-s20", edit(".jsonl", lambda recs: recs[:8] + recs[7:]),
+                                             r"not generations 0 to \d+, each once and in order"),
+            "a generation record missing in between": ("none-s22", edit(".jsonl",
+                                                                        lambda recs: recs[:12] + recs[13:]),
+                                                       r"not generations 0 to \d+, each once and in order"),
             "a fixed organism off the fixed cassette": ("fixed-s9", edit(".organisms.jsonl", at(9, "imm_bits", -4)),
                                                         r"hash at 44"),
         }
@@ -474,6 +567,21 @@ class CommandLine(unittest.TestCase):
         """The numbers of the outputs printed, in the order printed: lines that begin 'N. '."""
         return [int(m.group(1)) for m in re.finditer(r"^(\d+)\. ", text, re.M)]
 
+    def drawing(self):
+        """The environment a run gets: the real matplotlib where this interpreter has it, else the stand-in that
+        draws nothing, so that every output is tried either way."""
+        if CAN_DRAW:
+            return {}
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return {"PYTHONPATH": str(stub_matplotlib(folder.name, working=True))}
+
+    def blocked(self):
+        """The environment of an interpreter without matplotlib."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return {"PYTHONPATH": str(stub_matplotlib(folder.name, working=False))}
+
     def test_try_runs_every_output_on_made_up_runs_and_says_first_that_nothing_is_a_result(self):
         here = self.root()
         tried = here / "made-up"
@@ -482,49 +590,81 @@ class CommandLine(unittest.TestCase):
             for seed in (101, 102, 103):
                 made_up_run(tried, arm, seed, **({"collapse_from": 18} if (arm, seed) == ("both", 102) else
                                                  {"last": 9} if (arm, seed) == ("sham", 103) else {}))
-        done = run(here / "docs" / "make_evolve4.py", ["--try", tried], cwd=here, timeout=600)
+        done = run(here / "docs" / "make_evolve4.py", ["--try", tried], cwd=here, timeout=600, env=self.drawing())
+        self.assertEqual(done.returncode, 0, done.stderr)
         first = done.stdout.splitlines()[0]
         self.assertRegex(first, r"(?i)nothing below is a result")
-        self.assertEqual(self.outputs(done.stdout), list(range(0, 14 if CAN_DRAW else 13)), done.stdout[-3000:])
+        self.assertEqual(self.outputs(done.stdout), list(range(0, 14)), done.stdout[-3000:])
         self.assertIn("skipped", done.stdout.split("\n1. ")[0])          # output 0's checks are not made
         seven = done.stdout.split("\n7. ")[1].split("\n8. ")[0]
         self.assertEqual(seven.count("not trapdoored"), 6)              # a table for each channel arm and period
-        self.assertFalse((here / "docs" / "img" / "evolve4.png").exists())   # never the study's figure
-        if CAN_DRAW:
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertTrue((tried / "evolve4.png").exists())
-        else:                                          # every number is printed before the figure
-            self.assertIn("No module named 'matplotlib'", done.stderr)
+        self.assertTrue((tried / "evolve4.png").exists())                # its figure goes into DIR,
+        self.assertFalse((here / "docs" / "img" / "evolve4.png").exists())   # never over the study's
 
-    def test_try_never_reads_the_studys_own_runs(self):
+    def test_try_never_reads_the_studys_own_runs_nor_draws_over_its_figure(self):
+        """By identity, however the folder is spelled: a path through '..', a link, and on a volume that ignores
+        case the same name in capitals; and a DIR whose evolve4.png would be docs/img/evolve4.png."""
         here = self.root()
         made_up_study(here / "data" / "evolve4", seeds=(7,))
-        for given in (here / "data" / "evolve4", here / "data" / ".." / "data" / "evolve4"):
-            with self.subTest(str(given)):
-                done = run(here / "docs" / "make_evolve4.py", ["--try", given], cwd=here, timeout=120)
-                self.assertNotEqual(done.returncode, 0)
-                self.assertRegex(done.stderr, r"never data/evolve4/")
-                self.assertEqual(done.stdout, "")
+        (here / "alias").symlink_to(here / "data" / "evolve4")
+        elsewhere = here / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "evolve4.png").symlink_to(here / "docs" / "img" / "evolve4.png")
+        refused = {r"never data/evolve4/": [here / "data" / "evolve4", here / "data" / ".." / "data" / "evolve4",
+                                            here / "alias"],
+                   r"the study's figure": [here / "docs" / "img", here / "docs" / ".." / "docs" / "img", elsewhere]}
+        if (here / "data" / "EVOLVE4").exists():                      # this volume ignores case, as macOS's does
+            refused[r"never data/evolve4/"].append(here / "data" / "EVOLVE4")
+            refused[r"the study's figure"].append(here / "docs" / "IMG")
+        for said, folders in refused.items():
+            for given in folders:
+                with self.subTest(given=str(given)):
+                    done = run(here / "docs" / "make_evolve4.py", ["--try", given], cwd=here, timeout=120,
+                               env=self.drawing())
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertRegex(done.stderr, said)
+                    self.assertEqual(done.stdout, "")
         self.assertFalse((here / "data" / "evolve4" / "evolve4.png").exists())
+        self.assertFalse((here / "docs" / "img" / "evolve4.png").exists())
+
+    def test_without_matplotlib_the_script_stops_before_it_reads_anything(self):
+        """It imports matplotlib first: the study's folder here is incomplete and its checks would fail, but the
+        script stops before them, and before --try reads a run. The module itself, and --power, never need it."""
+        here = self.root()
+        made_up_study(here / "data" / "evolve4", seeds=(7,))
+        tried = here / "made-up"
+        tried.mkdir()
+        made_up_run(tried, "both", 101)
+        for args in ([], ["--try", tried]):
+            with self.subTest(args=[str(a) for a in args]):
+                done = run(here / "docs" / "make_evolve4.py", args, cwd=here, timeout=120, env=self.blocked())
+                self.assertNotEqual(done.returncode, 0)
+                self.assertRegex(done.stderr, r"matplotlib is needed.*nothing was read or computed")
+                self.assertRegex(done.stderr, r"tesseract-analysis/bin/python")
+                self.assertEqual(done.stdout, "")
+        self.assertFalse((tried / "evolve4.png").exists())
+        imported = subprocess.run(                                   # what the tests do: import the module
+            [sys.executable, "-c", "import importlib.util, sys; s = importlib.util.spec_from_file_location('m', "
+             "sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+             "print('matplotlib' in sys.modules)", str(here / "docs" / "make_evolve4.py")],
+            capture_output=True, text=True, timeout=120, env=dict(os.environ, **self.blocked()))
+        self.assertEqual((imported.returncode, imported.stdout.strip()), (0, "False"), imported.stderr)
 
     def test_the_study_on_a_complete_made_up_set_passes_its_checks_and_prints_every_output(self):
         here = self.root()
         made_up_study(here / "data" / "evolve4")
-        done = run(here / "docs" / "make_evolve4.py", cwd=here, timeout=600)
+        done = run(here / "docs" / "make_evolve4.py", cwd=here, timeout=600, env=self.drawing())
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertRegex(done.stdout.splitlines()[0], r"^0\. Checks passed")
-        self.assertEqual(self.outputs(done.stdout), list(range(0, 14 if CAN_DRAW else 13)), done.stdout[-3000:])
+        self.assertEqual(self.outputs(done.stdout), list(range(0, 14)), done.stdout[-3000:])
         self.assertIn("PRIMARY", done.stdout)
-        if CAN_DRAW:
-            self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertTrue((here / "docs" / "img" / "evolve4.png").exists())
-        else:
-            self.assertIn("No module named 'matplotlib'", done.stderr)
+        self.assertTrue((here / "docs" / "img" / "evolve4.png").exists())
 
     def test_the_study_stops_before_anything_is_computed_when_a_check_fails(self):
         here = self.root()
         made_up_study(here / "data" / "evolve4")
         (here / "data" / "evolve4" / "both-s17.trapdoors.jsonl").unlink()
-        done = run(here / "docs" / "make_evolve4.py", cwd=here, timeout=600)
+        done = run(here / "docs" / "make_evolve4.py", cwd=here, timeout=600, env=self.drawing())
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("both-s17.trapdoors.jsonl", done.stderr)
         self.assertRegex(done.stderr, r"(?i)checks failed")
@@ -541,18 +681,44 @@ class CommandLine(unittest.TestCase):
             if rec["gen"] >= T_Q:
                 rec["attacks"] = rec["breaches"] = 0
         (tried / "fixed-s101.jsonl").write_text("".join(json.dumps(rec) + "\n" for rec in gens))
-        done = run(here / "docs" / "make_evolve4.py", ["--try", tried], cwd=here, timeout=600)
+        done = run(here / "docs" / "make_evolve4.py", ["--try", tried], cwd=here, timeout=600, env=self.drawing())
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("fixed-s101", done.stderr)
         self.assertEqual(self.outputs(done.stdout), [0])                 # stopped before output 1
 
     def test_power_prints_six_lines(self):
-        done = run(REPO / "docs" / "make_evolve4.py", ["--power"], cwd=REPO, timeout=600)
+        """With no matplotlib to import: --power never needs it."""
+        done = run(REPO / "docs" / "make_evolve4.py", ["--power"], cwd=REPO, timeout=600, env=self.blocked())
         self.assertEqual(done.returncode, 0, done.stderr)
         lines = done.stdout.splitlines()
         self.assertEqual(len(lines), 6, done.stdout)
         for line, d in zip(lines, ("0.50", "0.65", "0.80", "0.90", "1.00", "1.10")):
             self.assertRegex(line, r"\b%s\b.*\b(0\.\d{3}|1\.000)\b" % re.escape(d))
+
+
+class Figure(unittest.TestCase):
+    def test_the_figure_draws_the_six_attacked_arms_and_names_peace_in_its_legend(self):
+        """Six arms are drawn in the upper panel, peace is named in the legend as having no attacker, the channel
+        arms' trapdoored shares are drawn below, and both panels run from -0.03 to 1.03, so that lines at 0 and 1
+        are not clipped."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        for arm in ARMS:
+            made_up_run(folder, arm, 101)
+        runs = make.load(folder, make.runs_in(folder))
+        plt, fig, ax, bx = mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), mock.MagicMock()
+        plt.subplots.return_value = (fig, (ax, bx))
+        ax.get_legend_handles_labels.return_value = ([], [])
+        make.figure(runs, folder / "f.png", plt)
+        drawn = [(c.kwargs["label"], len(c.args[0])) for c in ax.plot.call_args_list]
+        self.assertEqual(drawn, [("%s (1 runs)" % arm, 30) for arm in ARMS[:-1]] + [("peace: no attacker", 0)])
+        self.assertEqual(len(bx.plot.call_args_list), 3)
+        ax.set_ylim.assert_called_once_with(-0.03, 1.03)
+        bx.set_ylim.assert_called_once_with(-0.03, 1.03)
+        ax.axvline.assert_called_once()
+        self.assertEqual(ax.axvline.call_args.args[0], T_Q - 0.5)                      # T_Q marked
+        self.assertEqual(fig.savefig.call_args.args[0], folder / "f.png")
 
 
 class Power(unittest.TestCase):

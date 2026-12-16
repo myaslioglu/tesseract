@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """evolve-4's analysis, as planned in docs/EVOLVE4.md ("The analysis script"), written before any run of the study.
 
-    python3 docs/make_evolve4.py              # the study, once, after all 140 runs are kept in data/evolve4/
-    python3 docs/make_evolve4.py --try DIR    # the same code on whatever runs DIR holds: nothing it prints is a result
-    python3 docs/make_evolve4.py --power      # what the primary test can detect, in standard deviations
+    python docs/make_evolve4.py              # the study, once, after all 140 runs are kept in data/evolve4/
+    python docs/make_evolve4.py --try DIR    # the same code on whatever runs DIR holds: nothing it prints is a result
+    python docs/make_evolve4.py --power      # what the primary test can detect, in standard deviations
+
+`python` is the analysis interpreter, ~/.venvs/tesseract-analysis/bin/python (Python 3.15.2, numpy 2.5.4,
+matplotlib 3.11.2); Homebrew's python3 has no matplotlib. The study and --try import matplotlib before they read
+anything, so that without it they stop before any result is computed; --power never needs it.
 
 docs/run_evolve4.py keeps each run's five files in data/evolve4/, unopened:
   ARM-sSEED.config.json        its settings, and the code it was made with
@@ -33,7 +37,8 @@ It prints, in this order:
 --try DIR runs the same code on the runs DIR holds (ARM-sSEED with the arm one of the seven and any seed), skips
 the checks of output 0, and says first that nothing below is a result. Its figure goes into DIR, as
 DIR/evolve4.png: it is tried to the end, and the study's figure is never drawn from made-up records. It refuses
-data/evolve4/ itself, whose runs are read once, by the study's analysis, after its checks. --power prints the six
+data/evolve4/ itself, by identity however it is spelled, whose runs are read once, by the study's analysis, after
+its checks; and a DIR whose evolve4.png would be the study's figure, docs/img/evolve4.png. --power prints the six
 power figures of the plan and exits.
 
 The definitions are the plan's (Outcomes, Descriptive), each in a function below. Where the plan leaves a choice
@@ -57,6 +62,7 @@ open, this script makes it here, before the data:
 """
 import argparse
 import json
+import os
 import re
 import statistics
 import sys
@@ -74,7 +80,7 @@ ARMS = ("none", "vertical", "horizontal", "both", "sham", "fixed", "peace")
 CHANNEL = ("horizontal", "both", "sham")                # cassettes pass between organisms, and a forger writes
 ATTACKED = tuple(arm for arm in ARMS if arm != "peace")
 SCHEMES = ("none", "classical", "hash")
-SPLITS = 100_000                                        # random splits of a permutation test
+REPS = 100_000                                          # random splits of a permutation test
 RESAMPLES = 10_000                                      # bootstrap resamples within each arm
 ALPHA = 0.05
 CAREFUL = 44                                            # bits of the careful defender's cassette at generation 29
@@ -195,7 +201,7 @@ def forgery_lines(table):
 
 
 # ---------------------------------------------------------------- tests
-def perm_two_sided(x, y, reps=SPLITS, seed=0):
+def perm_two_sided(x, y, reps=REPS, seed=0):
     """Two-sided permutation p for the difference in means, random splits (docs/make_ranking.py's): (hits + 1) /
     (reps + 1), a hit a split of the pooled values whose means differ by at least the observed difference."""
     rng = np.random.default_rng(seed)
@@ -358,6 +364,10 @@ def log_problems(name, arm, gens, orgs, ledger):
     if not gens:
         return ["%s: its generation log is empty" % name]
     found = []
+    order = [r["gen"] for r in gens]
+    if order != list(range(len(order))):
+        found.append("%s: its generation records are not generations 0 to %d, each once and in order: %s%s"
+                     % (name, len(order) - 1, order[:40], " ..." if len(order) > 40 else ""))
     last = max(gens, key=lambda r: r["gen"])
     if last["gen"] < G - 1 and last["born"] != 0:
         found.append("%s: its generation log ends at generation %d with born %r, not 0: a run cut short, not an "
@@ -369,6 +379,8 @@ def log_problems(name, arm, gens, orgs, ledger):
             found.append("%s: %d organism records and %d ledger lines, and no generation record" % (where, len(mine),
                                                                                                   len(lines)))
             continue
+        if len(mine) != rec["pop"]:
+            found.append("%s: %d organism records, its pop is %r" % (where, len(mine), rec["pop"]))
         for own, total in SUMS + ((("forged_installed", "forgeries_accepted"),) if arm != "sham" else ()):
             have = sum(o[own] for o in mine)
             if have != rec[total]:
@@ -480,7 +492,7 @@ def report(runs):
 
     a, b, outcome = PRIMARY
     print("\n4. PRIMARY  %s, %s against %s: two-sided permutation test on the difference in means, %s random splits, "
-          "alpha %.2f" % (outcome, a, b, "{:,}".format(SPLITS), ALPHA))
+          "alpha %.2f" % (outcome, a, b, "{:,}".format(REPS), ALPHA))
     if runs[a] and runs[b]:
         x, y = sample(a, outcome), sample(b, outcome)
         diff, sd = statistics.fmean(x) - statistics.fmean(y), pooled_sd(x, y)
@@ -495,7 +507,7 @@ def report(runs):
 
     made = [(a, b, outcome) for a, b, outcome in SECONDARY if runs[a] and runs[b]]
     print("\n5. SECONDARY  two-sided permutation tests, %s random splits each (a generator seeded 0 anew for each), "
-          "Holm's correction over the %d" % ("{:,}".format(SPLITS), len(made)))
+          "Holm's correction over the %d" % ("{:,}".format(REPS), len(made)))
     ps = [perm_two_sided(sample(a, outcome), sample(b, outcome)) for a, b, outcome in made]
     adjusted = holm(ps)
     for n, (a, b, outcome) in enumerate(SECONDARY, start=1):
@@ -639,13 +651,24 @@ def report(runs):
 
 
 # ---------------------------------------------------------------- output 13
-def figure(runs, out):
-    """The breach rate by generation for the arms attacked (a mean over the seeds, T_Q marked), and below it the
-    share of the population trapdoored in the channel arms. matplotlib is imported here, for the figure alone."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+def plotting():
+    """matplotlib's pyplot, drawing into files. main() asks for it before anything is read: without matplotlib the
+    script stops here, before any result is computed. --power, and the tests that import this module, never do."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError as error:
+        sys.exit("matplotlib is needed for the figure, output 13, and is imported before anything is read: nothing "
+                 "was read or computed. Run this script with the analysis interpreter docs/EVOLVE4.md names, "
+                 "~/.venvs/tesseract-analysis/bin/python (%s)" % error)
+    return plt
 
+
+def figure(runs, out, plt):
+    """The breach rate by generation for the six arms attacked (a mean over the seeds, T_Q marked), peace named in
+    the legend as having no attacker; and below it the share of the population trapdoored in the channel arms. Both
+    panels run from -0.03 to 1.03, so that a line at 0 or at 1 is not clipped. `plt` is plotting()'s."""
     plt.rcParams.update({"font.family": "serif", "font.size": 8, "axes.linewidth": 0.6,
                          "xtick.major.width": 0.6, "ytick.major.width": 0.6, "pdf.fonttype": 42})
     show = {"none": ("0.55", ":"), "vertical": ("#1f4e9c", "-"), "horizontal": ("#3b8a5a", "--"),
@@ -667,10 +690,11 @@ def figure(runs, out):
     for axis in (ax, bx):
         axis.axvline(T_Q - 0.5, color="0.6", lw=0.6, ls=":")
         axis.spines[["top", "right"]].set_visible(False)
-    ax.text(T_Q - 0.3, 1.04, "quantum era from $T_Q$ = %d" % T_Q, fontsize=7, color="0.35")
-    ax.set_ylim(0, 1.1)
+    ax.text(T_Q - 0.3, 1.01, "quantum era from $T_Q$ = %d" % T_Q, fontsize=7, color="0.35",
+            transform=ax.get_xaxis_transform())                 # just above the panel, whatever its limits
+    ax.set_ylim(-0.03, 1.03)
     ax.set_ylabel("breach rate\n(mean over seeds)")
-    bx.set_ylim(0, 1.0)
+    bx.set_ylim(-0.03, 1.03)
     bx.set_ylabel("share trapdoored\n(channel arms)")
     bx.set_xlabel("generation")
     bx.set_xlim(0, G - 1)
@@ -692,6 +716,18 @@ def options(argv):
     return p.parse_args(argv)
 
 
+def same_place(a, b):
+    """Whether two paths name the same file or folder, however spelled: one resolves to the other, or both exist and
+    are one (a volume that ignores case, a link)."""
+    a, b = Path(a), Path(b)
+    if a.resolve() == b.resolve():
+        return True
+    try:
+        return a.exists() and b.exists() and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def main(argv=None):
     opt = options(sys.argv[1:] if argv is None else argv)
     if opt.power:
@@ -701,9 +737,13 @@ def main(argv=None):
         return 0
     if opt.tried is not None:
         folder = opt.tried.resolve()
-        if folder == DATA.resolve():
+        if same_place(folder, DATA):
             sys.exit("--try reads made-up or partial runs, never data/evolve4/: the study's runs are read once, by "
                      "the study's analysis, after its checks")
+        if same_place(folder, FIGURE.parent) or same_place(folder / FIGURE.name, FIGURE):
+            sys.exit("--try draws its figure as DIR/evolve4.png, and here that is the study's figure, "
+                     "docs/img/evolve4.png: give --try another folder")
+        plt = plotting()                                        # before anything is read
         print("TRY: the runs in %s, made up or partial, to try this script. Nothing below is a result of the study."
               % folder)
         if not folder.is_dir():
@@ -714,6 +754,7 @@ def main(argv=None):
         print("0. Checks: skipped (--try)\n")
         out = folder / "evolve4.png"
     else:
+        plt = plotting()                                        # before anything is read
         problems, programs = checks(DATA)
         if problems:
             sys.exit("0. CHECKS FAILED: the analysis stops before anything is computed. %d problem%s:\n  %s%s"
@@ -733,7 +774,7 @@ def main(argv=None):
         sys.exit("nothing is left of the breach rate of %s (no generation from %d on with an attack): the analysis "
                  "stops, and this is reported as a deviation" % (", ".join(empty), T_Q))
     report(runs)
-    figure(runs, out)
+    figure(runs, out, plt)
     print("\n13. The figure: wrote %s" % (out.relative_to(ROOT) if out == FIGURE else out))
     return 0
 
