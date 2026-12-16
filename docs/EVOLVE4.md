@@ -234,12 +234,11 @@ Defined here so that nothing is chosen after the data.
   (`net_trapdoors-immune-ARM.jsonl`, one line a forged offer): for each
   channel arm, before `T_Q` (`gen < 15`) and from it, by
   `impersonated_scheme`: forged offers, those whose key was broken (`broke`),
-  those accepted, and those accepted though not broken. The ledger does not
-  say whether the impersonated member's own cassette was trapdoored at that
-  moment. The table is therefore given a second time with the `hash` rows
-  split by that member's `imm_trapdoor` in its organism record of the same
-  generation, which is its state after the rounds: an approximation, and
-  marked as one.
+  those accepted, and those accepted though not broken; and the same split
+  by `impersonated_trapdoored`, whether the impersonated member's own
+  cassette was trapdoored when the forgery was made (a forgery in the name of
+  a trapdoored `hash` member succeeds through the trapdoor, not through a
+  weakness of `hash`). **[user]**
 - **Channel volumes and costs** per channel arm, over all generations and
   from 15 on: `offers`, `starved`, `forgeries`, `accepted`, `installs`,
   `forgeries_accepted`, `reverts`, `competent`. Starved offers as `starved /
@@ -427,7 +426,10 @@ Also seen before this plan:
   forged uptake is M4's.
 - **Logging (final review).** `forged_installed`, `imm_loss`, `free_breaches`
   and the ledger's fields were added before the pilot, so that this plan's
-  analysis needs no change to the programs after it is committed.
+  analysis needs no change to the programs after it is committed. One more
+  ledger field, `impersonated_trapdoored`, was added after the pilot and
+  before this plan was committed, at the user's choice **[user]**; it records
+  a fact the pilot's checks never read and changes nothing a run does.
 - **I3.** A breach takes `round(λ · max(energy, 0))`, which can be 0. The
   model was left as it is; the pilot's diagnostic found 94.0% of breaches
   taking at least 1.
@@ -487,7 +489,9 @@ reported as a deviation, with the reason.
 
 The analysis script runs once, after all 140 runs are kept. Before that, two
 checks that read no result: every kept file is compared, byte for byte, with
-the file in its run folder; and the script is tried from its first line to
+the file in its run folder (`python3 docs/run_evolve4.py --verify`, which
+reads no record's content and prints only which files match); and the script
+is tried from its first line to
 its figure with `--try DIR` on made-up records written for the purpose. No
 log of the pilot's `both` or `fixed` runs is used for that.
 
@@ -545,9 +549,9 @@ Outputs:
 6. By arm and generation: breach rate, `mean_bits`, share of `hash`, share
    trapdoored, `pop`, each a mean over seeds with a record (the breach rate
    over all 20, an extinct seed counting 1).
-7. Forgeries from the ledger, by channel arm, before and from `T_Q`, by
-   impersonated scheme; then the same with `hash` split by the member's
-   `imm_trapdoor` at the end of that generation, marked approximate.
+7. Forgeries from the ledger, by channel arm, before and from `T_Q`, in a
+   table of impersonated scheme by `impersonated_trapdoored`: for each cell,
+   forged offers, keys broken, accepted, and accepted though not broken.
 8. Collapse, for `both` and `horizontal`: seeds collapsed of 20, each one's
    generation, how many before `T_Q`; for the three channel arms the last
    generation with an honest install or offer taken and the share of
@@ -584,8 +588,6 @@ generator; the share of trials with p ≤ 0.05.
   values.
 - Twenty seeds an arm see large effects only (Power).
 - `sham` is not cost-identical to `both`; `fixed` knows the horizon.
-- The ledger does not record whether an impersonated member was trapdoored;
-  that split is approximate.
 - A seed fixes a run on one kind of processor. The machine is noted; if it
   changes while the study runs, that is reported with the runs made on each.
 - The plan, the scripts and the code are to be reviewed before the runs; if
