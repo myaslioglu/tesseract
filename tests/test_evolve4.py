@@ -872,6 +872,67 @@ class Runner(unittest.TestCase):
         if sys.platform == "darwin":
             self.assertTrue(start["cpu"])                                 # sysctl machdep.cpu.brand_string
 
+    def kept_pair(self, root):
+        """Two runs kept as the runner keeps them, under `root`: both-s7 and fixed-s8. Their files hold bytes that are
+        no JSON at all, and a sentence that must never be printed: --verify compares bytes and reads no record."""
+        b = runner.Batch(root, launch=Stand())
+        b.runs.mkdir(parents=True)
+        b.data.mkdir(parents=True)
+        for arm, seed in (("both", 7), ("fixed", 8)):
+            out = b.folder(arm, seed)
+            out.mkdir()
+            world_files(out, arm)
+            for p in out.iterdir():
+                if p.is_file():
+                    p.write_bytes(b"\xff\x00 SECRET RECORD of %s \xfe\n" % p.name.encode())
+            b.keep("%s-s%d" % (arm, seed), runner.complete(out, arm, 0))
+        return b
+
+    def test_verify_compares_every_kept_file_byte_for_byte_with_its_source_in_the_run_folder(self):
+        b = self.kept_pair(self.folder())
+        self.assertEqual(sorted(runner.verify(b.root)), sorted(("match", "%s%s" % (name, s))
+                                                               for name in ("both-s7", "fixed-s8") for s in KEPT))
+        changed = b.data / "both-s7.organisms.jsonl"                     # one byte changed: it differs
+        changed.write_bytes(changed.read_bytes()[:-2] + b"X\n")
+        (b.runs / "fixed-s8" / "net_trapdoors-immune-fixed.jsonl").unlink()   # its source gone: missing
+        (b.data / "both-s7.report.md").unlink()                          # a kept file gone: missing
+        found = dict((name, status) for status, name in runner.verify(b.root))
+        self.assertEqual(found.pop("both-s7.organisms.jsonl"), "differs")
+        self.assertEqual(found.pop("fixed-s8.trapdoors.jsonl"), "missing in runs/evolve4/fixed-s8/")
+        self.assertEqual(found.pop("both-s7.report.md"), "missing in data/evolve4/")
+        self.assertEqual(set(found.values()), {"match"})                 # the seven others
+        self.assertEqual(len(found), 7)
+
+    def test_verify_from_the_command_line_prints_only_which_files_match_and_starts_nothing(self):
+        """In a folder that is no repository at all, where the runs could never start: --verify needs no refusal
+        check. It exits 0 when every kept file matches, and 1 when one differs or is missing."""
+        here = self.folder()
+        b = self.kept_pair(here)
+        (here / "docs").mkdir()
+        shutil.copy(REPO / "docs" / "run_evolve4.py", here / "docs" / "run_evolve4.py")
+        before = sorted(str(p.relative_to(here)) for p in here.rglob("*"))
+        done = run(here / "docs" / "run_evolve4.py", ["--verify"], cwd=here, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(re.findall(r"^match ", done.stdout, re.M)), 10)
+        self.assertRegex(done.stdout.splitlines()[-1], r"10 kept files: 10 match, 0 differ, 0 missing")
+        self.assertNotIn("SECRET", done.stdout + done.stderr)            # no record is read, none is shown
+        self.assertEqual(sorted(str(p.relative_to(here)) for p in here.rglob("*")), before)   # nothing made
+        (b.runs / "both-s7" / "net_world-immune-both.jsonl").write_bytes(b"another run\n")
+        (b.data / "fixed-s8.config.json").unlink()
+        done = run(here / "docs" / "run_evolve4.py", ["--verify"], cwd=here, timeout=120)
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, r"(?m)^differs +both-s7\.jsonl")
+        self.assertRegex(done.stdout, r"(?m)^missing in data/evolve4/ +fixed-s8\.config\.json")
+        self.assertRegex(done.stdout.splitlines()[-1], r"10 kept files: 8 match, 1 differ, 1 missing")
+        self.assertNotIn("SECRET", done.stdout + done.stderr)
+        empty = self.folder()
+        (empty / "docs").mkdir()
+        shutil.copy(REPO / "docs" / "run_evolve4.py", empty / "docs" / "run_evolve4.py")
+        done = run(empty / "docs" / "run_evolve4.py", ["--verify"], cwd=empty, timeout=120)
+        self.assertEqual(done.returncode, 1)                             # nothing kept: nothing is verified
+        self.assertRegex(done.stdout + done.stderr, r"no kept file")
+        self.assertFalse((empty / "runs").exists() or (empty / "data").exists())
+
     def test_with_backup_each_kept_run_is_committed_alone_marked_skip_ci_and_pushed_every_fifteen_minutes(self):
         top = self.folder()
         remote = top / "remote.git"

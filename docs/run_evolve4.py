@@ -3,6 +3,7 @@
 
     python3 docs/run_evolve4.py            # eight runs at a time; safe to start again
     python3 docs/run_evolve4.py --backup   # also commit each kept run's logs, unopened, and push
+    python3 docs/run_evolve4.py --verify   # every kept file against its run folder's, byte for byte; no run starts
 
 Modelled on docs/run_ranking.py. Eight runs go at a time; EVOLVE4_WORKERS=N sets another number (a run does not
 depend on how many others are going: its own folder, its seed, one thread). The queue goes seed by seed, so the
@@ -30,7 +31,7 @@ an extinction, so a killed run has none: it is never kept, and never read as an 
 five files are copied, unopened, to data/evolve4/ as ARM-sSEED.config.json, .organisms.jsonl, .trapdoors.jsonl,
 .report.md and .jsonl, each through a .part file and a rename, the generation log last: a run whose generation
 log is there is a run kept whole. Its net_pop and net_dead folders (about 108 MB a run) are then deleted; the
-logs stay in its folder, to be compared with the kept files byte for byte before the analysis.
+logs stay in its folder, to be compared with the kept files byte for byte before the analysis (--verify).
 
 Only exit statuses and the existence of files are read; they are noted in the status file. A run that is not
 complete is made again from scratch with the same seed, three attempts in all. A run that fails three times
@@ -42,6 +43,12 @@ other runs start from scratch with the same seed.
 With --backup each kept run is committed at once, its five files and nothing else, the message marked
 [skip ci]; the commits are pushed when fifteen minutes have passed since the last push, when the batch starts
 (commits left unpushed by a batch cut short) and when it ends.
+
+--verify is the check made before the analysis, which reads no result: each kept run's five files in
+data/evolve4/ are compared, byte for byte, with the files they were copied from in its run folder. No record is
+read, and only which files match, differ or are missing is printed, one line each, then the counts. It exits 1
+if any file differs or is missing, or if nothing is kept, and 0 otherwise. It starts no run, so it needs
+neither the refusal above nor caffeinate.
 """
 import argparse
 import json
@@ -139,6 +146,46 @@ def complete(out, arm, exit_code):
             return None
         files.append(made[0])
     return files
+
+
+def same_bytes(a, b, chunk=1 << 20):
+    """Whether two files hold the same bytes. They are compared as bytes; nothing in them is read as a record."""
+    if os.path.getsize(a) != os.path.getsize(b):
+        return False
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(chunk), fb.read(chunk)
+            if x != y:
+                return False
+            if not x:
+                return True
+
+
+def verify(root=ROOT):
+    """--verify: each kept run's five files in data/evolve4/ against the files they were copied from, in its run
+    folder runs/evolve4/ARM-sSEED/, byte for byte. A kept run is one with any of its files in data/evolve4/.
+    Returns (status, the kept file's name) for each, in the order of the runs and of their files; the status is
+    "match", "differs", "missing in data/evolve4/" or "missing in runs/evolve4/ARM-sSEED/". No record is read."""
+    data, runs = Path(root) / "data" / "evolve4", Path(root) / "runs" / "evolve4"
+    suffixes, kept = {suffix for _, suffix in KEPT}, set()
+    if data.is_dir():
+        for p in data.iterdir():
+            m = re.fullmatch(r"([a-z]+)-s(\d+)(\..+)", p.name)
+            if m and m.group(1) in ARMS and m.group(3) in suffixes and p.is_file():
+                kept.add((m.group(1), int(m.group(2))))
+    found = []
+    for arm, seed in sorted(kept, key=lambda k: (ARMS.index(k[0]), k[1])):
+        name = "%s-s%d" % (arm, seed)
+        for prefix, suffix in KEPT:
+            copy, source = data / (name + suffix), runs / name / (NAMES[prefix] % arm)
+            if not copy.is_file():
+                status = "missing in data/evolve4/"
+            elif not source.is_file():
+                status = "missing in runs/evolve4/%s/" % name
+            else:
+                status = "match" if same_bytes(copy, source) else "differs"
+            found.append((status, name + suffix))
+    return found
 
 
 def machine():
@@ -320,9 +367,23 @@ class Batch:
 def main(argv=None):
     p = argparse.ArgumentParser(allow_abbrev=False, description="Make evolve-4's 140 runs (docs/EVOLVE4.md, "
                                 "Procedure). Safe to start again: runs kept in data/evolve4/ are skipped.")
-    p.add_argument("--backup", action="store_true",
-                   help="commit each kept run's logs at once, marked [skip ci], and push every fifteen minutes")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--backup", action="store_true",
+                     help="commit each kept run's logs at once, marked [skip ci], and push every fifteen minutes")
+    how.add_argument("--verify", action="store_true",
+                     help="compare every kept file with the file in its run folder, byte for byte, and start no run")
     opt = p.parse_args(sys.argv[1:] if argv is None else argv)
+    if opt.verify:                                              # starts no run: no refusal check, no caffeinate
+        found = verify(ROOT)
+        if not found:
+            sys.exit("no kept file in data/evolve4/: nothing is verified")
+        for status, name in found:
+            print("%-40s %s" % (status, name))
+        differ = sum(status == "differs" for status, _ in found)
+        missing = sum(status.startswith("missing") for status, _ in found)
+        print("%d kept files: %d match, %d differ, %d missing" % (len(found), len(found) - differ - missing, differ,
+                                                                   missing))
+        return 1 if differ or missing else 0
     why = refusal(ROOT)
     if why:
         sys.exit(why)
