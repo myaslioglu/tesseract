@@ -16,7 +16,7 @@ from .crypto import KeyFileError, passphrase_ok
 from .errors import OwnerNeeded, UsageError
 from .home import ConfigError, Home
 from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
-from .log import Log
+from .log import Log, LogError
 from .policy import DEFAULT_POLICY, policy_to_dict
 from .schema import ParseError, canonical, parse_strict
 
@@ -508,6 +508,36 @@ def cmd_root_rotate(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- retirement --------------------------------------------------------------------------------------------------
+
+
+def cmd_retire(args, home: Home) -> int:
+    from .retire import export_request
+    if not args.export:
+        raise UsageError("retire --export FILE writes this machine's retirement request")
+    request = export_request(_open(home))
+    write_new(Path(args.export), canonical(request), mode=0o644)
+    print(f"Wrote {args.export}: {len(request['sig_ids'])} signature(s) to keep valid.")
+    print(f"Request fingerprint: {enroll.grouped(enroll.request_fingerprint(request))}")
+    print(f"On the root device: gate root retire {args.export} --root-dir DIR")
+    return EXIT_OK
+
+
+def cmd_root_retire(args, home: Home) -> int:
+    from .retire import root_retire
+    from .trust import RETIRE_LIST_MAX
+    try:
+        request = parse_strict(Path(args.request).read_bytes(), max_bytes=RETIRE_LIST_MAX)
+    except (OSError, ParseError) as exc:
+        raise UsageError(f"cannot read {args.request}: {exc}") from None
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    ids = root_retire(gate, Path(args.root_dir).expanduser(), request)
+    print(f"the root signed {len(ids)} retirement(s)")
+    return EXIT_OK
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -551,6 +581,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ids", nargs="+")
     p.add_argument("--issuer")
     p.set_defaults(handler=cmd_root_advise)
+    p = root_sub.add_parser("retire", help="retire a leaving machine's keys from its request")
+    p.add_argument("request")
+    p.add_argument("--root-dir", required=True)
+    p.set_defaults(handler=cmd_root_retire)
     p = root_sub.add_parser("rotate", help="move to a new root: the old one signs, the new one renews")
     p.add_argument("--root-dir", required=True)
     p.add_argument("--new-root-dir", required=True)
@@ -619,6 +653,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--report", action="store_true", help="also write today's report")
     p.set_defaults(handler=cmd_feed)
 
+    p = sub.add_parser("retire", help="export this machine's retirement request")
+    p.add_argument("--export", metavar="FILE")
+    p.set_defaults(handler=cmd_retire)
+
     p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
     p.set_defaults(handler=cmd_status)
     log = sub.add_parser("log", help="the hash-chained log")
@@ -657,6 +695,9 @@ def main(argv: list[str] | None = None) -> int:
     except OwnerNeeded as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_OWNER_NEEDED
+    except LogError as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_DENIED
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
