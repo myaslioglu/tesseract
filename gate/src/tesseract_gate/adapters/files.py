@@ -213,3 +213,90 @@ def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] 
         return runner.execute(argv + [str(copy)] + list(args), {"GATE_RUN_ORIGINAL": str(path.absolute())})
     finally:
         runner.remove(copy_root)
+
+
+# --- incoming documents (Task 14) -------------------------------------------------------------------------------
+
+
+def _companion_signature(path: Path) -> object | None:
+    from ..schema import ParseError, parse_strict
+    companion = sigstore.gsig_path(path)
+    if not companion.is_file():
+        return None
+    try:
+        return parse_strict(companion.read_bytes())
+    except (OSError, ParseError):
+        return None
+
+
+def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bool = False) -> int:
+    """gate in: each file is an incoming document; a suspicious one moves to quarantine."""
+    from .. import quarantine
+    denied = quarantined = False
+    for path in map(Path, paths):
+        if not path.is_file():
+            prompts.say(f"{path}: not a file")
+            denied = True
+            continue
+        signature = _companion_signature(path)
+        decision = gate.check(Request("file", "in", "document", path.name, path, signature), actor=actor)
+        if as_json:
+            print_decision(decision)
+        if decision.verdict == "quarantine":
+            ids = [a.id for a in _block_advisories(gate, decision.sha256)] if decision.sha256 else []
+            quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
+            companion = sigstore.gsig_path(path)
+            if companion.exists():
+                companion.unlink()
+            prompts.say(f"quarantined {path.name}: {', '.join(decision.reasons)}")
+            quarantined = True
+        elif decision.verdict == "allow":
+            print(f"accepted {path.name}")
+        else:
+            prompts.say(f"denied {path.name}: {', '.join(decision.reasons)}")
+            denied = True
+    return EXIT_DENIED if denied else (EXIT_QUARANTINED if quarantined else EXIT_OK)
+
+
+def _free_name(folder: Path, name: str) -> Path:
+    target = folder / name
+    n = 1
+    while target.exists():
+        target = folder / f"{name}.{n}"
+        n += 1
+    return target
+
+
+def watch_inbox(open_gate, inbox: Path, accepted: Path, *, interval: float = 2.0, stop=lambda: False) -> int:
+    """Poll the inbox; take a file once its size and mtime are equal on two polls (spec §8, foreground only)."""
+    inbox, accepted = Path(inbox), Path(accepted)
+    accepted.mkdir(mode=0o700, parents=True, exist_ok=True)
+    seen: dict[Path, tuple[int, int]] = {}
+    while not stop():
+        gate = open_gate()
+        current: dict[Path, tuple[int, int]] = {}
+        for entry in sorted(inbox.iterdir()):
+            if entry.is_symlink() or not entry.is_file() or entry.name.endswith(".gsig") or entry.name.endswith(".tmp"):
+                continue
+            st = entry.stat()
+            current[entry] = (st.st_size, st.st_mtime_ns)
+        for entry, mark in current.items():
+            if seen.get(entry) != mark:
+                continue
+            if check_in(gate, [entry], actor="watch") == EXIT_OK and entry.exists():
+                companion = sigstore.gsig_path(entry)
+                target = _free_name(accepted, entry.name)
+                os.replace(entry, target)
+                if companion.exists():
+                    os.replace(companion, target.with_name(target.name + ".gsig"))
+        seen = {p: m for p, m in current.items() if p.exists()}
+        time.sleep(interval)
+    return EXIT_OK
+
+
+def print_decision(decision: Decision) -> None:
+    import json
+    print(json.dumps({"verdict": decision.verdict, "reasons": list(decision.reasons), "sha256": decision.sha256,
+                      "signer": decision.signer, "log_seq": decision.log_seq, "sig_status": decision.sig_status,
+                      "findings": [{"rule": f.rule, "severity": f.severity, "location": f.location,
+                                    "id": f.display_id} for f in decision.findings]}, sort_keys=True))

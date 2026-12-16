@@ -224,6 +224,54 @@ def cmd_run(args, home: Home) -> int:
                           interpreter=[args.with_program] if args.with_program else None)
 
 
+# --- incoming documents and quarantine -------------------------------------------------------------------------
+
+
+def cmd_in(args, home: Home) -> int:
+    from .adapters import files
+    if args.watch:
+        if args.files:
+            raise UsageError("give either --watch or files, not both")
+        config, _ = home.load_config()
+        inbox = Path(args.inbox).expanduser() if args.inbox else config.inbox
+        prompts.say(f"watching {inbox} (Ctrl-C to stop)")
+        try:
+            return files.watch_inbox(lambda: _open(home), inbox, inbox / "accepted")
+        except KeyboardInterrupt:
+            return EXIT_OK
+    if not args.files:
+        raise UsageError("name the files to check, or use --watch")
+    return files.check_in(_open(home), [Path(f) for f in args.files], as_json=args.json)
+
+
+def _held(home: Home, digest: str):
+    from . import quarantine
+    held = quarantine.find(home, digest)
+    if held is None:
+        raise UsageError(f"no single quarantined file starts with {digest!r} (give at least 8 hex characters)")
+    return held
+
+
+def cmd_quarantine(args, home: Home) -> int:
+    from . import quarantine
+    if args.action == "list":
+        for h in quarantine.list_held(home):
+            print(f"{h.sha256[:16]}  {h.year}  {h.meta.get('original_name')}  {', '.join(h.meta.get('reasons', []))}")
+        return EXIT_OK
+    if not args.digest:
+        raise UsageError(f"quarantine {args.action} needs a digest")
+    held = _held(home, args.digest)
+    if args.action == "show":
+        for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
+                     "rule_ids", "advisory_ids", "log_seq"):
+            print(f"{name}: {held.meta.get(name)}")
+        return EXIT_OK
+    gate = _open(home)
+    if args.action == "release":
+        return quarantine.release(gate, held, to=Path(args.to).expanduser() if args.to else None)
+    return quarantine.purge(gate, held)
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -274,6 +322,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file")
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.set_defaults(handler=cmd_run)
+
+    p = sub.add_parser("in", help="check incoming documents; quarantine what is suspicious")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--watch", action="store_true", help="watch the inbox in the foreground")
+    p.add_argument("--inbox", metavar="DIR")
+    p.set_defaults(handler=cmd_in)
+
+    p = sub.add_parser("quarantine", help="list, show, release or purge quarantined files")
+    p.add_argument("action", choices=("list", "show", "release", "purge"))
+    p.add_argument("digest", nargs="?")
+    p.add_argument("--to", metavar="DIR")
+    p.set_defaults(handler=cmd_quarantine)
 
     p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
     p.set_defaults(handler=cmd_status)
