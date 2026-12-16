@@ -643,7 +643,7 @@ Command line:
 ## After the last task
 
 - [ ] Run the whole suite: `python3 -m unittest discover -s tests -v`. Expected: every test OK. The archive tests behave as on master.
-- [ ] Run a timing smoke test of the real world for one seed and one arm: `python3 world_net.py --gens 3 --K 12 --steps 800 --eras 3 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score --immune both --out runs/smoke`. Note the seconds per generation, against 8–12 s without the immune system. The notary's keys should add well under a second.
+- [ ] Run a timing smoke test of the real world for one seed and one arm: `python3 world_net.py --gens 3 --K 12 --steps 800 --eras 3 --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score --immune both --seed 101 --out runs/smoke` (a pilot seed: no study seed, 7–26, runs before `docs/EVOLVE4.md` is committed). Note the seconds per generation, against 8–12 s without the immune system. The notary's keys should add well under a second.
 
 What comes next is not part of this plan. It is a study step taken with the user:
 1. Run the pilot (`gain`, then `check` until M1–M5 pass, or the user is told).
