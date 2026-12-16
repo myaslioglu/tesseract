@@ -179,6 +179,14 @@ def cmd_status(args, home: Home) -> int:
             until = _date(cert.not_after) if cert else "-"
             lines.append(f"key {role} {kid[:16]}: {s.trust.standing(kid, g.now)}, certified until {until}")
     lines.append("policy: " + ", ".join(f"{k}={v}" for k, v in policy_to_dict(s.effective.policy).items()))
+    if g.extra.get("feed_present"):
+        age = g.extra.get("feed_age_days")
+        lines.append(f"feed: {age} days old" if age is not None else "feed: no signed time yet")
+        if s.feed_stale:
+            lines.append(f"warning: the feed is stale (max {s.effective.policy.max_feed_age_days} days; "
+                         f"stale_feed={s.effective.policy.stale_feed})")
+    else:
+        lines.append("feed: none")
     lines.append(f"alerts queued: {len(alerts.pending(home))}")
     lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
     lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
@@ -296,6 +304,25 @@ def cmd_hook(args, home: Home) -> int:
     return git_hook.pre_push(_open(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
 
 
+# --- the feed ---------------------------------------------------------------------------------------------------
+
+
+def cmd_feed(args, home: Home) -> int:
+    from .feed import Feed
+    config, _ = home.load_config()
+    feed = Feed(home, config.feed_remote)
+    if args.feed_command == "pull":
+        result = feed.pull()
+    else:
+        result = feed.push(f"tesseract-gate: {config.machine or 'machine'} publishes")
+    if result.ok:
+        print(f"feed {args.feed_command}: done")
+        return EXIT_OK
+    for problem in result.problems:
+        prompts.say(f"feed {args.feed_command} refused: {problem}")
+    return EXIT_DENIED
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -374,6 +401,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("digest", nargs="?")
     p.add_argument("--to", metavar="DIR")
     p.set_defaults(handler=cmd_quarantine)
+
+    feed = sub.add_parser("feed", help="sync the signed feed with the owner's other machines")
+    feed_sub = feed.add_subparsers(dest="feed_command", required=True)
+    p = feed_sub.add_parser("pull", help="fetch, verify and apply the feed")
+    p.set_defaults(handler=cmd_feed)
+    p = feed_sub.add_parser("push", help="publish this machine's advisories, certificates and manifest")
+    p.add_argument("--report", action="store_true", help="also write today's report")
+    p.set_defaults(handler=cmd_feed)
 
     p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
     p.set_defaults(handler=cmd_status)

@@ -138,3 +138,41 @@ def gate_home(tmp_path, monkeypatch, fast_kdf, frozen_now, scripted, root_dir):
     assert main(["enroll", "--machine", "laptop", "--root-dir", str(root_dir), "--force"]) == 0
     return SimpleNamespace(home=Home(home_dir), root_dir=root_dir, root_pass=ROOT_PASS, sign_pass=SIGN_PASS,
                            scripted=scripted, set_now=frozen_now)
+
+
+def _git(*args, cwd=None):
+    import subprocess
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", *args], cwd=cwd, check=True,
+                          capture_output=True).stdout.decode().strip()
+
+
+@pytest.fixture
+def fleet(tmp_path, monkeypatch, fast_kdf, frozen_now, scripted, root_dir):
+    """Two enrolled machines, laptop and desktop, one root, one bare feed remote; the laptop pushed once."""
+    from types import SimpleNamespace
+    from tesseract_gate.cli import main
+    from tesseract_gate.home import Home
+    from tesseract_gate.keys import read_pin
+    remote = tmp_path / "remote.git"
+    _git("init", "-q", "--bare", "-b", "main", str(remote))
+    laptop, desktop = tmp_path / "laptop", tmp_path / "desktop"
+
+    def use(home_dir):
+        monkeypatch.setenv("GATE_HOME", str(home_dir))
+
+    use(laptop)
+    scripted.answers = [ROOT_PASS, ROOT_PASS]
+    assert main(["init", "--root-dir", str(root_dir), "--force"]) == 0
+    for home_dir, label in ((laptop, "laptop"), (desktop, "desktop")):
+        home_dir.mkdir(parents=True, exist_ok=True)
+        (home_dir / "config.toml").write_text(f'machine = "{label}"\nfeed_remote = "{remote}"\n')
+    scripted.answers = [SIGN_PASS, SIGN_PASS, ROOT_PASS]
+    assert main(["enroll", "--machine", "laptop", "--root-dir", str(root_dir), "--force"]) == 0
+    root_kid = read_pin(Home(laptop).pin_file)[0].kid
+    use(desktop)
+    scripted.answers = [root_kid[:16], SIGN_PASS, SIGN_PASS, ROOT_PASS]
+    assert main(["enroll", "--machine", "desktop", "--root-dir", str(root_dir), "--force"]) == 0
+    use(laptop)
+    assert main(["feed", "push"]) == 0
+    return SimpleNamespace(laptop=Home(laptop), desktop=Home(desktop), root_dir=root_dir, remote=remote, use=use,
+                           scripted=scripted, set_now=frozen_now, git=_git)

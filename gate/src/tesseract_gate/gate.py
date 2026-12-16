@@ -25,9 +25,11 @@ from .keys import (OVERRIDE_FILE, SERVICE_FILE, SIGN_FILE, kid_in_file, read_ove
 from .log import Log
 from .policy import apply_local
 from .schema import SUITES, ParseError, parse_strict, sha256_hex, validate
-from .trust import Retirement, TrustState, build_trust, retire_list_from_bytes
+from .trust import Retirement, TrustState, build_trust, cert_from_object, retire_list_from_bytes
 
 CHUNK = 1 << 20
+DAY = 86_400
+CLOCK_SKEW = 300
 _ALERT_REASONS = ("false_signature", "revoked_signature", "retired_unlisted")
 
 
@@ -82,6 +84,11 @@ def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
     min_suite = SUITES[max(SUITES.index(effective.min_suite), SUITES.index(policy.min_suite))]
     effective = replace(effective, policy=policy, min_suite=min_suite)
 
+    feed_present = (home.feed / ".git").exists()
+    newest = _newest_signed(objects, trust, effective, now)
+    age = (now - newest) if newest is not None else None
+    feed_stale = feed_present and (age is None or age > policy.max_feed_age_days * DAY)
+
     sign_pub = None
     if (home.keys / SIGN_FILE).exists():
         sign_kid = kid_in_file(home.keys / SIGN_FILE)
@@ -89,8 +96,27 @@ def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
             sign_pub = trust.key(sign_kid).pub
     state = State(True, trust, effective,
                   local_releases=_local_objects(home, "local_release", "releases", "sha256", sign_pub),
-                  overrides=_local_objects(home, "override", "overrides", "keyed_hash", sign_pub))
-    return state, {"chains": chains, "objects": objects, "warnings": warnings}
+                  overrides=_local_objects(home, "override", "overrides", "keyed_hash", sign_pub),
+                  feed_stale=feed_stale)
+    return state, {"chains": chains, "objects": objects, "warnings": warnings, "feed_present": feed_present,
+                   "feed_age_days": (age // DAY) if age is not None else None}
+
+
+def _newest_signed(objects: FeedObjects, trust: TrustState, effective: Effective, now: int) -> int | None:
+    """The newest validly signed time in the feed: advisories, manifests and certificates (spec §7.6)."""
+    times = [effective.newest_signed_at] if effective.newest_signed_at is not None else []
+    for issuer, manifests in objects.manifests.items():
+        cert = trust.key(issuer)
+        for m in manifests:
+            if cert is not None and isinstance(m, dict) and verify_object(cert.pub, m) \
+                    and isinstance(m.get("issued_at"), int):
+                times.append(m["issued_at"])
+    for c in objects.certs:
+        parsed = cert_from_object(c, trust.roots)
+        if parsed is not None:
+            times.append(parsed.not_before)
+    times = [t for t in times if t <= now + CLOCK_SKEW]
+    return max(times) if times else None
 
 
 def _hash_file(path: Path) -> tuple[str, int]:
@@ -205,7 +231,10 @@ class Gate:
         if sign_kid and state.trust.key(sign_kid):
             machine = state.trust.key(sign_kid).machine
         state = replace(state, healthy=not problems, health=tuple(problems))
-        return cls(home, config, now, state, log, machine, sign_kid, service_kid, mode, extra)
+        gate = cls(home, config, now, state, log, machine, sign_kid, service_kid, mode, extra)
+        if state.feed_stale:
+            gate.alert("stale_feed", machine or "unknown", machine=machine, age_days=extra.get("feed_age_days"))
+        return gate
 
     # --- keys ---------------------------------------------------------------------------------------------------
 
