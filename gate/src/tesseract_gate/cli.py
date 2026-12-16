@@ -187,6 +187,16 @@ def cmd_status(args, home: Home) -> int:
                          f"stale_feed={s.effective.policy.stale_feed})")
     else:
         lines.append("feed: none")
+    ignored = {adv_id for adv_id, _ in s.effective.ignored}
+    for issuer, chain in sorted(g.extra.get("chains", {}).items()):
+        active = [a for a in chain.advisories if a.id not in ignored and (a.expires_at is None or a.expires_at >= g.now)]
+        if active:
+            cert = s.trust.key(issuer)
+            who = "root" if issuer in s.trust.roots else (f"{cert.machine}/{cert.role}" if cert else "unknown")
+            lines.append(f"advisories {issuer[:16]} ({who}): {len(active)} active")
+    if g.service_kid:
+        from .advise import _automatic_today
+        lines.append(f"automatic blocks today: {_automatic_today(g)}")
     lines.append(f"alerts queued: {len(alerts.pending(home))}")
     lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
     lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
@@ -323,6 +333,60 @@ def cmd_feed(args, home: Home) -> int:
     return EXIT_DENIED
 
 
+# --- machine advisories by hand ---------------------------------------------------------------------------------
+
+
+def _advise_args(what: str, value: str) -> tuple[str, dict]:
+    from .schema import is_hex64, sha256_hex
+    if what == "block":
+        path = Path(value).expanduser()
+        if path.is_file():
+            sha = sha256_hex(path.read_bytes())
+        elif is_hex64(value.lower()):
+            sha = value.lower()
+        else:
+            raise UsageError("block takes a file or a 64-character digest")
+        return "block_hash", {"sha256": sha, "evidence": "manual", "claimed": None}
+    if what == "name":
+        return "quarantine_name", {"name": value}
+    if what == "literal":
+        return "quarantine_literal", {"hex": value.lower()}
+    return "raise_min_suite", {"suite": value}
+
+
+def cmd_advise(args, home: Home) -> int:
+    from . import advise
+    gate = _open(home)
+    if args.renew:
+        need_terminal()
+        adv_id = advise.renew(gate, args.renew)
+        print(f"renewed as {adv_id[:16]}")
+        return EXIT_OK
+    if args.what == "revoke-self":
+        need_terminal()
+        ids = advise.revoke_self(gate)
+        print("revoked: " + ", ".join(i[:16] for i in ids))
+        return EXIT_OK
+    if args.what is None or args.value is None:
+        raise UsageError("advise needs what to bind (block, name, literal, min-suite) and its value")
+    action, adv_args = _advise_args(args.what, args.value)
+    problem = advise.manual_problem(gate, action, adv_args)
+    if problem:
+        raise UsageError(f"a machine may not sign this ({problem})")
+    need_terminal()
+    days = gate.state.effective.policy.machine_advisory_days
+    print(f"This binds on every gate for {days} days: {action} {adv_args}")
+    reason = prompts.ask("Reason (kept in this machine's log only): ").strip()
+    if not reason:
+        raise UsageError("an advisory by hand needs a reason")
+    try:
+        adv_id = advise.issue_manual(gate, action, adv_args, reason)
+    except ValueError as exc:
+        raise UsageError(f"a machine may not sign this ({exc})") from None
+    print(f"issued {adv_id[:16]}")
+    return EXIT_OK
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -402,6 +466,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", metavar="DIR")
     p.set_defaults(handler=cmd_quarantine)
 
+    p = sub.add_parser("advise", help="publish a bounded countermeasure by hand (sign key passphrase)")
+    p.add_argument("what", nargs="?", choices=("block", "name", "literal", "min-suite", "revoke-self"))
+    p.add_argument("value", nargs="?")
+    p.add_argument("--renew", metavar="ID")
+    p.set_defaults(handler=cmd_advise)
+
     feed = sub.add_parser("feed", help="sync the signed feed with the owner's other machines")
     feed_sub = feed.add_subparsers(dest="feed_command", required=True)
     p = feed_sub.add_parser("pull", help="fetch, verify and apply the feed")
@@ -417,6 +487,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = log_sub.add_parser("verify", help="recompute the whole chain")
     p.set_defaults(handler=cmd_log_verify)
     return parser
+
+
+def _push_issued(home: Home) -> None:
+    """After a command that issued an advisory, try to publish it at once (best effort, spec §7.2)."""
+    from . import advise
+    if not advise.issued_this_run:
+        return
+    advise.issued_this_run.clear()
+    try:
+        config, _ = home.load_config()
+        if config.feed_remote:
+            from .feed import Feed
+            Feed(home, config.feed_remote).push(f"tesseract-gate: {config.machine or 'machine'} publishes")
+    except Exception:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -436,6 +521,8 @@ def main(argv: list[str] | None = None) -> int:
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
+    finally:
+        _push_issued(home)
 
 
 if __name__ == "__main__":  # pragma: no cover

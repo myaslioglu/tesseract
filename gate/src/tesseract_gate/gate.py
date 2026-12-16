@@ -278,6 +278,13 @@ class Gate:
                     decision = replace(decision, verdict="deny", reasons=("log_failed",))
             decision = replace(decision, log_seq=seq)
             self._queue_alerts(request, decision)
+            if decision.evidence:
+                try:
+                    from . import advise
+                    advise.issue_auto_block(self, decision, measured, request.signature)
+                except Exception as exc:
+                    self.log_event("advisory_failed", actor="gate", sha256=decision.sha256,
+                                   detail={"error": type(exc).__name__})
             return decision
         except Exception:
             return Decision("deny", ("internal_error",))
