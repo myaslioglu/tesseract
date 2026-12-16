@@ -13,7 +13,7 @@ import time
 
 from . import __version__, alerts, clock, enroll, prompts, selfcheck
 from .crypto import KeyFileError, passphrase_ok
-from .errors import OwnerNeeded, UsageError
+from .errors import OwnerNeeded, Unhealthy, UsageError
 from .home import ConfigError, Home
 from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
 from .log import Log, LogError
@@ -144,6 +144,7 @@ def cmd_root_certify(args, home: Home) -> int:
         request = parse_strict(Path(args.request).read_bytes())
     except (OSError, ParseError) as exc:
         raise UsageError(f"cannot read {args.request}: {exc}") from None
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     confirm_fingerprint("Request", enroll.request_fingerprint(request))
     root_dir = Path(args.root_dir).expanduser()
@@ -160,6 +161,7 @@ def cmd_root_backup(args, home: Home) -> int:
     if src.resolve() == dst.resolve():
         raise UsageError("the backup must go to a different device")
     _check_device(dst, home, args.force)
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     src_pass = prompts.ask_secret("Root passphrase: ")
     dst_pass = new_passphrase("Passphrase for the backup copy (may be the same): ")
@@ -170,6 +172,7 @@ def cmd_root_backup(args, home: Home) -> int:
 
 
 def cmd_root_check(args, home: Home) -> int:
+    _open(home, allow=("not_enrolled",))
     need_terminal()
     kid = enroll.check_root(Path(args.root_dir).expanduser(), prompts.ask_secret("Root passphrase: "))
     enroll.log_root_signed(home, "check", [])
@@ -246,9 +249,22 @@ def cmd_log_verify(args, home: Home) -> int:
 # --- sign and run -----------------------------------------------------------------------------------------------
 
 
-def _open(home: Home):
+def _checks(home: Home):
+    """The gate for a command whose checks decide on their own, and log, that an unhealthy gate denies."""
     from .gate import Gate
     return Gate.open(home, clock.now())
+
+
+def _open(home: Home, allow: tuple[str, ...] = ()):
+    """The gate for a command that acts. An unhealthy gate refuses to act, with exit 23 and an alert (spec §11):
+    only status, log verify and attest work then. `allow` names problems this command may run with."""
+    gate = _checks(home)
+    problems = [p for p in gate.state.health if p not in allow]
+    if problems:
+        gate.alert("unhealthy", gate.machine or "unknown", machine=gate.machine, problems=",".join(gate.state.health))
+        raise Unhealthy(f"the gate is unhealthy ({', '.join(gate.state.health)}); it will not act until gate "
+                        "status shows it healthy (status, log verify and attest still work)")
+    return gate
 
 
 def cmd_sign(args, home: Home) -> int:
@@ -265,7 +281,7 @@ def cmd_sign(args, home: Home) -> int:
 
 def cmd_run(args, home: Home) -> int:
     from .adapters import files
-    return files.run_path(_open(home), Path(args.file), list(args.args),
+    return files.run_path(_checks(home), Path(args.file), list(args.args),
                           interpreter=[args.with_program] if args.with_program else None)
 
 
@@ -279,14 +295,16 @@ def cmd_in(args, home: Home) -> int:
             raise UsageError("give either --watch or files, not both")
         config, _ = home.load_config()
         inbox = Path(args.inbox).expanduser() if args.inbox else config.inbox
+        _open(home)
         prompts.say(f"watching {inbox} (Ctrl-C to stop)")
         try:
-            return files.watch_inbox(lambda: _open(home), inbox, inbox / "accepted")
+            return files.watch_inbox(lambda: _checks(home), inbox, inbox / "accepted",
+                                     after_pass=lambda: _after_command(home))
         except KeyboardInterrupt:
             return EXIT_OK
     if not args.files:
         raise UsageError("name the files to check, or use --watch")
-    return files.check_in(_open(home), [Path(f) for f in args.files], as_json=args.json)
+    return files.check_in(_checks(home), [Path(f) for f in args.files], as_json=args.json)
 
 
 def _held(home: Home, digest: str):
@@ -301,7 +319,8 @@ def cmd_quarantine(args, home: Home) -> int:
     from . import quarantine
     if args.action == "list":
         for h in quarantine.list_held(home):
-            print(f"{h.sha256[:16]}  {h.year}  {h.meta.get('original_name')}  {', '.join(h.meta.get('reasons', []))}")
+            print(f"{h.sha256[:16]}  {h.year}  {prompts.visible(h.meta.get('original_name'))}  "
+                  f"{', '.join(h.meta.get('reasons', []))}")
         return EXIT_OK
     if not args.digest:
         raise UsageError(f"quarantine {args.action} needs a digest")
@@ -309,7 +328,7 @@ def cmd_quarantine(args, home: Home) -> int:
     if args.action == "show":
         for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
                      "rule_ids", "advisory_ids", "log_seq"):
-            print(f"{name}: {held.meta.get(name)}")
+            print(f"{name}: {prompts.visible(held.meta.get(name))}")
         return EXIT_OK
     gate = _open(home)
     if args.action == "release":
@@ -329,7 +348,7 @@ def cmd_out(args, home: Home) -> int:
         return add_override(_open(home), args.override)
     if not args.files:
         raise UsageError("name the files to send")
-    return files.send_out(_open(home), [Path(f) for f in args.files],
+    return files.send_out(_checks(home), [Path(f) for f in args.files],
                           to=Path(args.to).expanduser() if args.to else None, as_json=args.json)
 
 
@@ -338,7 +357,7 @@ def cmd_hook(args, home: Home) -> int:
     from .adapters import git_hook
     if args.hook_command == "install":
         return git_hook.install_hook(Path(args.repo or ".").absolute())
-    return git_hook.pre_push(_open(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
+    return git_hook.pre_push(_checks(home), args.remote, args.url, sys.stdin.read().splitlines(), Path.cwd())
 
 
 # --- the feed ---------------------------------------------------------------------------------------------------
@@ -357,6 +376,7 @@ def _write_report(home: Home) -> None:
 
 def cmd_feed(args, home: Home) -> int:
     from .feed import Feed
+    _open(home)
     config, _ = home.load_config()
     feed = Feed(home, config.feed_remote)
     if args.feed_command == "pull":
@@ -437,6 +457,7 @@ def cmd_advise(args, home: Home) -> int:
 
 
 def _pull_first(home: Home) -> None:
+    _open(home)                                          # an unhealthy gate does not pull, nor use the root
     config, _ = home.load_config()
     if config.feed_remote:
         from .feed import Feed
@@ -619,7 +640,7 @@ def cmd_root_retire(args, home: Home) -> int:
 def cmd_attest(args, home: Home) -> int:
     import json as _json
     from . import attest
-    gate = _open(home)
+    gate = _checks(home)
     if args.check:
         problems = attest.compare(gate)
         for machine, problem in problems:
@@ -805,6 +826,13 @@ def _send_alerts(home: Home) -> None:
         pass
 
 
+def _after_command(home: Home) -> None:
+    """What every command does as it ends, and the watcher after every pass: publish the advisories it issued, then
+    send the queued alerts. Both are best effort."""
+    _push_issued(home)
+    _send_alerts(home)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
@@ -819,6 +847,9 @@ def main(argv: list[str] | None = None) -> int:
     except OwnerNeeded as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_OWNER_NEEDED
+    except Unhealthy as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_UNHEALTHY
     except LogError as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_DENIED
@@ -826,8 +857,7 @@ def main(argv: list[str] | None = None) -> int:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
     finally:
-        _push_issued(home)
-        _send_alerts(home)
+        _after_command(home)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -12,7 +12,7 @@ import pytest
 from conftest import ROOT_PASS
 from factory import T0
 from tesseract_gate import release
-from tesseract_gate.cli import EXIT_DENIED, EXIT_USAGE, main
+from tesseract_gate.cli import EXIT_DENIED, EXIT_UNHEALTHY, EXIT_USAGE, main
 from tesseract_gate.gate import Gate
 from tesseract_gate.keys import ROOT_KEY, read_wrapped
 from tesseract_gate.log import Log
@@ -230,5 +230,6 @@ def test_update_refuses_when_unhealthy(gate_home, wheel, tools, monkeypatch, cap
     changed = dict(release.installed_files(), **{"tesseract_gate/decide.py": "0" * 64})
     monkeypatch.setattr(release, "installed_files", lambda: changed)
     capsys.readouterr()
-    assert main(["update"]) == EXIT_DENIED and tools.calls() == []
+    assert main(["update"]) == EXIT_UNHEALTHY                              # final review I2: 23, like every action
+    assert not [c for c in tools.calls() if c["tool"] in ("uv", "pipx") or c["argv"][:2] == ["release", "download"]]
     assert "unhealthy" in capsys.readouterr().err

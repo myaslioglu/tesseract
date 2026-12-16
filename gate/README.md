@@ -194,11 +194,18 @@ for reading: the anchor is the fingerprint you confirm. Then run
 | `gate attest [--check]` | write this machine's manifest, or compare the others' |
 
 Code that is not signed asks you at a terminal (the `--inspect` flow) and
-exits 22 without one. A signature beside a file is `FILE.gsig`.
+exits 22 without one. A signature beside a file is `FILE.gsig`; a code
+signature there wins over a provenance one, and `gate out` keeps it (the
+provenance signature then stays in the gate's store). `gate out` sends the
+bytes it scanned, and refuses a file that changed after its scan.
+`gate in --watch` sends alerts and publishes its blocks after every pass, and
+decides a file it denied only once, until the file changes.
 
 Exit codes: 0 done, 2 a usage error, 20 denied or refused, 21 quarantined, 22
-the owner is needed at a terminal, 23 the gate is unhealthy (it then denies
-every check; `status`, `log verify` and `attest` still work).
+the owner is needed at a terminal, 23 the gate is unhealthy. An unhealthy gate
+denies every check and refuses to act; only `status`, `log verify`, `attest`
+and `quarantine list|show` still work, and, on a machine not enrolled yet,
+`init`, `enroll` and the root device's `backup`, `check` and `certify`.
 
 ## Countermeasures
 

@@ -160,3 +160,37 @@ def test_status_and_log_verify_cli(gate_home, capsys):
     capsys.readouterr()
     assert main(["log", "verify"]) == 20
     assert "2" in capsys.readouterr().out
+
+
+def test_unhealthy_gate_refuses_every_action_with_23(gate_home, tmp_path, capsys):      # final review I2
+    import sys
+    from tesseract_gate.alerts import pending
+    home = gate_home.home
+    tool, doc = tmp_path / "t.py", tmp_path / "d.txt"
+    tool.write_bytes(b"print(1)\n")
+    doc.write_bytes(b"text")
+    os.chmod(home.keys / "sign.key", 0o644)
+    assert main(["status"]) == EXIT_UNHEALTHY
+    gate_home.scripted.answers = [SIGN_PASS]
+    assert main(["sign", str(tool)]) == EXIT_UNHEALTHY and not (tmp_path / "t.py.gsig").exists()
+    gate_home.scripted.answers = ["a reason", SIGN_PASS]
+    assert main(["advise", "block", "ab" * 32]) == EXIT_UNHEALTHY
+    gate_home.scripted.answers = [ROOT_PASS]
+    assert main(["root", "advise", "block", "ab" * 32, "--root-dir", str(gate_home.root_dir)]) == EXIT_UNHEALTHY
+    for argv in (["run", "--with", sys.executable, str(tool)], ["in", str(doc)], ["out", str(doc)]):
+        assert main(argv) == EXIT_UNHEALTHY, argv
+    assert doc.exists()
+    assert main(["quarantine", "list"]) == 0 and main(["log", "verify"]) == 0 and main(["attest"]) == 0
+    assert "unhealthy" in {a["kind"] for a in pending(home)}
+    assert "unhealthy" in capsys.readouterr().err
+
+
+def test_root_backup_and_check_work_before_enrollment(tmp_path, monkeypatch, fast_kdf, scripted, frozen_now):
+    monkeypatch.setenv("GATE_HOME", str(tmp_path / "fresh"))
+    device, copy = tmp_path / "root-a", tmp_path / "root-b"
+    scripted.answers = [ROOT_PASS, ROOT_PASS]
+    assert main(["init", "--root-dir", str(device), "--force"]) == 0
+    scripted.answers = [ROOT_PASS, "backup passphrase that is long enough", "backup passphrase that is long enough"]
+    assert main(["root", "backup", "--root-dir", str(device), "--to", str(copy), "--force"]) == 0
+    scripted.answers = ["backup passphrase that is long enough"]
+    assert main(["root", "check", "--root-dir", str(copy)]) == 0

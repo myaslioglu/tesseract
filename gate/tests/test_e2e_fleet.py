@@ -292,9 +292,13 @@ def test_fleet_end_to_end(fleet, fake_gh, tmp_path, monkeypatch, capsys):
     own = put(folder("desk/own"), "m.py", m_py.read_bytes())
     assert cli("sign", own, answers=[sha256_hex(m_py.read_bytes()), SIGN_PASS]) == 0
     assert denied(own, "blocked_manual")
-    # No block gives way to a provenance signature: the desktop's on S, the laptop's on M.
-    assert denied(carry(work / "desk" / "prov" / "s.py", folder("desk/prov-s")), "blocked_auto")
-    assert denied(carry(prov / "m.py", folder("desk/prov-m")), "blocked_manual")
+    # No block gives way to a provenance signature: the desktop's on S, the laptop's on M. Shown on the spare,
+    # which holds no code signature for those bytes (a gate that does uses that one instead).
+    assert cli("feed", "push") == 0
+    on(spare)
+    assert cli("feed", "pull") == 0
+    assert denied(carry(work / "desk" / "prov" / "s.py", folder("spare/prov-s")), "blocked_auto")
+    assert denied(carry(prov / "m.py", folder("spare/prov-m")), "blocked_manual")
 
     # 12. Both logs verify; the alerts that went out name kinds and digests, never a secret or content.
     for home in (lap_home, desk_home):

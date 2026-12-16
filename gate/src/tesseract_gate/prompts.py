@@ -24,3 +24,16 @@ def ask_secret(prompt: str) -> str:
 
 def say(text: str) -> None:
     print(text, file=sys.stderr)
+
+
+def visible(text: object) -> str:
+    """Text that is safe to show: whatever a terminal would obey (control characters, bidi and other format
+    characters, the lone surrogates of a name that is not UTF-8) is shown as an escape such as \\x1b. Tabs stay."""
+    out = []
+    for ch in str(text):
+        if ch == "\t" or ch.isprintable():
+            out.append(ch)
+        else:
+            code = ord(ch)
+            out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
+    return "".join(out)

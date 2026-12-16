@@ -1,8 +1,11 @@
 """Statements only the root signs (spec §6.5, §7.1): advisories, renewal, rotation; and re-rooting by hand.
 
 Root commands run where the root device is plugged in, use that machine's feed clone, pull first and push at
-the end. Rotation is one command: the old root signs rotate_root, the new root renews every live certificate,
-and both go out in one push; afterwards the old root's certificates and later statements no longer count.
+the end. Rotation is one command: the old root signs rotate_root, the new root re-issues every certificate the
+old root issued (same key, machine, role and dates, whatever the key's standing now) and renews every live one,
+and all of it goes out in one push. Afterwards the old root's certificates and later statements no longer count,
+so a revoked, retired or lapsed key keeps its history: its chain still verifies, its dated advisories stay inside
+a certificate, a retired key's listed signatures still count and a revoked key's still read as revoked.
 """
 
 from __future__ import annotations
@@ -77,6 +80,13 @@ def _renewed(root: PrivateKey, cert, now: int, days: int) -> dict:
                               "role": cert.role, "not_before": now, "not_after": now + days * DAY})
 
 
+def _reissued(root: PrivateKey, cert) -> dict:
+    """The same certificate (key, machine, role and dates) under another root, with a fresh serial."""
+    return sign_object(root, {"v": 1, "type": "cert", "serial": secrets.token_hex(16), "kid": cert.kid,
+                              "suite": cert.pub.suite, "pub": cert.pub.to_json(), "machine": cert.machine,
+                              "role": cert.role, "not_before": cert.not_before, "not_after": cert.not_after})
+
+
 def _store_renewals(gate, certs: list[dict]) -> None:
     own = {gate.sign_kid, gate.service_kid}
     for c in certs:
@@ -119,8 +129,10 @@ def rotate(gate, old_dir: Path, new_dir: Path, new_passphrase: str, *, old_key=N
                               expires_at=None)
     write_object(gate.home.feed, statement)
     trust, now = gate.state.trust, gate.now
+    history = [_reissued(new, c) for kid in sorted(trust.certs)
+               for c in sorted(trust.certs[kid], key=lambda c: (c.not_before, c.serial))]
     live = sorted(kid for kid in trust.certs if trust.standing(kid, now) == "live")
-    certs = [_renewed(new, trust.key(kid), now, gate.state.effective.policy.cert_days) for kid in live]
+    certs = history + [_renewed(new, trust.key(kid), now, gate.state.effective.policy.cert_days) for kid in live]
     _store_renewals(gate, certs)
     log_root_signed(gate.home, "rotate", [object_id(statement)] + [object_id(c) for c in certs])
     publish(gate, "tesseract-gate: the root rotates")

@@ -163,7 +163,7 @@ def release(gate, held: Held, *, to: Path | None) -> int:
     gate.log_event("quarantine_release", subject=name, sha256=held.sha256, size=held.meta.get("size"),
                    actor="owner", detail={"to": str(target)})
     gate.alert("quarantine_release", held.sha256, machine=gate.machine, name=name)
-    print(f"released {name} to {target}")
+    print(f"released {prompts.visible(name)} to {prompts.visible(target)}")
     return EXIT_OK
 
 

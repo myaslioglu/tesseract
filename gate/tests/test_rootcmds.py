@@ -3,9 +3,10 @@ import sys
 from pathlib import Path
 
 from conftest import ROOT_PASS, SIGN_PASS
-from factory import DAY, T0, adv, file_sig, put_feed
-from tesseract_gate.cli import EXIT_USAGE, main
+from factory import DAY, T0, adv, cert, file_sig, put_feed
+from tesseract_gate.cli import EXIT_DENIED, EXIT_USAGE, main
 from tesseract_gate.crypto import PrivateKey, sign_object
+from tesseract_gate.enroll import request_fingerprint
 from tesseract_gate.gate import Gate
 from tesseract_gate.keys import ROOT_KEY, ROOT_PUB, kid_in_file, pin_object, read_pin, read_wrapped
 from tesseract_gate.log import Log
@@ -162,3 +163,59 @@ def test_enroll_reroot_needs_typed_fingerprint(fleet, tmp_path):
     assert read_pin(fleet.desktop.pin_file)[0].kid == new_root.public.kid
     assert list(fleet.desktop.certs.rglob("*.json")) == [] and request.exists()
     assert [e for e in Log(fleet.desktop.log_dir, "").entries()][-1]["event"] == "reroot"
+
+
+def test_rotation_keeps_every_key_and_its_chain(fleet, tmp_path, capfd):
+    """C1/I1: rotate after a revoked, a self-revoked, a lapsed and a retired key; the fleet still syncs."""
+    old_root = read_wrapped(fleet.root_dir / ROOT_KEY, "root", ROOT_PASS)
+    k_rev, k_self, k_old = (PrivateKey.generate("ed25519+mldsa65") for _ in range(3))
+    c_rev, c_self = cert(old_root, k_rev, machine="stolen"), cert(old_root, k_self, machine="gone")
+    c_old = cert(old_root, k_old, machine="old", nb=T0 - 400 * DAY, na=T0 - 30 * DAY)
+    a_rev = adv(k_rev, 1, "block_hash", {"sha256": "aa" * 32, "evidence": "manual", "claimed": None}, cert=c_rev)
+    a_self = adv(k_self, 1, "quarantine_name", {"name": "x.exe"}, cert=c_self)
+    a_self2 = adv(k_self, 2, "revoke_self", {}, prev=object_id(a_self), expires_at=None, cert=c_self)
+    a_old = adv(k_old, 1, "quarantine_name", {"name": "y.exe"}, issued_at=T0 - 40 * DAY, expires_at=T0 - 11 * DAY,
+                cert=c_old)
+    put_feed(fleet.laptop, c_rev, c_self, c_old, a_rev, a_self, a_self2, a_old)
+    fleet.use(fleet.laptop.root)
+    assert main(["feed", "push"]) == 0
+    assert root_advise(fleet, "revoke-key", k_rev.public.kid, answers=("", ROOT_PASS)) == 0
+    revoked_sig = tmp_path / "rv.py"
+    revoked_sig.write_bytes(b"print('revoked')\n")
+    (tmp_path / "rv.py.gsig").write_bytes(canonical(file_sig(k_rev, b"print('revoked')\n", name="rv.py",
+                                                            cert=c_rev)))
+    listed = tmp_path / "s.py"
+    listed.write_bytes(b"print('listed')\n")
+    fleet.use(fleet.desktop.root)
+    fleet.scripted.answers = [SIGN_PASS]
+    assert main(["sign", str(listed)]) == 0
+    assert main(["feed", "push"]) == 0
+    assert main(["retire", "--export", str(tmp_path / "req.json")]) == 0
+    request = json.loads((tmp_path / "req.json").read_bytes())
+    fleet.use(fleet.laptop.root)
+    fleet.scripted.answers = [request_fingerprint(request)[:16], ROOT_PASS]
+    assert main(["root", "retire", str(tmp_path / "req.json"), "--root-dir", str(fleet.root_dir)]) == 0
+    desk_sign = kid_in_file(fleet.desktop.keys / "sign.key")
+    kids = (k_rev.public.kid, k_self.public.kid, k_old.public.kid, desk_sign)
+    g = pull(fleet, fleet.desktop)
+    before = ([g.state.trust.standing(k, T0) for k in kids],
+              {k: len(c.advisories) for k, c in g.extra["chains"].items() if k in kids})
+    assert before[0] == ["revoked", "revoked", "lapsed", "retired"]
+
+    fleet.use(fleet.laptop.root)
+    assert main(["feed", "pull"]) == 0
+    fleet.scripted.answers = [ROOT_PASS, NEW_PASS, NEW_PASS]
+    assert main(["root", "rotate", "--root-dir", str(fleet.root_dir), "--new-root-dir", str(tmp_path / "newroot"),
+                 "--force"]) == 0
+    g = pull(fleet, fleet.desktop)                       # asserts the pull is not refused as a rollback
+    after = ([g.state.trust.standing(k, T0) for k in kids],
+             {k: len(c.advisories) for k, c in g.extra["chains"].items() if k in kids})
+    assert after == before
+    assert "aa" * 32 in g.state.effective.blocks         # a revoked key's earlier tightening stays (spec §3)
+    fleet.use(fleet.laptop.root)
+    assert main(["feed", "pull"]) == 0
+    fleet.scripted.tty = False
+    capfd.readouterr()
+    assert main(["run", "--with", sys.executable, str(listed)]) == 0 and "listed" in capfd.readouterr().out
+    assert main(["run", "--with", sys.executable, str(revoked_sig)]) == EXIT_DENIED
+    assert "revoked_signature" in capfd.readouterr().err

@@ -14,7 +14,7 @@ from ..errors import OwnerNeeded, UsageError
 from ..gate import Gate
 from ..schema import canonical, object_id, sha256_hex
 
-EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED = 0, 20, 21, 22
+EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED, EXIT_UNHEALTHY = 0, 20, 21, 22, 23
 PAGE = 40
 MAX_BUNDLE_FILES = 10_000
 
@@ -28,6 +28,18 @@ def _read(path: Path) -> bytes:
 
 def _date(ts: int) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def _show(value: object) -> str:
+    return prompts.visible(value)
+
+
+def _unhealthy(gate: Gate, decision: Decision) -> bool:
+    """An unhealthy gate's deny: said once, and the command exits 23 (spec §11)."""
+    if "unhealthy" not in decision.reasons:
+        return False
+    prompts.say("denied: the gate is unhealthy (" + ", ".join(gate.state.health) + "); see gate status")
+    return True
 
 
 def _block_advisories(gate: Gate, sha: str) -> list:
@@ -60,6 +72,17 @@ def _own_cert(gate: Gate) -> dict | None:
     return cert.obj if cert else None
 
 
+def _code_signature_beside(path: Path, sha: str) -> bool:
+    """True if a code signature for these very bytes already sits beside the file."""
+    from ..schema import ParseError, parse_strict
+    try:
+        existing = parse_strict(sigstore.gsig_path(path).read_bytes())
+        return (existing.get("purpose") == "code" and existing["subject"].get("kind") == "file"
+                and existing["subject"].get("sha256") == sha)
+    except (OSError, ParseError, AttributeError, KeyError, TypeError):
+        return False
+
+
 def _write_signature(path: Path, sig: dict) -> None:
     """Write the signature beside its file; if the name cannot take '.gsig', the store copy is enough."""
     target = sigstore.gsig_path(path) if sig["subject"]["kind"] == "file" else path / sigstore.BUNDLE_SIG
@@ -72,7 +95,7 @@ def _write_signature(path: Path, sig: dict) -> None:
             os.close(fd)
         os.replace(tmp, target)
     except OSError as exc:
-        prompts.say(f"note: cannot write {target.name[:40]}... beside the file ({exc.strerror}); "
+        prompts.say(f"note: cannot write {_show(target.name[:40])}... beside the file ({exc.strerror}); "
                     "the signature is kept in the gate's store")
 
 
@@ -108,7 +131,7 @@ def sign_paths(gate: Gate, paths: list[Path], *, inspect: bool) -> int:
     key = gate.sign_key()
     for path, data in files:
         _sign(gate, key, _file_subject(path, data), "authored", path, path.name, len(data))
-        print(f"signed {path}")
+        print(f"signed {_show(path)}")
     return EXIT_OK
 
 
@@ -117,7 +140,7 @@ def sign_bundle(gate: Gate, directory: Path) -> int:
         raise OwnerNeeded("signing needs the owner at a terminal")
     directory = Path(directory)
     if not directory.is_dir():
-        raise UsageError(f"{directory} is not a directory")
+        raise UsageError(f"{_show(directory)} is not a directory")
     entries = []
     for path in sorted(directory.rglob("*")):
         rel = path.relative_to(directory)
@@ -127,7 +150,7 @@ def sign_bundle(gate: Gate, directory: Path) -> int:
         if len(entries) > MAX_BUNDLE_FILES:
             raise UsageError(f"a bundle holds at most {MAX_BUNDLE_FILES} files")
     if not entries:
-        raise UsageError(f"{directory} holds no files to sign")
+        raise UsageError(f"{_show(directory)} holds no files to sign")
     entries.sort(key=lambda e: e[0])
     for _, data in entries:
         if not blocks_allow_signing(gate, sha256_hex(data)):
@@ -136,15 +159,19 @@ def sign_bundle(gate: Gate, directory: Path) -> int:
                                            for rel, data in entries]}
     key = gate.sign_key()
     _sign(gate, key, subject, "authored", directory, directory.name, sum(len(d) for _, d in entries))
-    print(f"signed {len(entries)} files in {directory}")
+    print(f"signed {len(entries)} files in {_show(directory)}")
     return EXIT_OK
 
 
 def _describe(data: bytes) -> tuple[str, list[str] | None]:
+    """The type, and the lines as they are (split on newlines only, a CRLF's CR dropped), for a text file."""
     try:
         text = data.decode("utf-8")
         if "\x00" not in text:
-            return "text", text.splitlines()
+            lines = text.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            return "text", [line[:-1] if line.endswith("\r") else line for line in lines]
     except UnicodeDecodeError:
         pass
     return f"binary, starts with {data[:16].hex()}", None
@@ -160,14 +187,17 @@ def inspect_and_sign(gate: Gate, path: Path, data: bytes) -> bool:
     kind, lines = _describe(data)
     threats = [f.rule for f in builtin_findings(path.name, data[:512], None)]
     threats += [f.rule for f in threat_findings(path.name, path, gate.state.effective)]
-    prompts.say(f"file: {path}")
+    prompts.say(f"file: {_show(path)}")
     prompts.say(f"sha256: {sha}")
     prompts.say(f"size: {len(data)} bytes")
     prompts.say(f"type: {kind}")
     prompts.say("threat lists: " + (", ".join(threats) if threats else "nothing matched"))
     if lines is not None:
-        for start in range(0, len(lines), PAGE):
-            for line in lines[start:start + PAGE]:
+        shown = [_show(line) for line in lines]
+        if shown != lines:
+            prompts.say("note: this file contains control characters; they are shown escaped, like \\x1b")
+        for start in range(0, len(shown), PAGE):
+            for line in shown[start:start + PAGE]:
                 prompts.say(f"  {line}")
             if start + PAGE < len(lines):
                 if prompts.ask("-- more (Enter), or q to stop reading: ").strip().lower() == "q":
@@ -178,7 +208,7 @@ def inspect_and_sign(gate: Gate, path: Path, data: bytes) -> bool:
         return False
     key = gate.sign_key()
     _sign(gate, key, _file_subject(path, data), "inspected", path, path.name, len(data))
-    prompts.say(f"signed {path} after inspection")
+    prompts.say(f"signed {_show(path)} after inspection")
     return True
 
 
@@ -187,7 +217,7 @@ def _way_forward(decision: Decision, path: Path) -> None:
     if "blocked_root" in decision.reasons:
         prompts.say("only the root can cancel this block")
     elif "blocked_manual" in decision.reasons or "blocked_auto" in decision.reasons:
-        prompts.say(f"sign it after inspection: gate sign --inspect {path}")
+        prompts.say(f"sign it after inspection: gate sign --inspect {_show(path)}")
 
 
 def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] | None) -> int:
@@ -195,7 +225,7 @@ def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] 
     data = _read(path)
     argv = runner.interpreter_for(path, gate.config, interpreter, data)
     if argv is None:
-        raise UsageError(f"no interpreter for {path.name}: use --with PROGRAM, or add one in config.toml")
+        raise UsageError(f"no interpreter for {_show(path.name)}: use --with PROGRAM, or add one in config.toml")
     sig, files, name = sigstore.find_signature(gate.home, path, data)
     context = {"bundle_files": files} if files else {}
     decision = gate.check(Request("file", "in", "code", name, data, sig, context))
@@ -209,6 +239,8 @@ def run_path(gate: Gate, path: Path, args: list[str], *, interpreter: list[str] 
         context = {"bundle_files": files} if files else {}
         decision = gate.check(Request("file", "in", "code", name, data, sig, context))
     if decision.verdict != "allow":
+        if _unhealthy(gate, decision):
+            return EXIT_UNHEALTHY
         _way_forward(decision, path)
         return EXIT_DENIED
     copy_root = runner.materialize(gate.home, files if files else {path.name: data})
@@ -237,10 +269,10 @@ def _companion_signature(path: Path) -> object | None:
 def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bool = False) -> int:
     """gate in: each file is an incoming document; a suspicious one moves to quarantine."""
     from .. import quarantine
-    denied = quarantined = False
+    denied = quarantined = unhealthy = False
     for path in map(Path, paths):
         if not path.is_file():
-            prompts.say(f"{path}: not a file")
+            prompts.say(f"{_show(path)}: not a file")
             denied = True
             continue
         signature = _companion_signature(path)
@@ -253,13 +285,17 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
             companion = sigstore.gsig_path(path)
             if sigstore.exists(companion):
                 companion.unlink()
-            prompts.say(f"quarantined {path.name}: {', '.join(decision.reasons)}")
+            prompts.say(f"quarantined {_show(path.name)}: {', '.join(decision.reasons)}")
             quarantined = True
         elif decision.verdict == "allow":
-            print(f"accepted {path.name}")
+            print(f"accepted {_show(path.name)}")
+        elif _unhealthy(gate, decision):
+            unhealthy = True
         else:
-            prompts.say(f"denied {path.name}: {', '.join(decision.reasons)}")
+            prompts.say(f"denied {_show(path.name)}: {', '.join(decision.reasons)}")
             denied = True
+    if unhealthy:
+        return EXIT_UNHEALTHY
     return EXIT_DENIED if denied else (EXIT_QUARANTINED if quarantined else EXIT_OK)
 
 
@@ -273,11 +309,18 @@ def _free_name(folder: Path, name: str) -> Path:
     return target
 
 
-def watch_inbox(open_gate, inbox: Path, accepted: Path, *, interval: float = 2.0, stop=lambda: False) -> int:
-    """Poll the inbox; take a file once its size and mtime are equal on two polls (spec §8, foreground only)."""
+def watch_inbox(open_gate, inbox: Path, accepted: Path, *, interval: float = 2.0, stop=lambda: False,
+                after_pass=lambda: None) -> int:
+    """Poll the inbox; take a file once its size and mtime are equal on two polls (spec §8, foreground only).
+
+    After every pass that took a file, `after_pass` runs what a command does as it ends: publish the advisories it
+    issued and send the queued alerts. A file that was denied, or could not be checked, is decided once and left
+    alone until it changes; one file's error never ends the watch.
+    """
     inbox, accepted = Path(inbox), Path(accepted)
     accepted.mkdir(mode=0o700, parents=True, exist_ok=True)
     seen: dict[Path, tuple[int, int]] = {}
+    settled: dict[Path, tuple[int, int]] = {}
     while not stop():
         gate = open_gate()
         current: dict[Path, tuple[int, int]] = {}
@@ -286,16 +329,30 @@ def watch_inbox(open_gate, inbox: Path, accepted: Path, *, interval: float = 2.0
                 continue
             st = entry.stat()
             current[entry] = (st.st_size, st.st_mtime_ns)
+        took = False
         for entry, mark in current.items():
-            if seen.get(entry) != mark:
+            if seen.get(entry) != mark or settled.get(entry) == mark:
                 continue
-            if check_in(gate, [entry], actor="watch") == EXIT_OK and entry.exists():
-                companion = sigstore.gsig_path(entry)
-                target = _free_name(accepted, entry.name)
-                os.replace(entry, target)
-                if sigstore.exists(companion):
-                    os.replace(companion, target.with_name(target.name + ".gsig"))
+            took = True
+            try:
+                if check_in(gate, [entry], actor="watch") == EXIT_OK and entry.exists():
+                    companion = sigstore.gsig_path(entry)
+                    target = _free_name(accepted, entry.name)
+                    os.replace(entry, target)
+                    if sigstore.exists(companion):
+                        os.replace(companion, target.with_name(target.name + ".gsig"))
+                elif entry.exists():
+                    settled[entry] = mark
+            except Exception as exc:
+                prompts.say(f"could not check {_show(entry.name)}: {type(exc).__name__}")
+                settled[entry] = mark
         seen = {p: m for p, m in current.items() if p.exists()}
+        settled = {p: m for p, m in settled.items() if p in seen}
+        if took:
+            try:
+                after_pass()
+            except Exception:
+                pass
         time.sleep(interval)
     return EXIT_OK
 
@@ -314,7 +371,7 @@ def print_decision(decision: Decision) -> None:
 def _report_stops(decision: Decision) -> None:
     for f in decision.findings:
         if f.severity == "stop":
-            prompts.say(f"{f.rule} at {f.location} [id {f.display_id}]")
+            prompts.say(f"{f.rule} at {_show(f.location)} [id {f.display_id}]")
             if f.overridable:
                 prompts.say(f"  if it is not a secret: gate out --override {f.display_id}")
             else:
@@ -322,61 +379,102 @@ def _report_stops(decision: Decision) -> None:
 
 
 def send_out(gate: Gate, paths: list[Path], *, to: Path | None = None, as_json: bool = False) -> int:
-    """gate out: scan each file; stop secrets; sign provenance for the clean ones (spec §8)."""
-    import shutil
-    stopped = False
-    clean: list[tuple[Path, bytes, Decision]] = []
+    """gate out: scan each file; stop secrets; sign provenance for the clean ones (spec §8).
+
+    A file within the scan limit is read once: those bytes are scanned, signed and, with --to, written out, so what
+    leaves is what was scanned. In place, a file that changed after its scan is not signed.
+    """
+    stopped = unhealthy = False
+    clean: list[tuple[Path, bytes | None, Decision]] = []
+    limit = gate.config.scan.max_bytes
     for path in map(Path, paths):
         if not path.is_file():
-            prompts.say(f"{path}: not a file")
+            prompts.say(f"{_show(path)}: not a file")
             stopped = True
             continue
-        decision = gate.check(Request("file", "out", "document", path.name, path, None))
+        try:
+            data = _read(path) if path.stat().st_size <= limit else None
+        except OSError as exc:
+            raise UsageError(f"cannot read {_show(path)}: {exc.strerror or exc}") from None
+        decision = gate.check(Request("file", "out", "document", path.name, data if data is not None else path, None))
         if as_json:
             print_decision(decision)
         if decision.verdict == "ask" and "secret_stop" in decision.reasons:
-            prompts.say(f"stopped {path.name}:")
+            prompts.say(f"stopped {_show(path.name)}:")
             _report_stops(decision)
             stopped = True
         elif decision.verdict == "ask":
             if not prompts.interactive():
-                raise OwnerNeeded(f"{path.name} cannot be scanned; sending it needs the owner at a terminal")
-            if prompts.ask(f"{path.name} cannot be scanned. Type yes to send it anyway: ").strip() != "yes":
+                raise OwnerNeeded(f"{_show(path.name)} cannot be scanned; sending it needs the owner at a terminal")
+            if prompts.ask(f"{_show(path.name)} cannot be scanned. Type yes to send it anyway: ").strip() != "yes":
                 stopped = True
                 continue
-            clean.append((path, _read(path), decision))
+            clean.append((path, data, decision))
         elif decision.verdict == "allow":
-            clean.append((path, _read(path), decision))
+            clean.append((path, data, decision))
+        elif _unhealthy(gate, decision):
+            unhealthy = True
         else:
-            prompts.say(f"denied {path.name}: {', '.join(decision.reasons)}")
+            prompts.say(f"denied {_show(path.name)}: {', '.join(decision.reasons)}")
             stopped = True
+    if unhealthy:
+        return EXIT_UNHEALTHY
     if clean:
         if not prompts.interactive():
             raise OwnerNeeded("signing provenance needs the owner at a terminal")
         key = gate.sign_key()
         for path, data, decision in clean:
-            where = path
-            if to is not None:
-                Path(to).mkdir(parents=True, exist_ok=True)
-                where = Path(to) / path.name
-                if where.exists():
-                    raise UsageError(f"{where} already exists")
-                shutil.copyfile(path, where)
-            body = {"v": 1, "type": "sig", "purpose": "provenance", "basis": "authored",
-                    "subject": _file_subject(path, data), "signed_at": gate.now}
-            cert = _own_cert(gate)
-            if cert is not None:
-                body["cert"] = cert
-            sig = sign_object(key, body)
-            sigstore.store(gate.home, sig)
-            _write_signature(where, sig)
-            gate.log_event("sign", subject=path.name, sha256=body["subject"]["sha256"], size=len(data),
-                           actor="owner", sig_id=object_id(sig), detail={"basis": "authored", "purpose": "provenance",
-                                                                       "kind": "file"})
-            if any(f.severity == "opaque" for f in decision.findings):
-                print(f"{path.name}: opaque: not scanned")
-            for f in decision.findings:
-                if f.severity == "warn":
-                    print(f"{path.name}: warning: {f.rule} at {f.location} [id {f.display_id}]")
-            print(f"signed provenance for {where}")
+            if not _send_one(gate, key, path, data, decision, to):
+                stopped = True
     return EXIT_DENIED if stopped else EXIT_OK
+
+
+def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decision, to: Path | None) -> bool:
+    import shutil
+    from ..gate import _hash_file
+    where = path
+    if to is not None:
+        Path(to).mkdir(parents=True, exist_ok=True)
+        where = Path(to) / path.name
+        if where.exists():
+            raise UsageError(f"{_show(where)} already exists")
+    try:
+        if data is not None and to is not None:
+            fd = os.open(where, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+            sha, size = sha256_hex(data), len(data)
+        else:
+            if to is not None:
+                shutil.copyfile(path, where)
+            sha, size = _hash_file(where)
+    except OSError as exc:
+        raise UsageError(f"cannot write {_show(where)}: {exc.strerror or exc}") from None
+    if sha != decision.sha256:
+        if to is not None and data is None:
+            where.unlink(missing_ok=True)
+        prompts.say(f"not sent: {_show(path.name)} changed after it was scanned; run gate out again")
+        return False
+    body = {"v": 1, "type": "sig", "purpose": "provenance", "basis": "authored",
+            "subject": {"kind": "file", "name": path.name, "size": size, "sha256": sha}, "signed_at": gate.now}
+    cert = _own_cert(gate)
+    if cert is not None:
+        body["cert"] = cert
+    sig = sign_object(key, body)
+    sigstore.store(gate.home, sig)
+    if _code_signature_beside(where, sha):
+        prompts.say(f"kept the code signature beside {_show(where.name)}; the provenance signature is in the "
+                    "gate's store")
+    else:
+        _write_signature(where, sig)
+    gate.log_event("sign", subject=path.name, sha256=sha, size=size, actor="owner", sig_id=object_id(sig),
+                   detail={"basis": "authored", "purpose": "provenance", "kind": "file"})
+    if any(f.severity == "opaque" for f in decision.findings):
+        print(f"{_show(path.name)}: opaque: not scanned")
+    for f in decision.findings:
+        if f.severity == "warn":
+            print(f"{_show(path.name)}: warning: {f.rule} at {_show(f.location)} [id {f.display_id}]")
+    print(f"signed provenance for {_show(where)}")
+    return True

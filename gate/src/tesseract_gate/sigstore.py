@@ -48,14 +48,26 @@ def _listed(sig: object) -> list[str] | None:
         return None
 
 
+def _purpose(sig: object) -> str | None:
+    return sig.get("purpose") if isinstance(sig, dict) else None
+
+
 def find_signature(home: Home, path: Path, data: bytes) -> tuple[object | None, dict[str, bytes] | None, str]:
-    """(signature, the bundle's files read once or None, the name to classify with)."""
+    """(signature, the bundle's files read once or None, the name to classify with).
+
+    A code signature wins: one beside the file, then the bundle that lists it, then one in the store for these
+    bytes. A provenance signature beside the file is used only when there is no code signature anywhere, so a
+    provenance signature from gate out never hides the code signature of the same bytes.
+    """
     path = Path(path).absolute()
     beside = gsig_path(path)
+    fallback = None
     if is_file(beside):
         sig = _load(beside)
         if sig is not None:
-            return sig, None, path.name
+            if _purpose(sig) == "code":
+                return sig, None, path.name
+            fallback = sig
     directory = path.parent
     for _ in range(MAX_UP):
         candidate = directory / BUNDLE_SIG
@@ -78,6 +90,11 @@ def find_signature(home: Home, path: Path, data: bytes) -> tuple[object | None, 
             break
         directory = directory.parent
     stored = stored_for(home, sha256_hex(data))
+    code = [s for s in stored if _purpose(s) == "code"]
+    if code:
+        return code[0], None, path.name
+    if fallback is not None:
+        return fallback, None, path.name
     return (stored[0] if stored else None), None, path.name
 
 
