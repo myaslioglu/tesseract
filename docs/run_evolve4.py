@@ -14,8 +14,10 @@ docs/make_evolve4.py and this script are in git and unchanged: the plan comes be
 records the commit and the four programs' hashes. Before every launch it checks again: the seven files still
 unchanged, the branch the one it began on, and HEAD the commit it began from (with --backup HEAD moves on, but
 only by commits that change nothing outside data/evolve4/, its own backups). If not, it notes why, and no run
-starts after that. One runner works at a time: it holds runs/evolve4/runner.lock while it runs, and refuses to
-start if another holds it, or if pgrep finds a world at work whose --out is inside runs/evolve4/.
+starts after that; a git status or git diff that fails counts as such a change. One runner works at a time: it
+holds runs/evolve4/runner.lock while it runs, and refuses to start if a runner that is alive holds it, or if
+pgrep finds a world at work whose --out is inside runs/evolve4/. A lock left by a runner that is no longer alive
+is noted, cleared and taken.
 
 Each run is the plan's line,
 
@@ -50,8 +52,9 @@ environment variable can change, marked [skip ci]; the commits are pushed when f
 the last push, when the batch starts (commits left unpushed by a batch cut short) and when it ends. git never
 waits for a terminal; a commit is cut off after two minutes, and so is each try of a push, which runs outside
 every other lock. A push that fails or is cut off is tried again at the next fifteen-minute mark. At the end one
-more commit takes whatever in data/evolve4/ no commit holds yet. batch.done is written only when every run is
-kept and, with --backup, the last push succeeded and data/evolve4/ holds nothing uncommitted.
+more commit takes the kept runs' files (ARM-sSEED with one of the five kinds) that no commit holds yet, and
+nothing else in data/evolve4/. batch.done is written only when every run is kept and, with --backup, the last
+push succeeded and data/evolve4/ holds nothing uncommitted; a git status that fails counts as uncommitted.
 
 On the terminal it says one line when the batch starts, one for each run kept (its arm, seed, minutes, and how
 many of the runs are kept), one for any git command that failed or was cut off, one for whatever stops the
@@ -118,6 +121,14 @@ def git_in(root, *args, timeout=GIT_TIMEOUT):
     than `timeout` seconds: then it raises subprocess.TimeoutExpired."""
     return subprocess.run(["git", "-C", str(root)] + list(args), capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=timeout)
+
+
+def kept_file(path):
+    """Whether a path in the repository is a kept run's file: data/evolve4/ARM-sSEED with one of the five kinds."""
+    path = Path(path)
+    m = re.fullmatch(r"([a-z]+)-s(\d+)(\..+)", path.name)
+    return (path.parent == Path("data", "evolve4") and m is not None and m.group(1) in ARMS
+            and m.group(3) in {suffix for _, suffix in KEPT})
 
 
 def backup_message(name, have, total):
@@ -240,22 +251,49 @@ def machine():
             "cpu": cpu or None, "python": platform.python_version(), "numpy": numpy}
 
 
+def alive(pid):
+    """Whether a process with this id is alive: os.kill(pid, 0) finds it, or finds it is another user's."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:                                             # PermissionError: alive, and not ours
+        return True
+    return True
+
+
 def take_lock(runs):
     """One runner at a time: runs/evolve4/runner.lock, made only if it is not there (O_CREAT | O_EXCL), holding this
-    process's id. None once it is held; otherwise why not."""
+    process's id. None once it is held; otherwise why not. A lock whose process is no longer alive is stale: it is
+    noted in the status file, said on the terminal, and cleared, and the lock taken. One whose process is alive,
+    or whose content names no process, refuses; the check for worlds at work still guards against orphans."""
     runs.mkdir(parents=True, exist_ok=True)
-    try:
-        handle = os.open(runs / LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
+    lock = runs / LOCK
+    for _ in range(2):                                          # once more after a stale lock is cleared
         try:
-            holder = (runs / LOCK).read_text(encoding="utf-8").strip()
-        except OSError:
-            holder = "unknown"
-        return ("another runner holds %s (process %s): one runner at a time. If no runner is at work, remove that "
-                "file and start again" % (runs / LOCK, holder))
-    with os.fdopen(handle, "w", encoding="utf-8") as fh:
-        fh.write("%d\n" % os.getpid())
-    return None
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                holder = lock.read_text(encoding="utf-8").strip()
+            except OSError:
+                holder = "unknown"
+            if not holder.isdigit() or alive(int(holder)):
+                return ("another runner holds %s (process %s): one runner at a time. If no runner is at work, "
+                        "remove that file and start again" % (lock, holder))
+            with open(runs / "status.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"lock": "stale, cleared", "pid": int(holder), "at": now()}) + "\n")
+            print("%s  cleared a stale %s: process %s is not alive" % (time.strftime("%H:%M:%S"), lock, holder),
+                  flush=True)
+            try:
+                if lock.read_text(encoding="utf-8").strip() == holder:   # still the dead one's, not a new runner's
+                    lock.unlink()
+            except OSError:
+                pass
+            continue
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            fh.write("%d\n" % os.getpid())
+        return None
+    return "another runner took %s while this one cleared a stale lock: one runner at a time" % lock
 
 
 def drop_lock(runs):
@@ -366,11 +404,15 @@ class Batch:
         if head is None or not self.backup:
             return "HEAD is %s, and the batch began from %s" % (head, self.head)
         try:
-            descends = self.git("merge-base", "--is-ancestor", self.head, head).returncode == 0
-            changed = self.git("diff", "--name-only", self.head, head).stdout.split()
+            descends = self.git("merge-base", "--is-ancestor", self.head, head)
+            changed = self.git("diff", "--no-renames", "--name-only", self.head, head)   # a move shows both paths
         except subprocess.TimeoutExpired:
             return "git could not say what HEAD changed since %s" % self.head
-        if descends and all(path.startswith("data/evolve4/") for path in changed):
+        for asked, done in (("merge-base", descends), ("diff", changed)):
+            if done.returncode not in ((0, 1) if asked == "merge-base" else (0,)):
+                return "git %s exited %s (%s): what HEAD changed since %s cannot be read" % (
+                    asked, done.returncode, done.stderr.strip(), self.head)
+        if descends.returncode == 0 and all(path.startswith("data/evolve4/") for path in changed.stdout.split()):
             return None
         return "HEAD is %s, which changed more than data/evolve4/ since %s, where the batch began" % (head, self.head)
 
@@ -473,7 +515,12 @@ class Batch:
         with self.keeping:
             try:
                 listed = self.git("status", "--porcelain", "-z", "--untracked-files=all", "--", "data/evolve4")
-                paths = [entry[3:] for entry in listed.stdout.split("\0") if entry and "D" not in entry[:2]]
+                if listed.returncode != 0:
+                    self.say("git status of data/evolve4/ exited %s (%s); nothing is swept"
+                             % (listed.returncode, listed.stderr.strip()))
+                    return listed.returncode
+                paths = [entry[3:] for entry in listed.stdout.split("\0")
+                         if entry and "D" not in entry[:2] and kept_file(entry[3:])]
                 if not paths:
                     return None
                 result = self.git("add", "--", *paths).returncode
@@ -495,9 +542,13 @@ class Batch:
             self._job(arm, seed, name, self.folder(arm, seed))
         except Exception as error:                              # noqa: BLE001: whatever it is, the batch stops
             why = "%s: %s" % (type(error).__name__, error)
-            self.note(job=name, error="unexpected: " + why)
-            self.say("%s: unexpected %s; no run starts after it" % (name, why))
-            self.stop("%s met an unexpected %s" % (name, why))
+            self.stop("%s met an unexpected %s" % (name, why))  # first: a note or a line that fails stops nothing
+            for tell in (lambda: self.note(job=name, error="unexpected: " + why),
+                         lambda: self.say("%s: unexpected %s; no run starts after it" % (name, why))):
+                try:
+                    tell()
+                except Exception:                               # noqa: BLE001: a full disk, a closed terminal
+                    pass
 
     def _job(self, arm, seed, name, out):
         if self.kept(arm, seed):
@@ -509,9 +560,9 @@ class Batch:
             with self.keeping:
                 why = self.unready()
             if why:
+                self.stop(why)
                 self.note(job=name, stopped=why)
                 self.say("%s: no run starts: %s" % (name, why))
-                self.stop(why)
                 return
             if out.exists():
                 shutil.rmtree(out)                              # from scratch: nothing of an earlier try is left
@@ -536,9 +587,9 @@ class Batch:
                 self.say("%-10s s%-2d kept after %.1f min; %d of %d runs kept" % (arm, seed, minutes, have,
                                                                                   self.total))
                 return
+        self.stop("%s was not complete three times" % name)
         self.note(job=name, error="not complete three times: the study stops")
         self.say("%s: not complete three times; no run starts after it" % name)
-        self.stop("%s was not complete three times" % name)
 
     def run_all(self, jobs=JOBS, workers=8):
         """Every run of `jobs` not kept yet, `workers` at a time. None once every run is kept (and, with --backup,
@@ -569,10 +620,18 @@ class Batch:
         left = ["%s-s%d" % job for job in jobs if not self.kept(*job)]
         swept = self.sweep() if self.backup else None
         pushed = self.push() if self.backup else None
-        try:
-            dirty = self.git("status", "--porcelain", "--", "data/evolve4").stdout.strip() if self.backup else ""
-        except subprocess.TimeoutExpired:
-            dirty = "git status timed out"
+        dirty = ""
+        if self.backup:
+            try:
+                status = self.git("status", "--porcelain", "--", "data/evolve4")
+                if status.returncode == 0:
+                    dirty = status.stdout.strip()
+                else:
+                    dirty = "git status exited %s (%s)" % (status.returncode, status.stderr.strip())
+            except subprocess.TimeoutExpired:
+                dirty = "git status timed out after %d s" % GIT_TIMEOUT
+            if dirty.startswith("git status"):
+                self.say("%s: whether data/evolve4/ is all committed cannot be read" % dirty)
         self.note(batch="finished", not_kept=left, sweep_exit=swept, push_exit=pushed, uncommitted=dirty or None,
                   stopped=self.why)
         if left:

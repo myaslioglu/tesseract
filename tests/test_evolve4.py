@@ -3,6 +3,7 @@
 No world runs in these tests. The analysis reads made-up runs, written here with numbers that add up as a world's
 do; the runner's worlds are stand-ins that write files or fail, and its git is a repository made for the test.
 """
+import contextlib
 import dataclasses
 import importlib.util
 import inspect
@@ -1258,6 +1259,120 @@ class Runner(unittest.TestCase):
                 self.assertEqual([n["job"] for n in said if "skipped" in n], ["none-s9"])
                 self.assertRegex(b.out.getvalue(), r"no run starts")
 
+    def alive(self):
+        """The id of a process alive until the test ends."""
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process.pid
+
+    def test_a_stale_lock_is_noted_and_cleared_and_a_live_ones_still_refuses(self):
+        runs = self.folder() / "runs" / "evolve4"
+        runs.mkdir(parents=True)
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()                                                       # its runner is no longer alive
+        (runs / "runner.lock").write_text("%d\n" % gone.pid)
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            self.assertIsNone(runner.take_lock(runs))
+        self.assertEqual((runs / "runner.lock").read_text().strip(), str(os.getpid()))   # cleared, and taken
+        said = [json.loads(line) for line in (runs / "status.jsonl").read_text().splitlines()]
+        self.assertEqual([(n["lock"], n["pid"]) for n in said], [("stale, cleared", gone.pid)])
+        self.assertRegex(shown.getvalue(), r"cleared a stale .*runner\.lock: process %d is not alive" % gone.pid)
+        runner.drop_lock(runs)
+        holder = self.alive()
+        for content, why in (("%d\n" % holder, r"another runner holds .*process %d" % holder),
+                             ("not a process id\n", r"another runner holds")):
+            with self.subTest(content=content.strip()):
+                (runs / "runner.lock").write_text(content)
+                self.assertRegex(runner.take_lock(runs), why)
+                self.assertEqual((runs / "runner.lock").read_text(), content)    # left as it was
+
+    def test_a_failing_status_file_or_a_closed_terminal_still_stops_the_batch(self):
+        """The first job meets an unexpected error, and the note or the line that would tell of it fails too; the
+        batch stops all the same, and the jobs after it launch nothing."""
+        for case in ("the status file cannot be written", "the terminal is closed"):
+            with self.subTest(case):
+                stand = Stand()
+                b = self.batch(stand)
+                if case == "the status file cannot be written":
+                    b.note = mock.Mock(side_effect=OSError(28, "No space left on device"))
+                else:
+                    b.out.close()
+                for seed in (7, 8, 9, 10):
+                    b.job("none", seed)
+                self.assertEqual(stand.launched, [("none", 7)])
+                self.assertTrue(b.stopping.is_set())
+                self.assertRegex(b.why, r"^none-s7 met an unexpected (OSError|ValueError)")
+
+    def test_a_git_diff_that_fails_stops_the_launches_and_a_git_status_that_fails_withholds_the_done_mark(self):
+        stand = Stand()
+        b = self.batch(stand, backup=True)
+        b.pushed_at = time.time()
+        (b.data / "none-s30.jsonl").write_text("{}\n")                 # HEAD moves by a commit of data alone,
+        git(b.root, "add", "data/evolve4")                                # which --backup allows, if git can say so
+        git(b.root, "commit", "-q", "-m", "a backup")
+        real = b.git
+
+        def failing(*args, timeout=runner.GIT_TIMEOUT):
+            if args[0] in failing.commands:
+                return subprocess.CompletedProcess(args, 128, "", "fatal: something is broken")
+            return real(*args, timeout=timeout)
+
+        failing.commands, b.git = ("diff",), failing
+        b.job("none", 7)
+        self.assertEqual(stand.launched, [])
+        self.assertTrue(b.stopping.is_set())
+        self.assertRegex(b.out.getvalue(), r"no run starts: git diff exited 128")
+
+        top = self.folder()
+        git(top, "init", "-q", "--bare", str(top / "remote.git"))
+        here = repository(top / "repo")
+        git(here, "remote", "add", "origin", str(top / "remote.git"))
+        b = self.batch(Stand(), backup=True, root=here)
+        real = b.git
+        failing.commands, b.git = ("status",), failing
+        why = b.run_all([("both", 7)], workers=1)
+        self.assertRegex(why, r"git status exited 128")
+        self.assertFalse((b.runs / "batch.done").exists())
+        self.assertRegex(b.out.getvalue(), r"git status of data/evolve4/ exited 128")
+
+    def test_a_commit_that_moves_a_file_into_data_evolve4_stops_the_batch(self):
+        here = repository(self.folder() / "repo", files=PLAN + ["notes.txt"])
+        stand = Stand()
+        b = self.batch(stand, backup=True, root=here)
+        b.pushed_at = time.time()
+        git(here, "mv", "notes.txt", "data/evolve4/notes.txt")           # a rename would show the new path alone
+        git(here, "commit", "-q", "-m", "moved")
+        b.job("none", 7)
+        self.assertEqual(stand.launched, [])
+        self.assertRegex(b.out.getvalue(), r"changed more than data/evolve4/")
+
+    def test_the_sweep_commits_kept_run_files_alone(self):
+        top = self.folder()
+        git(top, "init", "-q", "--bare", str(top / "remote.git"))
+        here = repository(top / "repo")
+        git(here, "remote", "add", "origin", str(top / "remote.git"))
+        b = self.batch(Stand(), backup=True, root=here)
+        real = b.commit
+        b.commit = lambda name, kept: 1 if name == "both-s8" else real(name, kept)   # its own commit failed
+        junk = ["data/evolve4/.DS_Store", "data/evolve4/notes.txt", "data/evolve4/both-s8.jsonl.bak",
+                "data/evolve4/sub/both-s9.jsonl", "data/evolve4/lottery-s7.jsonl"]
+        for name in junk:
+            (here / name).parent.mkdir(parents=True, exist_ok=True)
+            (here / name).write_text("x\n")
+        why = b.run_all([("both", 7), ("both", 8)], workers=1)
+        self.assertEqual(sorted(git(here, "show", "--name-only", "--format=", "HEAD").split()),
+                         sorted("data/evolve4/both-s8" + s for s in KEPT))   # the sweep took both-s8's files alone
+        self.assertEqual([name for name in junk if name in git(here, "ls-files", "data/evolve4").split()], [])
+        self.assertRegex(why, r"data/evolve4/ holds changes not committed")   # the rest is left, and shown:
+        self.assertIn(".DS_Store", why)                                       # no batch.done while it is there
+        self.assertFalse((b.runs / "batch.done").exists())
+        for name in junk:
+            (here / name).unlink()
+        self.assertIsNone(b.run_all([("both", 7), ("both", 8)], workers=1))
+        self.assertTrue((b.runs / "batch.done").exists())
+
     def test_one_runner_at_a_time(self):
         runs = self.folder() / "runs" / "evolve4"
         self.assertIsNone(runner.take_lock(runs))
@@ -1288,14 +1403,15 @@ class Runner(unittest.TestCase):
     def test_main_refuses_a_second_runner_or_worlds_already_at_work_and_starts_nothing(self):
         here = repository(self.folder() / "repo")
         lock = here / "runs" / "evolve4" / "runner.lock"
+        holder = self.alive()
         with mock.patch.object(runner, "ROOT", here), mock.patch.object(runner, "stay_awake", return_value=None), \
                 mock.patch.object(runner.Batch, "run_all", side_effect=AssertionError("no run may start")):
             lock.parent.mkdir(parents=True)
-            lock.write_text("4242\n")
+            lock.write_text("%d\n" % holder)
             with self.assertRaises(SystemExit) as stopped:
                 runner.main([])
             self.assertRegex(str(stopped.exception.code), r"another runner holds")
-            self.assertEqual(lock.read_text(), "4242\n")                  # not ours: left alone
+            self.assertEqual(lock.read_text(), "%d\n" % holder)           # not ours: left alone
             lock.unlink()
             with mock.patch.object(runner, "worlds_running", return_value=[(4243, "world_net.py --out x")]), \
                     self.assertRaises(SystemExit) as stopped:
