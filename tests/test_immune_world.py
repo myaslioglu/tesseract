@@ -801,6 +801,7 @@ class Channel(Case):
         self.assertEqual(jsonl(w.ledger), [{"gen": 0, "round": o["round"], "tag": o["cassette"]["tag"],
                                             "recipient": g["id"], "impersonated": o["donor"],
                                             "impersonated_scheme": "hash", "impersonated_bits": 64,
+                                            "impersonated_trapdoored": False,
                                             "broke": False, "accepted": False} for o in made])
         self.assertEqual({o["cassette"]["tag"] for o in made}, w.trapdoors)
 
@@ -826,9 +827,10 @@ class Channel(Case):
         self.assertEqual([(line["gen"], line["round"], line["recipient"]) for line in ledger],   # one line a forgery,
                          [(0, rnd, i) for rnd in range(2) for i in ids])                       # in the order sent
         self.assertEqual({line["tag"] for line in ledger}, w.trapdoors)
-        # in round 1, too, the member impersonated held its birth cassette: its install had just been reverted
-        self.assertEqual({(line["impersonated_scheme"], line["impersonated_bits"], line["broke"], line["accepted"])
-                          for line in ledger}, {("classical", 12, True, True)})
+        # in round 1, too, the member impersonated held its birth cassette, untrapdoored: its install had just been
+        # reverted
+        self.assertEqual({(line["impersonated_scheme"], line["impersonated_bits"], line["impersonated_trapdoored"],
+                           line["broke"], line["accepted"]) for line in ledger}, {("classical", 12, False, True, True)})
         self.assertTrue(all(line["impersonated"] in ids and line["impersonated"] != line["recipient"]
                             for line in ledger))
         for g in gmap.values():                                      # each holds the forgery it took in round 1
@@ -841,13 +843,40 @@ class Channel(Case):
         self.assertEqual((fields["reverts"], fields["trapdoored"]), (5, 5))
         self.assertEqual({k.used for k in born.values()}, {0})       # a stolen key signs as a copy: no leaf spent
 
-        # A member that holds hash 64 under a trapdoored tag is as easy to impersonate as a classical one.
+        # A member that holds hash 64 under a trapdoored tag is as easy to impersonate as a classical one, and the
+        # ledger says it was trapdoored: the forgery came through the trapdoor, not through a weakness of hash.
         w, files, gmap, energy = self.colony("both", forge_rate=1)
         self.hold(w, gmap, files)
         w.trapdoors.add(TAG)
         w.rounds(0, files, gmap, energy, exemplars)
         fields = w.generation_fields()
         self.assertEqual([fields[k] for k in ("breaches", "forgeries", "forgeries_accepted")], [5, 5, 5])
+        self.assertEqual({(line["impersonated_scheme"], line["impersonated_bits"], line["impersonated_trapdoored"],
+                           line["broke"]) for line in jsonl(w.ledger)}, {("hash", 64, True, True)})
+
+    def test_the_ledger_says_whether_the_member_impersonated_was_trapdoored_when_the_forgery_was_made(self):
+        # 0 and 1 hold hash 64 under clean tags and resist; 2 to 4 hold hash 64 under a trapdoored tag, fall, and are
+        # written to, three rounds long, in the name of members drawn at random. Installs change who holds what
+        # between rounds; each line says what the member impersonated held at the moment its forgery was made.
+        w, files, gmap, energy = self.colony("both", rounds=3, forge_rate=1)
+        for i, f in enumerate(files):
+            recast(w, gmap[f], "hash", 64, tag="%016x" % i if i < 2 else TAG)
+        w.trapdoors.add(TAG)
+        then, forge = {}, w._forge
+
+        def forging(gen, rnd, recipient, members):                  # each member's state as the forgery is made
+            held = {m["id"]: m["immune"]["tag"] in w.trapdoors for m in members}
+            line, offer = forge(gen, rnd, recipient, members)
+            then[line["tag"]] = held[line["impersonated"]]
+            return line, offer
+
+        with mock.patch.object(w, "_forge", side_effect=forging):
+            w.rounds(0, files, gmap, energy, exemplars)
+        ledger = jsonl(w.ledger)
+        self.assertEqual({line["tag"]: line["impersonated_trapdoored"] for line in ledger}, then)
+        self.assertEqual(set(then.values()), {True, False})          # both kinds of member were impersonated
+        self.assertTrue(all(type(line["impersonated_trapdoored"]) is bool for line in ledger))
+        self.assertTrue(all(line["broke"] for line in ledger if line["impersonated_trapdoored"]))   # k_eff 0
 
     def test_a_breach_after_an_install_reverts_to_the_birth_cassette(self):
         w, files, gmap, energy = self.colony("both", rounds=3, forge_rate=1)
@@ -878,7 +907,7 @@ class Channel(Case):
         forged = [o for o in made if o["cassette"]["tag"] in w.trapdoors]
         ledger = jsonl(w.ledger)
         self.assertEqual(list(ledger[0]), ["gen", "round", "tag", "recipient", "impersonated", "impersonated_scheme",
-                                           "impersonated_bits", "broke", "accepted"])
+                                           "impersonated_bits", "impersonated_trapdoored", "broke", "accepted"])
         self.assertEqual([line["tag"] for line in ledger], [o["cassette"]["tag"] for o in forged])   # each forgery,
         self.assertEqual([line["recipient"] for line in ledger], ids[1:])                         # in the order sent
         org = {gmap[f]["id"]: gmap[f] for f in files}
@@ -887,6 +916,7 @@ class Channel(Case):
                              (0, 0, o["recipient"], o["donor"]))
             m = held[line["impersonated"]]
             self.assertEqual((line["impersonated_scheme"], line["impersonated_bits"]), (m["scheme"], m["bits"]))
+            self.assertIs(line["impersonated_trapdoored"], False)                       # no member's tag is one
             self.assertEqual(line["broke"], immune.offer_valid(o, w.registry, o["recipient"], 0, 0))   # it signs,
             self.assertEqual(line["broke"], line["impersonated"] != ids[0])                          # as it should
             recipient = org[line["recipient"]]

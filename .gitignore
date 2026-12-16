@@ -19,4 +19,5 @@ runs/
 !tests/golden/*.jsonl
 data/single_brain/*.part
 data/ranking/*.part
+data/evolve4/*.part
 !tests/portable/**/*.jsonl

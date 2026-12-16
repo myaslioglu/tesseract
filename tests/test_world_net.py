@@ -36,7 +36,7 @@ ORGANISM_FIELDS = {"imm_scheme", "imm_bits", "imm_tag", "imm_trapdoor", "attacke
                    "offered", "received", "installed", "forged_in", "forged_installed", "imm_cost", "imm_loss"}
 # a line of the trapdoor ledger: one forged offer, once its delivery is settled
 LEDGER_FIELDS = ["gen", "round", "tag", "recipient", "impersonated", "impersonated_scheme", "impersonated_bits",
-                 "broke", "accepted"]
+                 "impersonated_trapdoored", "broke", "accepted"]
 
 
 def founder(vocab=pill.VOCAB, seqlen=pill.SEQLEN):
