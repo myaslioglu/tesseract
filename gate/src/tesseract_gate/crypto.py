@@ -6,12 +6,18 @@ while either family holds, so both halves must verify (§6.4). Every verifier re
 
 from __future__ import annotations
 
+import os
+import unicodedata
 from dataclasses import dataclass
 from functools import cached_property
 
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
-from .schema import MLDSA_PUB_BYTES, SUITES, ParseError, b64d, b64e, canonical, sha256_hex, signed_bytes
+from .schema import (MLDSA_PUB_BYTES, SUITES, ParseError, b64d, b64e, canonical, parse_strict, sha256_hex,
+                     signed_bytes, validate)
 
 try:  # cryptography >= 47 ships ML-DSA; without it the gate refuses to start (selfcheck)
     from cryptography.hazmat.primitives.asymmetric import mldsa as _mldsa
@@ -146,3 +152,133 @@ def verify_object(pub: PublicKey, obj: object) -> bool:
         return verify(pub, signed_bytes(obj), obj.get("sig"))
     except Exception:
         return False
+
+
+# --- keys at rest (spec §6.5) -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class KdfParams:
+    t: int
+    m_kib: int
+    p: int
+
+
+KDF_PROFILES = {"root": KdfParams(4, 1048576, 4), "sign": KdfParams(3, 262144, 4)}
+KDF_FLOOR = KdfParams(3, 65536, 1)
+MARKERS = {"root": "TESSERACT-GATE-KEY-ROOT", "sign": "TESSERACT-GATE-KEY-SIGN",
+           "service": "TESSERACT-GATE-KEY-SERVICE"}
+
+
+class KeyFileError(Exception):
+    """A key file that cannot be used: malformed, tampered with, or not the key it claims to be."""
+
+
+class WrongPassphrase(KeyFileError):
+    """The passphrase does not open this key file (or the file's header was changed)."""
+
+
+class WeakKdf(KeyFileError):
+    """The file's Argon2id parameters are below the floor; refused before anything is derived."""
+
+
+def passphrase_ok(passphrase: str) -> bool:
+    """A new passphrase needs at least 20 characters, or at least 6 whitespace-separated words."""
+    text = unicodedata.normalize("NFC", passphrase)
+    return len(text) >= 20 or len(text.split()) >= 6
+
+
+def _passphrase_bytes(passphrase: str) -> bytes:
+    return unicodedata.normalize("NFC", passphrase).encode("utf-8")
+
+
+def derive(passphrase: bytes, salt: bytes, params: KdfParams) -> bytes:
+    """Argon2id, version 19, 32-byte output."""
+    return hash_secret_raw(secret=passphrase, salt=salt, time_cost=params.t, memory_cost=params.m_kib,
+                           parallelism=params.p, hash_len=32, type=Type.ID, version=19)
+
+
+def aead_seal(key: bytes, nonce: bytes, aad: bytes, plaintext: bytes) -> bytes:
+    return ChaCha20Poly1305(key).encrypt(nonce, plaintext, aad)
+
+
+def aead_open(key: bytes, nonce: bytes, aad: bytes, ciphertext: bytes) -> bytes:
+    return ChaCha20Poly1305(key).decrypt(nonce, ciphertext, aad)
+
+
+def _seeds_json(key: PrivateKey) -> dict:
+    ed_seed, mldsa_seed = key.seeds()
+    return {"ed25519": b64e(ed_seed), "mldsa": b64e(mldsa_seed)}
+
+
+def wrap_key(key: PrivateKey, role: str, passphrase: str) -> dict:
+    """Encrypt a root or sign key under a passphrase; the whole header is the AEAD's associated data."""
+    if role not in ("root", "sign"):
+        raise ValueError(f"only root and sign keys are wrapped, not {role!r}")
+    if not passphrase_ok(passphrase):
+        raise ValueError("a new passphrase needs 20 characters or 6 words")
+    params = KDF_PROFILES[role]
+    salt, nonce = os.urandom(16), os.urandom(12)
+    header = {"v": 1, "type": "wrapped_key", "marker": MARKERS[role], "kid": key.public.kid, "suite": key.suite,
+              "role": role,
+              "kdf": {"alg": "argon2id", "version": 19, "salt": b64e(salt), "t": params.t, "m_kib": params.m_kib,
+                      "p": params.p},
+              "aead": {"alg": "chacha20poly1305", "nonce": b64e(nonce)}}
+    secret = derive(_passphrase_bytes(passphrase), salt, params)
+    ct = aead_seal(secret, nonce, canonical(header), canonical(_seeds_json(key)))
+    return {**header, "ct": b64e(ct)}
+
+
+def _key_from_seeds(suite: str, seeds: object, kid: str) -> PrivateKey:
+    if not isinstance(seeds, dict) or set(seeds) != {"ed25519", "mldsa"}:
+        raise KeyFileError("the key file does not hold two seeds")
+    try:
+        key = PrivateKey.from_seeds(suite, b64d(seeds["ed25519"], length=32), b64d(seeds["mldsa"], length=32))
+    except (ParseError, ValueError) as exc:
+        raise KeyFileError(f"bad seeds: {exc}") from None
+    if key.public.kid != kid:
+        raise KeyFileError("the key does not match the kid its file names")
+    return key
+
+
+def unwrap_key(wrapped: object, passphrase: str) -> PrivateKey:
+    """Open a wrapped key: schema, marker, KDF floor (before deriving), AEAD, then the kid."""
+    try:
+        validate(wrapped, "wrapped_key")
+    except ParseError as exc:
+        raise KeyFileError(f"not a wrapped key: {exc}") from None
+    role = wrapped["role"]
+    if wrapped["marker"] != MARKERS[role]:
+        raise KeyFileError("the marker does not match the role")
+    kdf = wrapped["kdf"]
+    floor = KDF_FLOOR
+    if kdf["t"] < floor.t or kdf["m_kib"] < floor.m_kib or kdf["p"] < floor.p:
+        raise WeakKdf("the key file's Argon2id parameters are below the floor")
+    params = KdfParams(kdf["t"], kdf["m_kib"], kdf["p"])
+    secret = derive(_passphrase_bytes(passphrase), b64d(kdf["salt"]), params)
+    header = {k: v for k, v in wrapped.items() if k != "ct"}
+    try:
+        plain = aead_open(secret, b64d(wrapped["aead"]["nonce"]), canonical(header), b64d(wrapped["ct"]))
+    except InvalidTag:
+        raise WrongPassphrase("wrong passphrase, or the key file was changed") from None
+    try:
+        seeds = parse_strict(plain)
+    except ParseError as exc:
+        raise KeyFileError(f"bad key payload: {exc}") from None
+    return _key_from_seeds(wrapped["suite"], seeds, wrapped["kid"])
+
+
+def service_key_json(key: PrivateKey) -> dict:
+    """The service key is kept in a 0600 file without a passphrase (spec §6.5)."""
+    return {"v": 1, "type": "service_key", "marker": MARKERS["service"], "kid": key.public.kid, "suite": key.suite,
+            "role": "service", "seed": _seeds_json(key)}
+
+
+def load_service_key(obj: object) -> PrivateKey:
+    try:
+        validate(obj, "service_key")
+    except ParseError as exc:
+        raise KeyFileError(f"not a service key: {exc}") from None
+    if obj["marker"] != MARKERS["service"]:
+        raise KeyFileError("the marker does not match the role")
+    return _key_from_seeds(obj["suite"], obj["seed"], obj["kid"])

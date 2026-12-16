@@ -64,3 +64,13 @@ def valid_override() -> dict:
 def valid_local_release() -> dict:
     return {"v": 1, "type": "local_release", "sha256": "c" * 64, "created_at": 1, "issuer": "a" * 64,
             "sig": _sig()}
+
+
+@pytest.fixture
+def fast_kdf(monkeypatch):
+    """Light Argon2 parameters for tests only (spec §14): profiles and floor both lowered, never via config."""
+    from tesseract_gate import crypto
+    light = crypto.KdfParams(1, 8, 1)
+    monkeypatch.setattr(crypto, "KDF_PROFILES", {"root": light, "sign": light})
+    monkeypatch.setattr(crypto, "KDF_FLOOR", light)
+    return light
