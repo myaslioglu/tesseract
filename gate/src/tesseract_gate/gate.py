@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import alerts, prompts, selfcheck
-from .advisory import Effective, fold, trust_statements, verify_chains
+from .advisory import Chain, Effective, fold, follow_rotations, trust_statements, verify_chains
 from .checks import Finding
 from .checks.documents import builtin_findings, is_known_document, threat_findings
 from .checks.secrets import scan_path
@@ -61,11 +61,20 @@ def _local_objects(home: Home, type_name: str, sub: str, field: str, sign_pub) -
 
 def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
     """Recompute the whole trust state from signed objects (spec §11: editing a cache changes nothing)."""
-    pin, _ = read_pin(home.pin_file)
-    roots = {pin.kid: pin}
+    pin, pin_obj = read_pin(home.pin_file)
+    anchors = []
+    for old_kid in pin_obj["previous"]:
+        old_pin = home.trust / "old_roots" / f"{old_kid}.json"
+        if old_pin.exists():
+            anchors.append(read_pin(old_pin)[0])
+    anchors.append(pin)
     objects = read_objects(home.feed) if home.feed.is_dir() else FeedObjects()
+    order, root_chains, rotated = follow_rotations(anchors, objects.advisories)
+    current_root = order[-1]
+    roots = {r.kid: r for r in order}                  # every root, oldest first
+    cert_roots = {current_root.kid: current_root}      # only the newest root's certificates count
     cert_objects = _json_files(home.certs) + list(objects.certs)
-    prelim = build_trust(roots, cert_objects, {}, {})
+    prelim = build_trust(cert_roots, cert_objects, {}, {})
 
     def keys(kid: str):
         if kid in roots:
@@ -73,12 +82,17 @@ def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
         cert = prelim.key(kid)
         return cert.pub if cert else None
 
-    chains = verify_chains(objects.advisories, keys)
-    revoked, retirements = trust_statements(chains, roots)
+    chains = verify_chains({k: v for k, v in objects.advisories.items() if k not in roots}, keys)
+    chains.update(root_chains)
+    cut = {kid: (Chain(kid, tuple(a for a in c.advisories if a.seq <= rotated[kid]), c.stopped)
+                 if kid in rotated else c) for kid, c in chains.items()}
+    revoked, retirements = trust_statements(cut, roots)
     retired = {kid: Retirement(through, retire_list_from_bytes(objects.retire_lists.get(kid, b""), digest)
                                if digest else None)
                for kid, (through, digest) in retirements.items()}
-    trust = build_trust(roots, cert_objects, revoked, retired)
+    trust = build_trust(cert_roots, cert_objects, revoked, retired)
+    trust.roots = roots
+    trust.rotated = rotated
     effective = fold(chains, trust, now)
     policy, warnings = apply_local(effective.policy, config.local_policy)
     min_suite = SUITES[max(SUITES.index(effective.min_suite), SUITES.index(policy.min_suite))]
@@ -99,7 +113,34 @@ def load_state(home: Home, config: Config, now: int) -> tuple[State, dict]:
                   overrides=_local_objects(home, "override", "overrides", "keyed_hash", sign_pub),
                   feed_stale=feed_stale)
     return state, {"chains": chains, "objects": objects, "warnings": warnings, "feed_present": feed_present,
-                   "feed_age_days": (age // DAY) if age is not None else None}
+                   "feed_age_days": (age // DAY) if age is not None else None,
+                   "pin_update": order if current_root.kid != pin.kid else None}
+
+
+def apply_pin_update(home: Home, order: list, now: int) -> str:
+    """After a pull showed a valid root rotation: keep the old pins, pin the newest root, log root_rotated."""
+    from .keys import pin_object
+    from .schema import canonical
+    old_dir = home.trust / "old_roots"
+    old_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for pub in order[:-1]:
+        path = old_dir / f"{pub.kid}.json"
+        if not path.exists():
+            path.write_bytes(canonical(pin_object(pub)))
+            os.chmod(path, 0o600)
+    newest = order[-1]
+    tmp = home.pin_file.with_name("root.json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, canonical(pin_object(newest, [p.kid for p in order[:-1]])))
+    finally:
+        os.close(fd)
+    os.replace(tmp, home.pin_file)
+    service = home.keys / SERVICE_FILE
+    if service.exists():
+        Log(home.log_dir, kid_in_file(service)).append(now, "root_rotated", actor="gate",
+                                                      detail={"root": newest.kid, "previous": order[-2].kid})
+    return newest.kid
 
 
 def _newest_signed(objects: FeedObjects, trust: TrustState, effective: Effective, now: int) -> int | None:
@@ -111,8 +152,9 @@ def _newest_signed(objects: FeedObjects, trust: TrustState, effective: Effective
             if cert is not None and isinstance(m, dict) and verify_object(cert.pub, m) \
                     and isinstance(m.get("issued_at"), int):
                 times.append(m["issued_at"])
+    newest_root = list(trust.roots.items())[-1:] if trust.roots else []
     for c in objects.certs:
-        parsed = cert_from_object(c, trust.roots)
+        parsed = cert_from_object(c, dict(newest_root))
         if parsed is not None:
             times.append(parsed.not_before)
     times = [t for t in times if t <= now + CLOCK_SKEW]

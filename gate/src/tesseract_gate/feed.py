@@ -106,11 +106,11 @@ class Feed:
         self.git("commit", "-q", "-m", message)
         return True
 
-    def _chains(self) -> tuple[dict, object]:
+    def _chains(self) -> tuple[dict, object, dict]:
         from .gate import load_state
         config, _ = self.home.load_config()
         state, extra = load_state(self.home, config, clock.now())
-        return extra["chains"], state.effective
+        return extra["chains"], state.effective, extra
 
     def _refuse(self, problems: list[str], reset_to: str | None) -> PullResult:
         if reset_to:
@@ -145,7 +145,7 @@ class Feed:
                         return self._refuse(["git:rebase"], before)
         except FeedError as exc:
             return self._refuse([f"git:{exc}"], before)
-        chains, effective = self._chains()
+        chains, effective, extra = self._chains()
         problems = []
         for issuer, (length, tip) in sorted(remembered(self.home).items()):
             chain = chains.get(issuer)
@@ -161,6 +161,9 @@ class Feed:
         if remote_head:
             _write(self.home.trust / "feed_head", remote_head.encode())
         self._alert_ignored(effective)
+        if extra.get("pin_update"):
+            from .gate import apply_pin_update
+            apply_pin_update(self.home, extra["pin_update"], clock.now())
         return PullResult(True, ())
 
     def _alert_ignored(self, effective) -> None:

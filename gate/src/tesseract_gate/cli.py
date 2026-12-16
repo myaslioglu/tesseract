@@ -76,6 +76,19 @@ def _read_certs(path: Path) -> list:
 
 
 def cmd_enroll(args, home: Home) -> int:
+    if args.reroot:
+        from . import rootcmds
+        from .keys import read_pin
+        if not args.root_pub:
+            raise UsageError("re-rooting needs --root-pub FILE with the new root's public key")
+        need_terminal()
+        pub = read_pin(Path(args.root_pub).expanduser())[0]
+        print(f"New root fingerprint: {enroll.grouped(pub.kid)}")
+        typed = prompts.ask("Type the first 16 characters of the new root's fingerprint to confirm: ")
+        rootcmds.reroot(home, Path(args.root_pub).expanduser(), typed, now=clock.now(),
+                        request_out=Path(args.request_out) if args.request_out else None)
+        print("Re-rooted. Have the new root certify this machine, then: gate enroll --install CERTS")
+        return EXIT_OK
     if args.install:
         enroll.install_certs(home, _read_certs(Path(args.install)), clock.now())
         print("Certificates installed.")
@@ -123,6 +136,10 @@ def cmd_enroll(args, home: Home) -> int:
 
 
 def cmd_root_certify(args, home: Home) -> int:
+    if args.renew is not None or args.all:
+        return cmd_root_renew(args, home)
+    if not args.request or not args.out:
+        raise UsageError("root certify needs REQUEST and --out CERTS (or --renew KID... / --all)")
     try:
         request = parse_strict(Path(args.request).read_bytes())
     except (OSError, ParseError) as exc:
@@ -387,6 +404,110 @@ def cmd_advise(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- root statements ---------------------------------------------------------------------------------------------
+
+
+def _pull_first(home: Home) -> None:
+    config, _ = home.load_config()
+    if config.feed_remote:
+        from .feed import Feed
+        result = Feed(home, config.feed_remote).pull()
+        if not result.ok:
+            raise UsageError("pull refused, nothing signed: " + ", ".join(result.problems))
+
+
+def _root_args(args, gate) -> tuple[str, dict]:
+    from . import rootcmds
+    from .schema import validate_args
+    value = args.value
+    needs_value = {"block", "name", "glob", "literal", "min-suite", "revoke-key", "set-policy", "revoke-release"}
+    if args.action in needs_value and not value:
+        raise UsageError(f"root advise {args.action} needs a value")
+    if args.action == "block":
+        action, adv = "block_hash", {"sha256": value.lower(), "evidence": "manual", "claimed": None}
+    elif args.action in ("name", "glob"):
+        action, adv = "quarantine_name", {args.action: value}
+    elif args.action == "literal":
+        action, adv = "quarantine_literal", {"hex": value.lower()}
+    elif args.action == "min-suite":
+        action, adv = "raise_min_suite", {"suite": value}
+    elif args.action == "revoke-key":
+        proposed = rootcmds.propose_through_seq(gate, value)
+        print(f"chain of {value[:16]}: {proposed} advisories")
+        print(f"proposed through_seq: {proposed}")
+        if args.through_seq is not None:
+            through = args.through_seq
+        else:
+            typed = prompts.ask(f"through_seq [{proposed}] (lower it to cut off what a thief published): ").strip()
+            try:
+                through = proposed if typed == "" else int(typed)
+            except ValueError:
+                raise UsageError("through_seq is a number") from None
+        if not 0 <= through <= proposed:
+            raise UsageError(f"through_seq must be between 0 and {proposed}")
+        action, adv = "revoke_key", {"kid": value, "through_seq": through}
+    elif args.action == "cancel":
+        if args.ids:
+            action, adv = "cancel", {"ids": list(args.ids)}
+        elif args.issuer and args.through_seq is not None:
+            action, adv = "cancel", {"issuer": args.issuer, "through_seq": args.through_seq}
+        else:
+            raise UsageError("cancel needs --ids ID... or --issuer KID --through-seq N")
+    elif args.action == "set-policy":
+        try:
+            policy = parse_strict(Path(value).expanduser().read_bytes())
+        except (OSError, ParseError) as exc:
+            raise UsageError(f"cannot read {value}: {exc}") from None
+        action, adv = "set_policy", {"policy": policy}
+    else:
+        action, adv = "revoke_release", {"version": value}
+    try:
+        validate_args(action, adv)
+    except ParseError as exc:
+        raise UsageError(f"not a valid {action}: {exc}") from None
+    return action, adv
+
+
+def cmd_root_advise(args, home: Home) -> int:
+    from . import rootcmds
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    action, adv = _root_args(args, gate)
+    adv_id = rootcmds.root_advise(gate, Path(args.root_dir).expanduser(), action, adv,
+                                  expires_days=args.expires_days)
+    print(f"the root signed {action} {adv_id[:16]}")
+    return EXIT_OK
+
+
+def cmd_root_renew(args, home: Home) -> int:
+    from . import rootcmds
+    if not args.all and not args.renew:
+        raise UsageError("name the keys to renew with --renew KID..., or use --all")
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    certs = rootcmds.renew_certs(gate, Path(args.root_dir).expanduser(), None if args.all else list(args.renew))
+    rootcmds.publish(gate, "tesseract-gate: the root renews certificates")
+    print(f"renewed {len(certs)} certificate(s)")
+    return EXIT_OK
+
+
+def cmd_root_rotate(args, home: Home) -> int:
+    from . import rootcmds
+    new_dir = Path(args.new_root_dir).expanduser()
+    _check_device(new_dir, home, args.force)
+    _pull_first(home)
+    gate = _open(home)
+    need_terminal()
+    old = rootcmds.open_root(gate, Path(args.root_dir).expanduser())
+    passphrase = new_passphrase("New root passphrase: ")
+    kid = rootcmds.rotate(gate, Path(args.root_dir).expanduser(), new_dir, passphrase, old_key=old)
+    print(f"Root rotated. New root fingerprint: {enroll.grouped(kid)}")
+    print("Write it down, and make a new backup: gate root backup --root-dir NEWDIR --to SECOND-DEVICE")
+    return EXIT_OK
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -407,16 +528,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--root-pub")
     p.add_argument("--request-out")
     p.add_argument("--install", metavar="CERTS")
+    p.add_argument("--reroot", action="store_true", help="pin a new root by hand after the old one was lost")
     p.add_argument("--force", action="store_true")
     p.set_defaults(handler=cmd_enroll)
 
     root = sub.add_parser("root", help="commands that open the root key")
     root_sub = root.add_subparsers(dest="root_command", required=True)
-    p = root_sub.add_parser("certify", help="certify a machine's request")
-    p.add_argument("request")
+    p = root_sub.add_parser("certify", help="certify a machine's request, or renew certificates")
+    p.add_argument("request", nargs="?")
     p.add_argument("--root-dir", required=True)
-    p.add_argument("--out", required=True)
+    p.add_argument("--out")
+    p.add_argument("--renew", nargs="*", metavar="KID")
+    p.add_argument("--all", action="store_true", help="renew every live or lapsed key")
     p.set_defaults(handler=cmd_root_certify)
+    p = root_sub.add_parser("advise", help="sign a root advisory")
+    p.add_argument("action", choices=("block", "name", "glob", "literal", "min-suite", "revoke-key", "cancel",
+                                      "set-policy", "revoke-release"))
+    p.add_argument("value", nargs="?")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--expires-days", type=int)
+    p.add_argument("--through-seq", type=int)
+    p.add_argument("--ids", nargs="+")
+    p.add_argument("--issuer")
+    p.set_defaults(handler=cmd_root_advise)
+    p = root_sub.add_parser("rotate", help="move to a new root: the old one signs, the new one renews")
+    p.add_argument("--root-dir", required=True)
+    p.add_argument("--new-root-dir", required=True)
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(handler=cmd_root_rotate)
     p = root_sub.add_parser("backup", help="copy the root onto a second device")
     p.add_argument("--root-dir", required=True)
     p.add_argument("--to", required=True)

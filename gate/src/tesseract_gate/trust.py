@@ -68,6 +68,7 @@ class TrustState:
     certs: dict[str, list[Cert]]
     revoked: dict[str, int]
     retired: dict[str, Retirement]
+    rotated: dict[str, int] = field(default_factory=dict)    # old root kid -> seq of its rotate_root
 
     def standing(self, kid: str, now: int) -> str:
         if kid in self.revoked:

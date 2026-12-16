@@ -11,9 +11,9 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Callable, Mapping
 
-from .crypto import PrivateKey, PublicKey, sign_object, suite_rank, verify_object
+from .crypto import PrivateKey, PublicKey, sign_object, suite_rank, verify, verify_object
 from .policy import CLOCK_SKEW, DEFAULT_POLICY, Policy, policy_from_dict
-from .schema import SUITES, ParseError, object_id, validate, validate_args
+from .schema import PREFIX, SUITES, ParseError, canonical, object_id, validate, validate_args
 from .trust import TrustState
 
 DAY = 86_400
@@ -116,6 +116,48 @@ def verify_chains(objects: Mapping[str, Mapping[int, object]],
     return chains
 
 
+def rotation_message(old_kid: str, suite: str, pub: dict) -> bytes:
+    """What the new root signs inside rotate_root (spec §6.5)."""
+    return PREFIX + b"rotate_root\n" + canonical({"old": old_kid, "suite": suite, "pub": pub})
+
+
+def follow_rotations(anchors: list[PublicKey], objects: Mapping[str, Mapping[int, object]]
+                     ) -> tuple[list[PublicKey], dict[str, Chain], dict[str, int]]:
+    """Follow valid rotate_root statements from the oldest anchor: (roots oldest first, their chains, rotated).
+
+    Each root's chain is verified with that root's own key. If the pinned root (the last anchor) is not on the
+    path, only the pin is trusted (a person re-rooted by hand).
+    """
+    order = [anchors[0]]
+    chains: dict[str, Chain] = {}
+    rotated: dict[str, int] = {}
+    current = anchors[0]
+    while True:
+        kid = current.kid
+        chain = verify_chains({kid: objects.get(kid, {})}, lambda k, pub=current: pub if k == pub.kid else None)[kid]
+        chains[kid] = chain
+        successor = None
+        for a in chain.advisories:
+            if a.action != "rotate_root" or a.expires_at is not None:
+                continue
+            try:
+                new_pub = PublicKey.from_json(a.args["suite"], a.args["pub"])
+            except ParseError:
+                continue
+            if new_pub.suite != SUITES[-1] or any(r.kid == new_pub.kid for r in order):
+                continue
+            if verify(new_pub, rotation_message(kid, a.args["suite"], a.args["pub"]), a.args["new_sig"]):
+                successor, rotated[kid] = new_pub, a.seq
+                break
+        if successor is None:
+            break
+        order.append(successor)
+        current = successor
+    if len(anchors) > 1 and anchors[-1].kid not in {r.kid for r in order}:
+        return follow_rotations([anchors[-1]], objects)
+    return order, chains, rotated
+
+
 def trust_statements(chains: Mapping[str, Chain],
                      roots: Mapping[str, PublicKey]) -> tuple[dict[str, int], dict[str, tuple[int, str | None]]]:
     """Revocations {kid: through_seq} and retirements {kid: (through_seq, list_sha256)}; lowest through_seq wins."""
@@ -203,9 +245,13 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
     # Pass 1a: the root's cancellations. A cancel is permanent and cannot itself be cancelled.
     cancel_ids: set[str] = set()
     cancel_through: dict[str, int] = {}
+    def after_rotation(a: Advisory) -> bool:
+        return a.issuer in trust.rotated and a.seq > trust.rotated[a.issuer]
+
     for issuer in root_issuers:
         for a in chains[issuer].advisories:
-            if a.action != "cancel" or bounds_problem(a, "root", trust, now, DEFAULT_POLICY) or expired(a):
+            if a.action != "cancel" or after_rotation(a) or bounds_problem(a, "root", trust, now, DEFAULT_POLICY) \
+                    or expired(a):
                 continue
             if "ids" in a.args:
                 cancel_ids.update(a.args["ids"])
@@ -222,7 +268,8 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
     revoked_versions: set[str] = set()
     for issuer in root_issuers:
         for a in chains[issuer].advisories:
-            if bounds_problem(a, "root", trust, now, DEFAULT_POLICY) or expired(a) or cancelled(a):
+            if after_rotation(a) or bounds_problem(a, "root", trust, now, DEFAULT_POLICY) or expired(a) \
+                    or cancelled(a):
                 continue
             if a.action == "set_policy":
                 try:
@@ -260,6 +307,9 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
                 continue
             if stop is not None and a.seq > stop:
                 ignored.append((a.id, "past_through_seq"))
+                continue
+            if role == "root" and after_rotation(a):
+                ignored.append((a.id, "after_rotation"))
                 continue
             problem = bounds_problem(a, role, trust, now, policy)
             if problem:
