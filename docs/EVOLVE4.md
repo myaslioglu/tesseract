@@ -252,7 +252,7 @@ Defined here so that nothing is chosen after the data.
 - **The cassettes** by arm and generation: `mean_bits`, the share of `hash`
   in `scheme_hist`, the share trapdoored (`trapdoored / pop`); and the breach
   rate of each generation (the mean over seeds of `breaches / attacks`, an
-  extinct seed counting 1).
+  extinct seed counting 1, and a seed whose record has no attack left out).
 - **Protected at the end. [plan]** The share of a run's organisms of
   generation 29 that hold the careful defender's cassette: `hash`, not
   trapdoored, at 44 bits or more; 0 for an extinct run. Its mean by arm, and
@@ -302,8 +302,10 @@ they make of these figures. No seeds will be added to a test after the fact.
 ## The pilot
 
 Made on seeds 101 to 106, outside the study's, with `docs/pilot_evolve4.py`,
-on the code of commit 37b4114 (the world's four programs have not changed
-since). Its runs are in `runs/pilot4/`, which git does not keep; this section
+on the code of commit 37b4114. Three of the world's four programs have not
+changed since; `immune_world.py` has gained the ledger field
+`impersonated_trapdoored`, which changes nothing a run does. Its runs are in
+`runs/pilot4/`, which git does not keep; this section
 carries its record. The script prints the criteria M1 to M5, a diagnostic for
 `vertical`, and a compute projection; it computes a breach rate for
 `vertical` alone.
@@ -479,11 +481,16 @@ reported as a deviation, with the reason.
 - **Errors.** Only exit statuses and the existence of files are read, and
   noted in the status file. A run that is not complete is made again from
   scratch with the same seed, three attempts in all. A run that fails three
-  times stops the study: the batch ends without its `batch.done` mark,
-  nothing is analysed, and what is done is reported as a deviation.
+  times stops the study: runs already under way finish and nothing new
+  starts, the batch ends without its `batch.done` mark, nothing is
+  analysed, and what is done is reported as a deviation.
 - **Backup.** With `--backup` each kept run is committed at once, logs only,
   the message marked `[skip ci]`; commits are pushed when fifteen minutes
   have passed since the last push, when the script starts and when it ends.
+  At the end one more commit takes whatever in `data/evolve4/` no commit
+  holds yet. `batch.done` is then also withheld when every run is kept but
+  the last push failed, or when `data/evolve4/` still holds files that are
+  not committed.
 - **Starting again.** A run whose generation log is in `data/evolve4/` is
   skipped; the others start from scratch with the same seed.
 
@@ -497,12 +504,19 @@ log of the pilot's `both` or `fixed` runs is used for that.
 
 ## The analysis script
 
-`python3 docs/make_evolve4.py` reads `data/evolve4/` and prints the
-following, in this order. Constants: G = 30, T_Q = 15, seeds 7 to 26, the
+`~/.venvs/tesseract-analysis/bin/python docs/make_evolve4.py` reads
+`data/evolve4/` and prints the following, in this order. That interpreter is
+the analysis's: Python 3.15.2, numpy 2.5.4, matplotlib 3.11.2 (Homebrew's
+`python3` has no matplotlib). Constants: G = 30, T_Q = 15, seeds 7 to 26, the
 seven arms, 100,000 splits. It imports numpy, and matplotlib only for the
-figure. `--power` prints the power figures and exits. `--try DIR` runs the
-same code on whatever runs DIR holds, skips the checks of output 0, and
-prints first that nothing below is a result.
+figure, but before it reads anything, so that without matplotlib it stops
+before any result is computed. `--power` prints the power figures and exits;
+it needs no matplotlib. `--try DIR` runs the same code on whatever runs DIR
+holds, skips the checks of output 0, and prints first that nothing below is
+a result. It refuses the study's data folder, `data/evolve4/`, by identity
+whatever its spelling, and a DIR whose figure would be the study's,
+`docs/img/evolve4.png`; it writes its figure to `DIR/evolve4.png`; and with
+arms missing, Holm's correction runs over the tests that can be made.
 
 Functions, each as defined under Outcomes and Descriptive:
 
@@ -523,17 +537,24 @@ Outputs:
 
 0. **Checks**, before anything is computed; any failure stops the script.
    All 140 runs have their five files. Each config has its arm, its seed and
-   the settings of Design (the world's line; in `immune`: attack_rate 0.9,
-   rounds 3, b0 8, double_every 3, quantum_gen 15, quantum_ramp 15,
-   forge_rate 0.9, breach_loss 0.4, breach_poison 2, upkeep 0.0494792,
-   offer_cost 1, bits_mu 0.5, scheme_mu 0.2), was made with committed code,
-   and names the same four programs as every other. A generation log that
-   ends before generation 29 ends with `born == 0`. In every generation the
-   organism records add up to the generation's: `attacked` to `attacks`,
-   `breached` to `breaches`, `imm_loss` to `sink`, `imm_cost` to `imm_costs`,
-   and outside `sham` `forged_installed` to `forgeries_accepted`; the
-   ledger's lines of a generation number its `forgeries`, and those accepted
-   its `forgeries_accepted`. Arms without a channel have no offer, install or
+   the settings of Design: the world's line (gens 30, K 12, steps 800, eras
+   [30], momentum 0.9, arch_mu 0.3, max_layers 6, rank score) and the
+   defaults it leaves as they are (control None, questions 128,
+   founder_layers 2, kin 2, foreign 0.1, net false); in `immune`:
+   attack_rate 0.9, rounds 3, b0 8, double_every 3, quantum_gen 15,
+   quantum_ramp 15, forge_rate 0.9, breach_loss 0.4, breach_poison 2, upkeep
+   0.0494792, offer_cost 1, bits_mu 0.5, scheme_mu 0.2. Each was made with
+   committed code, and names the same four programs as every other. A
+   generation log is not empty; its records run from generation 0 to its
+   last, each once and in order, without gaps or repeats; and one that ends
+   before generation 29 ends with `born == 0`. No organism record or ledger
+   line belongs to a generation without a generation record. In every
+   generation the organism records number its `pop` and add up to the
+   generation's: `attacked` to `attacks`, `breached` to `breaches`,
+   `imm_loss` to `sink`, `imm_cost` to `imm_costs`, and outside `sham`
+   `forged_installed` to `forgeries_accepted`; the ledger's lines of a
+   generation number its `forgeries`, and those accepted its
+   `forgeries_accepted`. Arms without a channel have no offer, install or
    forgery and an empty ledger, and no channel cost in any organism record;
    `peace` has no attack; every organism of `fixed` holds `hash` at 44 bits.
 1. Runs per arm, and extinct runs with the last recorded generation of each.
@@ -548,7 +569,8 @@ Outputs:
 5. **SECONDARY**: for each of the six, the two means, p and Holm's p.
 6. By arm and generation: breach rate, `mean_bits`, share of `hash`, share
    trapdoored, `pop`, each a mean over seeds with a record (the breach rate
-   over all 20, an extinct seed counting 1).
+   over all 20, an extinct seed counting 1, and a seed whose record of that
+   generation has no attack left out of that generation's mean).
 7. Forgeries from the ledger, by channel arm, before and from `T_Q`, in a
    table of impersonated scheme by `impersonated_trapdoored`: for each cell,
    forged offers, keys broken, accepted, and accepted though not broken.
@@ -563,9 +585,11 @@ Outputs:
 11. Protected at the end: mean share by arm, runs at a half or more.
 12. The world beside it: mean energy in the two halves, `mean_acc`,
     `mean_ret`, `mean_layers` at generations 0, 14 and 29, hunts.
-13. The figure `docs/img/evolve4.png`: the breach rate by generation for the
-    seven arms (mean over seeds, `T_Q` marked), and below it the share of the
-    population trapdoored in the channel arms.
+13. The figure `docs/img/evolve4.png`: the breach rate by generation, as in
+    output 6 (mean over seeds, an extinct seed counting 1, a seed without an
+    attack in that generation left out; `T_Q` marked), drawn for the six arms
+    attacked, with `peace` in the legend as "peace: no attacker"; and below
+    it the share of the population trapdoored in the channel arms.
 
 `--power`: with `rng = np.random.default_rng(0)`, for each difference d in
 0.5, 0.65, 0.8, 0.9, 1.0, 1.1: 1,000 trials, each drawing 20 values from
