@@ -429,7 +429,7 @@ How the offer step works (spec §4.4–4.5):
    - the attack is quantum with probability `quantum_share(gen)`;
    - the forger succeeds with probability `break_probability(budget, effective_bits(M's cassette, quantum, M trapdoored))`;
    - the offered cassette is hash at `required_bits(budget, gen >= quantum_gen)` with a new tag, which goes into `trapdoors` and the ledger;
-     - since the final review the ledger line is written once the offer's delivery is settled, one line per forgery: `gen`, `round`, `tag`, `recipient`, `impersonated`, `impersonated_scheme`, `impersonated_bits`, `broke` and `accepted` (spec §4.10);
+     - since the final review the ledger line is written once the offer's delivery is settled, one line per forgery: `gen`, `round`, `tag`, `recipient`, `impersonated`, `impersonated_scheme`, `impersonated_bits`, `impersonated_trapdoored` (added after the pilot: whether that member's tag was a trapdoor then), `broke` and `accepted` (spec §4.10);
    - on success it is signed with `keys[M].copy()`; on failure with a throwaway `MerkleKey(rng.bytes(32), same bits, ORG_HEIGHT)`. Either way it carries `M`'s certificate;
    - it goes into `c`'s inbox. Count `forgeries` and the recipient's `forged_in`.
 3. **Delivery.** Every offer that arrives adds 1 to the recipient's `received`. Only a competent recipient acts:

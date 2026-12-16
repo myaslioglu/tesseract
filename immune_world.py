@@ -52,8 +52,9 @@ tag it enters among the trapdoors, and its signature holds only if an attack
 on that member's cassette breaks it: then it signs with a copy of the
 member's key. Once the recipient has taken an offer or none, the runner
 writes the forgery in its ledger, a file no organism reads: to whom it went,
-whom it impersonated and with what cassette, whether that key was broken,
-and whether the forgery was accepted.
+whom it impersonated and with what cassette, whether that cassette was
+trapdoored, whether that key was broken, and whether the forgery was
+accepted.
 """
 import copy
 import json
@@ -411,15 +412,18 @@ class ImmuneWorld:
         Returns (line, offer): the offer, and its ledger line but for
         `accepted`, which its delivery settles. The line holds what the
         planned analysis reads (spec §5.3, forgeries by scheme): the
-        generation, round and tag, the recipient, the member impersonated
-        and the scheme and bits it held then, and whether its key was broken.
+        generation, round and tag, the recipient, the member impersonated,
+        the scheme and bits it held then and whether its tag was a trapdoor
+        then (a forgery in the name of a trapdoored member succeeds through
+        the trapdoor, whatever its scheme), and whether its key was broken.
         """
         p = self.params
         member = members[int(self.rng.integers(len(members)))]
         record = member["immune"]
+        trapdoored = record["tag"] in self.trapdoors        # before the lure's tag joins them
         budget = budget_bits(gen, p.b0, p.double_every)
         quantum = self.rng.random() < quantum_share(gen, p.quantum_gen, p.quantum_ramp)
-        k_eff = effective_bits(record["scheme"], record["bits"], quantum, record["tag"] in self.trapdoors)
+        k_eff = effective_bits(record["scheme"], record["bits"], quantum, trapdoored)
         broken = bool(self.rng.random() < break_probability(budget, k_eff))
         lure = cassette("hash", required_bits(budget, gen >= p.quantum_gen), self.rng.bytes(8).hex())
         self.trapdoors.add(lure["tag"])
@@ -427,7 +431,7 @@ class ImmuneWorld:
         key = key.copy() if broken else MerkleKey(self.rng.bytes(32), key.bits, ORG_HEIGHT)
         line = {"gen": int(gen), "round": int(rnd), "tag": lure["tag"], "recipient": recipient,
                 "impersonated": member["id"], "impersonated_scheme": record["scheme"],
-                "impersonated_bits": int(record["bits"]), "broke": broken}
+                "impersonated_bits": int(record["bits"]), "impersonated_trapdoored": trapdoored, "broke": broken}
         return line, make_offer(key, record["cert"], lure, recipient, gen, rnd)
 
     def _uptake(self, gen, rnd, genome, f, mail, energy):

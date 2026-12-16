@@ -353,14 +353,20 @@ The trapdoor ledger, outside the population directory, holds one JSON line
 for each forged offer, written once its delivery is settled: `gen`, `round`,
 `tag`, `recipient`, `impersonated`, `impersonated_scheme`,
 `impersonated_bits` (the impersonated member's cassette at that moment),
-`broke` (the forger broke that member's key, so the signature is valid) and
-`accepted` (installed, or paid for in `sham`). 5.3's "forgeries accepted
-before and after `T_Q` by scheme" is read from it.
+`impersonated_trapdoored` (whether that cassette's tag was a trapdoor at that
+moment: a forgery in the name of a trapdoored member succeeds through the
+trapdoor, whatever its scheme), `broke` (the forger broke that member's key,
+so the signature is valid) and `accepted` (installed, or paid for in `sham`).
+5.3's "forgeries accepted before and after `T_Q` by scheme" is read from it.
 
 (Added in building: `imm_trapdoor`, `detected`, `accepted` and `imm_costs` by
 the plan; `forged_installed`, `imm_loss`, `free_breaches` and the ledger's
 fields by the final review, so that 5.3's analysis and a breach's cost can be
-read without changing the code after pre-registration.)
+read without changing the code after pre-registration. `impersonated_trapdoored`
+was added after the pilot and before `docs/EVOLVE4.md` was committed, at the
+user's choice **[user]**; it takes no draw from the immune stream and changes
+nothing a run does, and the golden records, which do not hold the ledger, are
+unchanged.)
 
 The config file records every immune parameter; `code_version()` also records
 `immune.py`.
