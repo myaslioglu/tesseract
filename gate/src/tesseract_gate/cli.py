@@ -9,12 +9,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from . import clock, enroll, prompts
+import time
+
+from . import __version__, alerts, clock, enroll, prompts, selfcheck
 from .crypto import KeyFileError, passphrase_ok
 from .errors import OwnerNeeded, UsageError
 from .home import ConfigError, Home
-from .keys import ROOT_KEY, ROOT_PUB, read_wrapped, same_volume, write_new
-from .policy import DEFAULT_POLICY
+from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
+from .log import Log
+from .policy import DEFAULT_POLICY, policy_to_dict
 from .schema import ParseError, canonical, parse_strict
 
 EXIT_OK, EXIT_DENIED, EXIT_QUARANTINED, EXIT_OWNER_NEEDED, EXIT_UNHEALTHY, EXIT_USAGE = 0, 20, 21, 22, 23, 2
@@ -157,6 +160,44 @@ def cmd_root_check(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- status and the log -----------------------------------------------------------------------------------------
+
+
+def _date(ts: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+def cmd_status(args, home: Home) -> int:
+    from .gate import Gate
+    g = Gate.open(home, clock.now())
+    s = g.state
+    lines = ["health: healthy" if s.healthy else f"health: UNHEALTHY ({', '.join(s.health)})",
+             f"mode: {g.mode}", f"machine: {g.machine or 'not enrolled'}"]
+    for role, kid in (("sign", g.sign_kid), ("service", g.service_kid)):
+        if kid:
+            cert = s.trust.key(kid)
+            until = _date(cert.not_after) if cert else "-"
+            lines.append(f"key {role} {kid[:16]}: {s.trust.standing(kid, g.now)}, certified until {until}")
+    lines.append("policy: " + ", ".join(f"{k}={v}" for k, v in policy_to_dict(s.effective.policy).items()))
+    lines.append(f"alerts queued: {len(alerts.pending(home))}")
+    lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
+    lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
+    print("\n".join(lines))
+    return EXIT_OK if s.healthy else EXIT_UNHEALTHY
+
+
+def cmd_log_verify(args, home: Home) -> int:
+    service = home.keys / "service.key"
+    if not service.exists():
+        raise UsageError("this machine is not enrolled: there is no log")
+    ok, bad = Log(home.log_dir, kid_in_file(service)).verify()
+    if ok:
+        print("log: intact")
+        return EXIT_OK
+    print(f"log: broken at entry {bad}")
+    return EXIT_DENIED
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -195,6 +236,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = root_sub.add_parser("check", help="open a root copy and print its fingerprint")
     p.add_argument("--root-dir", required=True)
     p.set_defaults(handler=cmd_root_check)
+
+    p = sub.add_parser("status", help="health, keys, policy, alerts and quarantine")
+    p.set_defaults(handler=cmd_status)
+    log = sub.add_parser("log", help="the hash-chained log")
+    log_sub = log.add_subparsers(dest="log_command", required=True)
+    p = log_sub.add_parser("verify", help="recompute the whole chain")
+    p.set_defaults(handler=cmd_log_verify)
     return parser
 
 
@@ -205,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
     home = Home.locate()
+    if selfcheck.current_mode(home) == "dev":
+        prompts.say(f"tesseract-gate: dev mode (no release statement for {__version__})")
     try:
         return args.handler(args, home)
     except OwnerNeeded as exc:

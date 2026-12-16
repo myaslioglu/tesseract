@@ -102,3 +102,12 @@ def state(trust: TrustState, effective: Effective | None = None, **kw) -> State:
 def req(kind: str, direction: str = "in", signature: object = None, subject: str = "tool.py",
         boundary: str = "file") -> Request:
     return Request(boundary, direction, kind, subject, b"", signature)
+
+
+# --- the gate's home (Task 12) ----------------------------------------------------------------------------------
+
+
+def put_feed(home, *objs: dict) -> None:
+    from tesseract_gate.feedfiles import write_object
+    for obj in objs:
+        write_object(home.feed, obj)

@@ -1,0 +1,107 @@
+"""The feed's layout on disk (spec §7.4), read and written without git. Never overwrites a published object."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+from .schema import ParseError, canonical, is_hex64, parse_strict, sha256_hex
+from .trust import RETIRE_LIST_MAX
+
+_SEQ_FILE = re.compile(r"^[0-9]{8}\.json$")
+_TIME_FILE = re.compile(r"^[0-9]{1,20}\.json$")
+
+
+@dataclass
+class FeedObjects:
+    certs: list = field(default_factory=list)
+    advisories: dict = field(default_factory=dict)
+    retire_lists: dict = field(default_factory=dict)
+    manifests: dict = field(default_factory=dict)
+
+
+def _dirs(path: Path) -> list[Path]:
+    try:
+        return sorted(p for p in path.iterdir() if p.is_dir() and not p.is_symlink() and is_hex64(p.name))
+    except OSError:
+        return []
+
+
+def _files(path: Path, pattern: re.Pattern) -> list[Path]:
+    try:
+        return sorted(p for p in path.iterdir() if p.is_file() and not p.is_symlink() and pattern.match(p.name))
+    except OSError:
+        return []
+
+
+def _parse(path: Path) -> object:
+    try:
+        return parse_strict(path.read_bytes())
+    except (OSError, ParseError) as exc:
+        return exc if isinstance(exc, ParseError) else ParseError(str(exc))
+
+
+def read_objects(feed_dir: Path) -> FeedObjects:
+    feed_dir = Path(feed_dir)
+    out = FeedObjects()
+    for kid_dir in _dirs(feed_dir / "certs"):
+        for path in _files(kid_dir, re.compile(r"^[0-9a-f]{32}\.json$")):
+            obj = _parse(path)
+            if not isinstance(obj, ParseError):
+                out.certs.append(obj)
+    for kid_dir in _dirs(feed_dir / "advisories"):
+        slots = {int(p.name[:8]): _parse(p) for p in _files(kid_dir, _SEQ_FILE) if int(p.name[:8]) >= 1}
+        if slots:
+            out.advisories[kid_dir.name] = slots
+    retired = feed_dir / "retired"
+    for path in _files(retired, re.compile(r"^[0-9a-f]{64}\.json$")):
+        try:
+            if path.stat().st_size <= RETIRE_LIST_MAX:
+                out.retire_lists[path.name[:64]] = path.read_bytes()
+        except OSError:
+            continue
+    for kid_dir in _dirs(feed_dir / "manifests"):
+        manifests = [m for m in (_parse(p) for p in _files(kid_dir, _TIME_FILE)) if not isinstance(m, ParseError)]
+        if manifests:
+            out.manifests[kid_dir.name] = manifests
+    return out
+
+
+def object_path(feed_dir: Path, obj: dict) -> Path:
+    kind = obj.get("type")
+    if kind == "cert":
+        return Path(feed_dir) / "certs" / obj["kid"] / f"{obj['serial']}.json"
+    if kind == "advisory":
+        return Path(feed_dir) / "advisories" / obj["issuer"] / f"{obj['seq']:08d}.json"
+    if kind == "manifest":
+        return Path(feed_dir) / "manifests" / obj["issuer"] / f"{obj['issued_at']}.json"
+    raise ValueError(f"{kind!r} objects do not go in the feed")
+
+
+def _write_once(path: Path, data: bytes) -> None:
+    if path.exists():
+        if path.read_bytes() != data:
+            raise ValueError(f"{path} already holds a different object; published objects are never replaced")
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_object(feed_dir: Path, obj: dict) -> Path:
+    path = object_path(feed_dir, obj)
+    _write_once(path, canonical(obj))
+    return path
+
+
+def write_retire_list(feed_dir: Path, kid: str, ids: Iterable[str]) -> str:
+    data = canonical(sorted(set(ids)))
+    _write_once(Path(feed_dir) / "retired" / f"{kid}.json", data)
+    return sha256_hex(data)
