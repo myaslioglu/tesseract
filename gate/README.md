@@ -325,6 +325,11 @@ unhealthy gate. A gate whose version has a release statement checks its
 installed files and dependencies against it at every start; one without runs
 in `dev` mode and says so.
 
+## Open items
+
+The review of the core left ten minor findings for later; they are listed in
+[`docs/open-items.md`](docs/open-items.md).
+
 ## Development
 
 ```sh
