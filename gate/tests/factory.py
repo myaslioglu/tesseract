@@ -53,3 +53,38 @@ def bundle_sig(k: PrivateKey, files: dict, *, cert: dict | None = None, purpose:
 def trust_of(root: PrivateKey, *cert_objs: dict, revoked: dict | None = None,
              retired: dict | None = None) -> TrustState:
     return build_trust(roots(root), cert_objs, revoked or {}, retired or {})
+
+
+# --- advisories (Task 5) ----------------------------------------------------------------------------------------
+
+from tesseract_gate.advisory import Effective, fold, make_advisory, verify_chains  # noqa: E402
+from tesseract_gate.schema import object_id  # noqa: E402
+
+
+def adv(k: PrivateKey, seq: int, action: str, args: dict, *, prev: str | None = None, issued_at: int = T0,
+        expires_at: int | None = T0 + 30 * DAY, cert: dict | None = None) -> dict:
+    return make_advisory(k, seq=seq, prev=prev if prev is not None else k.public.kid, action=action, args=args,
+                         issued_at=issued_at, expires_at=expires_at, cert=cert)
+
+
+def chain_objs(k: PrivateKey, items: list, **kw) -> dict:
+    """Advisories seq 1..n, each linked to the one before."""
+    out, prev = {}, k.public.kid
+    for seq, (action, args) in enumerate(items, start=1):
+        out[seq] = adv(k, seq, action, args, prev=prev, **kw)
+        prev = object_id(out[seq])
+    return out
+
+
+def keys_of(trust: TrustState):
+    def lookup(kid: str):
+        if kid in trust.roots:
+            return trust.roots[kid]
+        c = trust.key(kid)
+        return c.pub if c else None
+    return lookup
+
+
+def fold_of(trust: TrustState, *issuer_objs, now: int = T0) -> Effective:
+    objects = {k.public.kid: objs for k, objs in issuer_objs}
+    return fold(verify_chains(objects, keys_of(trust)), trust, now)
