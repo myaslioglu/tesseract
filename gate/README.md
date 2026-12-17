@@ -14,7 +14,7 @@ what enters and leaves the machine it runs on:
   publish narrower ones by hand, and only the root can loosen anything.
 
 It grew out of Tesseract's evolve-4 immune system (see the root
-[README](../README.md), section 3.4). The design is
+[README](../README.md), section 3.5). The design is
 [`docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md`](../docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md);
 the plan it was built from is
 [`docs/superpowers/plans/2026-12-16-tesseract-gate-core.md`](../docs/superpowers/plans/2026-12-16-tesseract-gate-core.md).
