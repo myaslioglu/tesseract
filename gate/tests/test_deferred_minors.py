@@ -8,14 +8,17 @@ import json
 import os
 import signal
 import stat
+import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from conftest import ROOT_PASS, SIGN_PASS
 from factory import T0, adv, cert, file_sig, key
-from tesseract_gate import quarantine
+from tesseract_gate import newfile, quarantine
+from tesseract_gate.adapters.git_hook import HOOK_MARK
 from tesseract_gate.cli import EXIT_DENIED, EXIT_QUARANTINED, main
 from tesseract_gate.feed import Feed
 from tesseract_gate.feedfiles import object_path, read_objects, write_object, write_retire_list
@@ -488,7 +491,91 @@ def test_out_to_still_writes_a_file_over_the_scan_limit(gate_home, tmp_path):
     to = tmp_path / "outbox"
     to.mkdir()
     gate_home.scripted.answers = [SIGN_PASS]
-    assert main(["out", str(f), "--to", str(to)]) == 0
+    with umask(0o022):
+        assert main(["out", str(f), "--to", str(to)]) == 0
     sent = to / "notes.txt"
     assert sent.read_bytes() == f.read_bytes() and stat.S_IMODE(sent.stat().st_mode) == 0o644
     assert json.loads((to / "notes.txt.gsig").read_bytes())["subject"]["sha256"] == sha256_hex(b"n" * 40)
+
+
+@contextmanager
+def umask(mask):
+    previous = os.umask(mask)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+@pytest.mark.parametrize("size", [10, 40])                          # under and over a scan limit of 16 bytes
+def test_out_to_honours_the_umask(gate_home, tmp_path, size):
+    gate_home.home.config_file.write_text("[scan]\nmax_bytes = 16\n")
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"n" * size)
+    to = tmp_path / "outbox"
+    to.mkdir()
+    gate_home.scripted.answers = [SIGN_PASS]
+    with umask(0o077):
+        assert main(["out", str(f), "--to", str(to)]) == 0
+    assert stat.S_IMODE((to / "notes.txt").stat().st_mode) == 0o600
+    assert stat.S_IMODE((to / "notes.txt.gsig").stat().st_mode) == 0o600
+
+
+def _signed(gate_home, f, capsys):
+    gate_home.scripted.answers = [SIGN_PASS]
+    capsys.readouterr()
+    assert main(["sign", str(f)]) == 0
+    return capsys.readouterr().err
+
+
+def test_a_signature_is_never_written_through_a_link_at_its_old_temporary_name(gate_home, tmp_path, capsys):
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"signed by hand")
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep me")
+    trap = tmp_path / "notes.txt.gsig.tmp"
+    trap.symlink_to(victim)
+    _signed(gate_home, f, capsys)
+    gsig = tmp_path / "notes.txt.gsig"
+    assert victim.read_bytes() == b"keep me" and trap.is_symlink()
+    assert not gsig.is_symlink() and json.loads(gsig.read_bytes())["subject"]["sha256"] == sha256_hex(b"signed by hand")
+
+
+def test_a_signature_is_never_written_through_a_link_at_any_temporary_name(gate_home, tmp_path, monkeypatch,
+                                                                            capsys):
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"signed by hand")
+    victims = [tmp_path / "victim-1.txt", tmp_path / "victim-2.txt"]
+    for victim in victims:
+        victim.write_bytes(b"keep me")
+    (tmp_path / "notes.txt.gsig.tmp").symlink_to(victims[0])
+    guessed = tmp_path / ".guessed.tmp"                              # as if someone guessed the random name
+    guessed.symlink_to(victims[1])
+    monkeypatch.setattr(newfile, "_temp_name", lambda target: guessed, raising=False)
+    err = _signed(gate_home, f, capsys)
+    assert all(victim.read_bytes() == b"keep me" for victim in victims)
+    assert "cannot write" in err and "kept in the gate's store" in err and not (tmp_path / "notes.txt.gsig").exists()
+
+
+def test_a_signature_that_cannot_be_put_in_place_leaves_no_temporary_file(gate_home, tmp_path, capsys):
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"signed by hand")
+    (tmp_path / "notes.txt.gsig").mkdir()                            # the rename onto it fails
+    err = _signed(gate_home, f, capsys)
+    assert "cannot write" in err and "kept in the gate's store" in err
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")) == []
+
+
+def test_hook_install_never_writes_through_a_link_at_its_temporary_name(gate_home, tmp_path):
+    repo = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"keep me")
+    os.chmod(victim, 0o600)
+    (hooks / "pre-push.tmp").symlink_to(victim)
+    assert main(["hook", "install", str(repo)]) == 0
+    hook = hooks / "pre-push"
+    assert victim.read_bytes() == b"keep me" and stat.S_IMODE(victim.stat().st_mode) == 0o600
+    assert not hook.is_symlink() and HOOK_MARK in hook.read_text() and stat.S_IMODE(hook.stat().st_mode) == 0o755

@@ -39,10 +39,8 @@ def install_hook(repo: Path) -> int:
     target = hooks / "pre-push"
     if target.exists() and HOOK_MARK not in target.read_text(errors="replace"):
         raise UsageError(f"{target} exists and is not the gate's hook; it was left alone")
-    tmp = target.with_name("pre-push.tmp")
-    tmp.write_text(f'#!/bin/sh\n{HOOK_MARK}\nexec gate hook pre-push "$@"\n')
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, target)
+    from ..newfile import replace_whole                  # a new file under a random name, then renamed onto the hook
+    replace_whole(target, f'#!/bin/sh\n{HOOK_MARK}\nexec gate hook pre-push "$@"\n'.encode(), 0o755)
     print(f"installed {prompts.visible(target)}")
     return EXIT_OK
 

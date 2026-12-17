@@ -84,16 +84,13 @@ def _code_signature_beside(path: Path, sha: str) -> bool:
 
 
 def _write_signature(path: Path, sig: dict) -> None:
-    """Write the signature beside its file; if the name cannot take '.gsig', the store copy is enough."""
+    """Write the signature beside its file, through a new file under a random name renamed onto it, so a link
+    planted beside the file is never written through (newfile.replace_whole); if the name cannot take '.gsig',
+    the store copy is enough."""
+    from ..newfile import replace_whole
     target = sigstore.gsig_path(path) if sig["subject"]["kind"] == "file" else path / sigstore.BUNDLE_SIG
-    tmp = target.with_name(target.name + ".tmp")
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-        try:
-            os.write(fd, canonical(sig))
-        finally:
-            os.close(fd)
-        os.replace(tmp, target)
+        replace_whole(target, canonical(sig), 0o644, umask=True)
     except OSError as exc:
         prompts.say(f"note: cannot write {_show(target.name[:40])}... beside the file ({exc.strerror}); "
                     "the signature is kept in the gate's store")
@@ -453,8 +450,8 @@ def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decisio
         if where.exists():
             raise UsageError(f"{_show(where)} already exists")
     try:
-        if to is not None:                               # a new file, never through a link, at any size
-            write_new(where, 0o644, data=data, source=path if data is None else None)
+        if to is not None:                     # a new file, never through a link, at any size: 0644 less the umask
+            write_new(where, 0o644, data=data, source=path if data is None else None, umask=True)
         if data is not None and to is not None:
             sha, size = sha256_hex(data), len(data)
         else:
