@@ -77,11 +77,11 @@ along an axis you cannot see from the inside.
 > own genome line, have no network access, and run under a 6 s timeout and a
 > 512 MB memory cap. See [Containment](#27-containment).
 
-> **Versions.** This page describes the current code, version 2.1.0. Its own
-> DOI is minted when Zenodo archives the release; until it is written here,
-> cite the concept DOI,
-> [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806), which
-> stands for every version and resolves to the newest. The
+> **Versions.** This page describes the current code, version 2.1.0,
+> archived at Zenodo as
+> [10.5281/zenodo.25315281](https://doi.org/10.5281/zenodo.25315281); the concept DOI,
+> [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806), stands
+> for every version and resolves to the newest. The
 > [paper](paper/tesseract.pdf), now in its third version, covers versions 1
 > and 2 and the three studies planned and run since: the single-brain study,
 > the ranking study and evolve-4. Version 2.0.0, the world that deepens, is
@@ -1073,9 +1073,8 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
   from pull requests
   [#17](https://github.com/myaslioglu/tesseract-alife/pull/17) and
   [#20](https://github.com/myaslioglu/tesseract-alife/pull/20) to
-  [#31](https://github.com/myaslioglu/tesseract-alife/pull/31). Zenodo mints
-  its DOI when the release is archived; until then cite the concept DOI
-  below.
+  [#31](https://github.com/myaslioglu/tesseract-alife/pull/31). Zenodo
+  archived it as [10.5281/zenodo.25315281](https://doi.org/10.5281/zenodo.25315281).
   - **Tests and stricter programs**
     ([#17](https://github.com/myaslioglu/tesseract-alife/pull/17)): the tests
     of section 5.4, `--out`, `--help`, and a config file that records the
@@ -1133,8 +1132,8 @@ stands for every version and resolves to the newest.
   [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
 - The paper's second version: version 2.0.1,
   [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156).
-- The three studies since and the paper's third version: version 2.1.0. Its
-  own DOI is not minted yet; cite the concept DOI and name the version.
+- The three studies since and the paper's third version: version 2.1.0,
+  [10.5281/zenodo.25315281](https://doi.org/10.5281/zenodo.25315281).
 
 GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff),
 which names version 2.1.0.
@@ -1153,7 +1152,7 @@ which names version 2.1.0.
   author  = {Ya{\c{s}}l{\i}o{\u{g}}lu, Muhsin Murat},
   title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
   year    = {2026},
-    version = {2.0.0},
+  version = {2.0.0},
   doi     = {10.5281/zenodo.23887768},
   url     = {https://github.com/myaslioglu/tesseract-alife}
 }
@@ -1173,9 +1172,9 @@ which names version 2.1.0.
   title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
   year    = {2026},
   version = {2.1.0},
-  doi     = {10.5281/zenodo.23831806},
+  doi     = {10.5281/zenodo.25315281},
   url     = {https://github.com/myaslioglu/tesseract-alife},
-  note    = {Includes the third version of the paper. The DOI is the concept DOI, which resolves to the newest version}
+  note    = {Includes the third version of the paper}
 }
 ```
 
