@@ -99,14 +99,12 @@ def release_args(wheel: Path, version: str) -> dict:
 def running_mode(effective, version: str) -> tuple[str, list[str]]:
     """('release', problems) when a release names this version, else ('dev', []).
 
-    A release the root has revoked is still checked file by file, and adds release_revoked: the gate is then
-    unhealthy and acts again once gate update has installed a newer release.
+    A release the root has revoked is still a release: the gate checks its files against it as before, keeps
+    working, and says it is revoked (is_revoked) in gate status and an alert, until gate update installs a newer
+    one. Revoking a release never locks a gate, the root's own included, out of anything.
     """
-    statement = effective.releases.get(version)
+    statement = effective.releases.get(version) or effective.revoked_releases.get(version)
     problems = []
-    if statement is None and version in effective.revoked_releases:
-        statement = effective.revoked_releases[version]
-        problems.append("release_revoked")
     if statement is None:
         return "dev", []
     have, want = installed_files(), statement["files"]
@@ -123,9 +121,9 @@ def _refuse(message: str) -> int:
     return 20
 
 
-def _blocking(gate) -> list[str]:
-    """Health problems that stop an update: all of them but a revoked release, which an update is there to cure."""
-    return [p for p in gate.state.health if p != "release_revoked"]
+def is_revoked(effective, version: str) -> bool:
+    """True when the root has revoked the release this version runs, and has not released it again."""
+    return version not in effective.releases and version in effective.revoked_releases
 
 
 def _wheel_artifact(statement: dict) -> dict | None:
@@ -141,18 +139,21 @@ def update(gate) -> int:
     from . import clock
     from .gate import Gate
     config = gate.config
-    if config.feed_remote and not _blocking(gate):
+    if config.feed_remote and gate.state.healthy:
         from .feed import Feed
         result = Feed(gate.home, config.feed_remote).pull()
         if not result.ok:
             return _refuse("the feed pull was refused: " + ", ".join(result.problems))
         gate = Gate.open(gate.home, clock.now())
-    if _blocking(gate):
+    if not gate.state.healthy:
         return _refuse(f"this gate is unhealthy ({', '.join(gate.state.health)}); reinstall by hand, after "
                        "comparing the wheel's digest with the root's release statement")
     releases = gate.state.effective.releases
     newest = max(releases, key=parse_version, default=None)
     if newest is None or parse_version(newest) <= parse_version(__version__):
+        if is_revoked(gate.state.effective, __version__):
+            return _refuse(f"release {__version__} is revoked and the root has published nothing newer; run gate "
+                           "update again once it has")
         print(f"up to date: no release newer than {__version__}")
         return 0
     statement = releases[newest]

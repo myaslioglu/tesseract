@@ -110,6 +110,11 @@ def _write_once(path: Path, data: bytes) -> None:
             os.link(tmp, path)
         except FileExistsError:
             _same(path, data)
+        except OSError:                                  # a volume without hard links (exFAT, some network mounts)
+            if path.exists():
+                _same(path, data)
+            else:
+                os.replace(tmp, path)                    # still whole or absent, though not exclusive
     finally:
         tmp.unlink(missing_ok=True)
 

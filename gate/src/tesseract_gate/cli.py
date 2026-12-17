@@ -192,7 +192,9 @@ def cmd_status(args, home: Home) -> int:
     g = Gate.open(home, clock.now())
     s = g.state
     lines = ["health: healthy" if s.healthy else f"health: UNHEALTHY ({', '.join(s.health)})",
-             f"mode: {g.mode}", f"machine: {g.machine or 'not enrolled'}"]
+             f"mode: {g.mode}" + (" (this release is revoked by the root: run gate update)"
+                                  if g.extra.get("release_revoked") else ""),
+             f"machine: {g.machine or 'not enrolled'}"]
     for role, kid in (("sign", g.sign_kid), ("service", g.service_kid)):
         if kid:
             cert = s.trust.key(kid)
@@ -260,8 +262,13 @@ def cmd_log_repair(args, home: Home) -> int:
         return EXIT_DENIED
     need_terminal()
     tip_seq, last_seq = gap
+    last = list(log.entries())[-1]
     print(f"Entry {last_seq} was written and the tip still names entry {tip_seq}, as a crash between the two "
           f"leaves it. The chain up to entry {last_seq} is whole.")
+    print(f"Entry {last_seq}: {prompts.visible(last['event'])} at {_date(last['ts'])} "
+          f"{time.strftime('%H:%M:%S', time.gmtime(last['ts']))} UTC, by {prompts.visible(last['actor'])}"
+          + (f", subject {prompts.visible(last['subject'])}" if last["subject"] else "")
+          + (f", verdict {last['verdict']}" if last["verdict"] else ""))
     if prompts.ask(f"Type 'repair' to accept entry {last_seq} as the tip: ").strip() != "repair":
         print("nothing was changed")
         return EXIT_DENIED
@@ -288,7 +295,7 @@ def _open(home: Home, allow: tuple[str, ...] = ()):
     if problems:
         gate.alert("unhealthy", gate.machine or "unknown", machine=gate.machine, problems=",".join(gate.state.health))
         raise Unhealthy(f"the gate is unhealthy ({', '.join(gate.state.health)}); it will not act until gate "
-                        "status shows it healthy (status, log verify and attest still work)")
+                        "status shows it healthy (status, log verify, log repair and attest still work)")
     return gate
 
 
@@ -627,7 +634,7 @@ def cmd_root_release(args, home: Home) -> int:
 
 def cmd_update(args, home: Home) -> int:
     from . import release
-    return release.update(_open(home, allow=("release_revoked",)))
+    return release.update(_open(home))
 
 
 # --- retirement --------------------------------------------------------------------------------------------------
@@ -885,7 +892,8 @@ def main(argv: list[str] | None = None) -> int:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
     except Exception as exc:                             # never a traceback, and never an allow
-        prompts.say(f"gate: an unexpected error stopped this command ({type(exc).__name__}); nothing was allowed")
+        prompts.say(f"gate: an unexpected error stopped this command ({type(exc).__name__}); what it did before "
+                    "stopping is in the log (gate status)")
         return EXIT_DENIED
     finally:
         _after_command(home)

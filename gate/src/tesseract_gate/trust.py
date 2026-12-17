@@ -180,12 +180,12 @@ def _classify(sig_obj, *, sha256, size, name, bundle, trust, min_suite, now) -> 
         return SigCheck("false", **base)
     if matches is None:
         return SigCheck("untrusted", **base)
-    if matches == INCOMPLETE:
-        if verify_object(cert.pub, sig_obj):
-            return SigCheck(INCOMPLETE, **base)          # genuine, but its bundle is not all here: no evidence
-        matches = False
+    # A bundle with a listed file missing is judged like a whole one (genuineness, the key's standing, its list, the
+    # suite), and is "incomplete" only where it would otherwise be accepted: never evidence, never a way around an
+    # alert the key's standing calls for.
+    incomplete = matches == INCOMPLETE
 
-    genuine = verify_object(cert.pub, sig_obj) and matches
+    genuine = verify_object(cert.pub, sig_obj) and (incomplete or matches)
     if not genuine:
         return SigCheck({"live": "false", "lapsed": "untrusted"}.get(standing, "retired_unlisted"), **base)
 
@@ -197,4 +197,4 @@ def _classify(sig_obj, *, sha256, size, name, bundle, trust, min_suite, now) -> 
             return SigCheck("retired_unlisted", **base)
     if suite_rank(cert.pub.suite) < suite_rank(min_suite):
         return SigCheck("weak", **base)
-    return SigCheck("accepted", **base)
+    return SigCheck(INCOMPLETE if incomplete else "accepted", **base)

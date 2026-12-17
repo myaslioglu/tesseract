@@ -40,7 +40,9 @@ the plan it was built from is
 - **Alerts** become issues in the feed repository, so they reach the owner's
   phone. An alert names kinds, digests and file names (only digests with
   `redact_names`), never content and never a secret. A gate opens at most 25
-  issues a day; past that, one issue says how many more wait in `gate status`.
+  issues of each kind a day, oldest first, so a flood of one kind never holds
+  back another; past that, one issue a day says how many of that kind wait in
+  `gate status`.
 
 ## What it does not protect against
 
@@ -204,12 +206,14 @@ bytes it scanned, and refuses a file that changed after its scan.
 decides a file it denied only once, until the file changes. `gate in` takes
 files, not symbolic links. A bundle with a listed file missing is refused as
 `bundle_incomplete`: it is not a false signature, so it blocks nothing
-elsewhere.
+elsewhere. Bundles leave out Python's caches (`__pycache__`, `*.pyc`); sign
+again any bundle signed by an earlier build that listed them.
 
 Exit codes: 0 done, 2 a usage error, 20 denied or refused, 21 quarantined, 22
 the owner is needed at a terminal, 23 the gate is unhealthy. An unhealthy gate
-denies every check and refuses to act; only `status`, `log verify`, `attest`
-and `quarantine list|show` still work, and, on a machine not enrolled yet,
+denies every check and refuses to act; only `status`, `log verify`,
+`log repair`, `attest` and `quarantine list|show` still work, and, on a machine
+not enrolled yet,
 `init`, `enroll` and the root device's `backup`, `check` and `certify`.
 
 ### The inbox watcher, unattended
@@ -270,7 +274,10 @@ systemctl --user enable --now tesseract-gate-watch
 
 `PATH` must reach `gh` and `git`, for alerts and for publishing blocks. An
 unhealthy gate refuses to start watching (exit 23); the unit retries once a
-minute.
+minute. On Linux a user unit runs only while you are logged in, unless you run
+`loginctl enable-linger $USER` once. On macOS an inbox inside Downloads,
+Desktop or Documents is readable by a launchd agent only after you give `gate`
+(or its Python) Full Disk Access in System Settings, Privacy & Security.
 
 ## Countermeasures
 
@@ -372,9 +379,10 @@ Each machine follows the rotation on its next `gate feed pull`.
   ```
 - **A crash while the log was written.** If the machine stopped between writing
   a log entry and saving its tip, the gate reports `log_tip_mismatch` and stays
-  unhealthy. `gate log repair` accepts that one entry as the tip, after you type
-  `repair`, and logs the repair. It refuses anything else (a log cut short, an
-  entry rewritten): a log that cannot be trusted means revoking the machine.
+  unhealthy: its log takes no entry until then, so nothing can hide the gap.
+  `gate log repair` shows that one entry and accepts it as the tip after you
+  type `repair`, and logs the repair. It refuses anything else (a log cut short,
+  an entry rewritten): a log that cannot be trusted means revoking the machine.
 
 ## Updates
 
@@ -396,9 +404,9 @@ installed files and dependencies against it at every start; one without runs
 in `dev` mode and says so.
 
 When the root revokes a release (`gate root advise revoke-release VERSION`),
-every gate running it reports `release_revoked` and stops acting, until
-`gate update` installs a newer release. `gate update` is the one action such a
-gate still takes, so publish the fixed release before you revoke the old one.
+every gate running it says so in `gate status` and in an alert once a day, and
+keeps working. `gate update` installs the next release as soon as the root
+publishes one; until then it exits 20 and says why.
 
 ## Development
 

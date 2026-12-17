@@ -57,12 +57,20 @@ def _write(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def _git_env() -> dict[str, str]:
+    """git's environment for the feed: no prompts, and git's default pathspec rules whatever the shell sets."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
 class Feed:
     def __init__(self, home: Home, remote: str | None) -> None:
         self.home, self.remote, self.dir = home, remote, home.feed
 
     def git(self, *args: str, check: bool = True) -> str:
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        env = _git_env()
         try:
             result = subprocess.run(["git", "-C", str(self.dir), "-c", "user.name=tesseract-gate",
                                      "-c", "user.email=gate@invalid", *args], capture_output=True, env=env,
@@ -100,7 +108,7 @@ class Feed:
                     raise FeedError("git:clash local files would be overwritten") from None
 
     def commit(self, message: str) -> bool:
-        self.git("add", "-A", "--", ".", ":(exclude)*.tmp")
+        self.git("add", "-A", "--", ".", ":(exclude,glob)**/*.tmp")
         if self._ok("diff", "--cached", "--quiet"):
             return False
         self.git("commit", "-q", "-m", message)
@@ -197,7 +205,7 @@ class Feed:
             shutil.copyfile(self.home.pin_file, pub)
 
     def _ok(self, *args: str) -> bool:
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        env = _git_env()
         try:
             return subprocess.run(["git", "-C", str(self.dir), *args], capture_output=True, env=env,
                                   timeout=TIMEOUT).returncode == 0

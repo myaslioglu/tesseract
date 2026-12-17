@@ -282,7 +282,19 @@ class Gate:
         if state.feed_stale:
             gate.alert("stale_feed", machine or "unknown", machine=machine, age_days=extra.get("feed_age_days"))
         gate._key_alerts()
+        gate._release_alert()
         return gate
+
+    def _release_alert(self) -> None:
+        """A release the root has revoked: said in status and alerted once a day; the gate keeps working."""
+        try:
+            from . import __version__, release
+            if self.mode == "release" and release.is_revoked(self.state.effective, __version__):
+                self.extra["release_revoked"] = True
+                alerts.queue_daily(self.home, "release_revoked", __version__,
+                                   {"machine": self.machine, "version": __version__}, self.now)
+        except Exception:
+            pass
 
     def _key_alerts(self) -> None:
         """An own certificate within cert_warn_days of expiry, or an own key lapsed: each at most once a day."""

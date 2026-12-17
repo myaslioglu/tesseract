@@ -166,3 +166,17 @@ def test_bundle_signature_without_measured_files_is_untrusted():
 def test_classify_never_raises(junk):
     assert cls(TRUST, junk, b"x").status in {"none", "untrusted", "false", "accepted", "weak", "revoked",
                                               "retired_unlisted"}
+
+
+
+def test_an_incomplete_bundle_never_hides_the_keys_standing():                            # review m1
+    from tesseract_gate.trust import Retirement
+    r, k = root_key(), key()
+    files = {"main.py": b"import helper", "helper.py": b"X = 1"}
+    missing = {"main.py": (len(files["main.py"]), sha256_hex(files["main.py"]))}
+    retired_cert = cert(r, k, nb=T0 - 400 * DAY, na=T0 - DAY)
+    s = bundle_sig(k, files, cert=retired_cert)
+    retired = trust_of(r, retired_cert, retired={k.public.kid: Retirement(0, frozenset())})
+    assert cls(retired, s, files["main.py"], name="main.py", bundle=missing).status == "retired_unlisted"
+    lapsed = trust_of(r, retired_cert)
+    assert cls(lapsed, s, files["main.py"], name="main.py", bundle=missing).status == "untrusted"

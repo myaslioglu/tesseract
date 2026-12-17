@@ -216,3 +216,73 @@ def test_m9_a_second_arrival_keeps_the_first_record(gate_home, tmp_path, capsys)
     capsys.readouterr()
     assert main(["quarantine", "show", held.sha256[:12]]) == 0
     assert "later arrivals: 1" in capsys.readouterr().out
+
+
+
+# --- the review of these fixes: I1, I3, m1, m4, m5 ---------------------------------------------------------------
+
+def test_a_flood_of_one_kind_holds_back_no_other(gate_home, fake_gh):                      # review I1
+    home = gate_home.home
+    home.config_file.write_text('release_repo = "owner/gate-feed"\n')
+    config, _ = home.load_config()
+    for i in range(30):
+        queue_alert(home, "quarantine", f"{i:064x}", {"machine": "laptop", "name": f"f{i}.pdf"})
+    queue_alert(home, "revoked_signature", "ee" * 32, {"machine": "laptop", "name": "x.py"})
+    queue_alert(home, "rollback", "ff" * 32, {"problem": "rollback"})
+    assert send_pending(home, config, None) == 28                  # 25 quarantine, the two others, one overflow
+    titles = [json.loads(line)[json.loads(line).index("--title") + 1] for line in fake_gh.read_text().splitlines()]
+    assert any(": revoked_signature " in t for t in titles) and any(": rollback " in t for t in titles)
+    assert sum(": alert_overflow " in t for t in titles) == 1
+    assert {a["kind"] for a in pending(home)} == {"quarantine"}
+
+
+def test_a_cut_log_stays_unhealthy(gate_home, tmp_path):                                   # review I3
+    home = gate_home.home
+    log = _log(home)
+    log.append(T0, "first", actor="owner")
+    log.append(T0, "second", actor="owner")
+    lines = log.path.read_bytes().splitlines(keepends=True)
+    log.path.write_bytes(b"".join(lines[:-2]))                       # two entries cut off the end
+    doc = tmp_path / "note.txt"
+    doc.write_bytes(b"text")
+    assert main(["in", str(doc)]) == EXIT_UNHEALTHY                  # its deny cannot re-anchor the log
+    assert "log_tip_mismatch" in Gate.open(home, T0).state.health
+    assert main(["log", "verify"]) == EXIT_DENIED
+
+
+def test_log_repair_shows_the_entry_it_accepts(gate_home, capsys):                      # review, minor
+    home = gate_home.home
+    log = _log(home)
+    saved_tip = log.tip_path.read_bytes()
+    log.append(T0, "entry_to_accept", actor="owner")
+    log.tip_path.write_bytes(saved_tip)
+    gate_home.scripted.answers = ["no"]
+    capsys.readouterr()
+    assert main(["log", "repair"]) == EXIT_DENIED
+    assert "entry_to_accept" in capsys.readouterr().out
+
+
+def test_feed_writes_fall_back_where_hard_links_are_refused(gate_home, monkeypatch):    # review m4
+    from tesseract_gate import feedfiles
+    root = read_wrapped(gate_home.root_dir / ROOT_KEY, "root", ROOT_PASS)
+    obj = cert(root, key(), machine="other")
+
+    def no_links(src, dst):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(feedfiles.os, "link", no_links)
+    path = write_object(gate_home.home.feed, obj)
+    assert path.exists() and not [p for p in gate_home.home.feed.rglob("*") if p.name.endswith(".tmp")]
+    assert write_object(gate_home.home.feed, obj) == path                 # the same object again is fine
+
+
+def test_tmp_files_are_never_committed_whatever_the_pathspec_mode(fleet, monkeypatch):  # review m5
+    monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+    feed = Feed(fleet.laptop, str(fleet.remote))
+    folder = fleet.laptop.feed / "advisories" / ("ab" * 32)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".00000001.json.0123456789abcdef.tmp").write_bytes(b"half")
+    (folder / "00000009.json").write_bytes(b"{}")
+    feed.commit("test")
+    staged = feed.git("ls-files")
+    assert "00000009.json" in staged and ".tmp" not in staged

@@ -101,6 +101,10 @@ class Log:
             entry["subject"] = entry["subject"][:SUBJECT_MAX]
         with self._locked():
             last = self.tip()
+            if last != self.remembered_tip():
+                # a log cut short or rewritten, or a crash between an entry and its tip: appending would anchor the
+                # chain on whatever the file holds now and hide it, so the log takes nothing until it is repaired
+                raise LogError("the log does not end at its remembered tip: see gate log verify and gate log repair")
             entry.update(seq=(last[0] + 1) if last else 1, ts=ts, prev=last[1] if last else self.genesis, event=event)
             try:
                 line = canonical(entry) + b"\n"
