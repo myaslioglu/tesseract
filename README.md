@@ -40,7 +40,9 @@ born with the right depth did better still.
 [3 Development, in order](#3-development-in-order)
 ([evolve-1](#31-evolve-1-repairs-and-controls),
 [evolve-2](#32-evolve-2-a-world-that-deepens),
-[evolve-3](#33-evolve-3-why-the-best-brains-were-lost-and-twenty-seeds)) ·
+[evolve-3](#33-evolve-3-why-the-best-brains-were-lost-and-twenty-seeds),
+[evolve-4](#34-evolve-4-an-immune-system-that-passes-its-countermeasure-sideways),
+[evolve-5](#35-evolve-5-tesseract-gate-the-immune-system-as-a-tool)) ·
 [4 Discussion](#4-discussion)
 ([version 1](#41-version-1-what-the-repairs-showed-and-what-they-needed),
 [version 2](#42-version-2-what-the-deepening-world-showed-and-what-it-needs),
@@ -206,7 +208,8 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 
 ## 3. Development, in order
 
-**Table 1.** The steps, from the original code to version 2.0.0.
+**Table 1.** The steps, from the original code to evolve-4; evolve-5 is a
+separate tool (section 3.5).
 
 | step | what it did | pull requests | version |
 |---|---|---|---|
@@ -214,6 +217,7 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 | evolve-1 | repairs, control arms, the five-seed study of the paper's first version | [#1](https://github.com/myaslioglu/tesseract-alife/pull/1) to [#4](https://github.com/myaslioglu/tesseract-alife/pull/4) | 1.0.0 (paper, first version) |
 | evolve-2 | a world that deepens, five seeds per arm | [#5](https://github.com/myaslioglu/tesseract-alife/pull/5) | 2.0.0 |
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract-alife/pull/6) | 2.0.0 |
+| evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract-alife/pull/21) to [#27](https://github.com/myaslioglu/tesseract-alife/pull/27) | none: after 2.0.1, not yet released |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -448,16 +452,133 @@ they did not reach 0.9 in, and their accuracy after extinction counts as 0.
 Every number above is rebuilt from the run records by
 `python3 docs/make_evolve3.py`.
 
-### 3.4 evolve-5: tesseract-gate, the immune system as a tool
+### 3.4 evolve-4: an immune system that passes its countermeasure sideways
 
-evolve-4 ([docs/EVOLVE4.md](docs/EVOLVE4.md), pull requests #21 to #27) gave
-the organisms an immune system: a cassette that a cracker attacks, a
-self-check that finds a breach, a channel on which an organism that held
-offers its signed cassette to one that is not its kin, and a forger that
-poisons that channel. In its world, passing the cassette sideways on top of
-inheritance lowered the breach rate (0.515 against 0.791), and the same
-channel left half of those populations wholly trapdoored. Its cryptography is
-a model at toy sizes, made to be studied, not to protect anything.
+evolve-4 ([docs/EVOLVE4.md](docs/EVOLVE4.md)) asked, in a study planned before
+its runs: does a population that passes its defence horizontally, to organisms
+that are not its kin, on top of passing it to its children, fare differently
+against a cracker whose budget keeps growing and a quantum era, when a forger
+can poison the same channel? No direction was assumed; every test is
+two-sided. The
+[design](docs/superpowers/specs/2026-12-15-evolve4-immune-design.md), the code
+and a pilot came first (pull requests
+[#21](https://github.com/myaslioglu/tesseract-alife/pull/21) to
+[#25](https://github.com/myaslioglu/tesseract-alife/pull/25)), then the plan
+([#26](https://github.com/myaslioglu/tesseract-alife/pull/26)), then the runs
+and the results ([#27](https://github.com/myaslioglu/tesseract-alife/pull/27)).
+
+**What was added.** Everything is off unless `--immune ARM` is given; without
+it a run is byte-identical to what it was before.
+
+- **A cassette** in each genome: a scheme (`none`, `classical`, `hash`), bits
+  (0 to 64 in steps of 4) and a tag. Founders carry `classical` at 12 bits.
+  The cassette mutates at birth, and a life pays upkeep for it.
+- **A cracker** in the runner, whose budget grows from 8 to 17.67 bits. From
+  generation 15 a rising share of its attacks is quantum; against those
+  `hash` stands with half its bits and `classical` with none. A breach takes
+  energy and slips wrong exemplars into memory.
+- **A self-check** after every attack step, in every arm: a breached organism
+  finds the breach by its seal, drops the poison and becomes open to
+  another's cassette.
+- **A channel**, in three arms: an attacked organism that was not breached
+  offers its cassette, signed, to one organism not its kin, and an organism
+  open to a cassette installs the first valid offer.
+- **A forger**, where the channel is open: offers in the name of a random
+  member, under a trapdoored tag, valid only if an attack on that member's
+  cassette breaks it. A trapdoored cassette stands with no bits, is
+  inherited, and a mutant of one is trapdoored too.
+
+**Design.** One hop for all thirty generations, the rest of the world as in
+evolve-3; seven arms, seeds 7 to 26 (20 an arm), 140 runs. In `none` a child
+starts from the founder's cassette and there is no channel; in `vertical` it
+starts from its parent's; `horizontal` has the channel without inheritance,
+`both` has the two; `sham` is `both` with every offer taken paid for and
+ignored; in `fixed` every organism carries, unmutated, `hash` at 44 bits,
+what a careful defender needs at generation 29; `peace` is `vertical` with no
+attacker. A run's *breach rate* is the mean over generations 15 to 29 of
+breaches per attack, a generation after an extinction counting 1. The primary
+test: `both` against `vertical`, breach rate, two-sided permutation test at
+the 0.05 level; six secondary tests, with Holm's correction. A pilot on six
+seeds outside the study's fixed the attack rate, the breach loss, the
+mutation rates and the quantum ramp; the one look it took beyond its criteria
+is declared in the plan.
+
+**The runs.** The plan, the analysis script and the runner were committed
+before any run of the study started. One machine made the 140 runs in 6 hours
+42 minutes, each at the first attempt, and the analysis script ran once.
+Neither deviated from the plan.
+
+<p align="center"><img src="docs/img/evolve4.png" width="620" alt="The breach rate by generation for the six attacked arms, the start of the quantum era at generation 15 marked; below it, the share of the population trapdoored in the three channel arms"></p>
+
+*Figure 4. The breach rate by generation for the six attacked arms, and the
+share of the population trapdoored in the three channel arms; means over
+seeds, an extinct seed counting as a breach rate of 1.*
+
+**Table 5.** Means over twenty seeds per arm. *Protected*: the share of
+generation 29 holding `hash`, not trapdoored, at 44 bits or more.
+
+| arm | breach rate | mean energy | protected at the end | died out |
+|---|---|---|---|---|
+| `none` | 0.937 | 23.214 | 0.000 | 0 |
+| `vertical` | 0.791 | 23.651 | 0.017 | 0 |
+| `horizontal` | 0.942 | 15.742 | 0.000 | 7 |
+| `both` | 0.515 | 20.556 | 0.372 | 1 |
+| `sham` | 0.658 | 19.879 | 0.026 | 0 |
+| `fixed` | 0.012 | 23.935 | 1.000 | 0 |
+| `peace` | none: no attacker | 29.953 | 0.000 | 0 |
+
+**Primary test.** `both` against `vertical`, breach rate: 0.515 against
+0.791, a difference of −0.276, two-sided permutation p = 0.00003, below the
+0.05 set in the plan (−1.56 pooled standard deviations). Passing the cassette
+sideways, on top of inheritance, protected in this world although a forger
+shared the channel.
+
+**A two-valued outcome.** A case the plan had named in advance happened: 10
+of the 20 seeds of `both` collapsed into a poisoned channel, every organism
+trapdoored to the end of the run, each between generations 23 and 27. Their
+breach rates run from 0.624 to 0.738 (mean 0.685), the other ten's from 0.195
+to 0.561 (mean 0.344). The split is made by an outcome, so it is a
+description and no test is made on it. The collapsed seeds ended with no
+organism protected, a state the rules give no way out of, and one died out;
+in the other ten the protected share runs from 0.462 to 1.000. The primary
+test compares means and is not a finding that the channel is safe.
+
+**Secondary tests.** Each p below is after Holm's correction over the six;
+four survive it.
+
+- **The cassette, not the channel's costs.** `both` is breached less than
+  `sham` (0.515 against 0.658, p = 0.03060). But `sham` itself lies below
+  `vertical`'s 0.791 though nothing it takes is installed; no test was
+  planned on that, and nothing measured says why.
+- **Inheritance lowered the breach rate** (`vertical` against `none`: 0.791
+  against 0.937, p = 0.00020) **but did not build the defence the quantum era
+  needs**: `vertical`'s final effective strength is not told apart from
+  `peace`'s (2.994 against 2.100 bits, p = 0.73555; a careful defender has
+  22).
+- **Sideways alone does not help here.** `horizontal` is not told apart from
+  `none` (0.942 against 0.937, p = 0.73555), which is "not separated", not
+  "no effect"; it lost 7 of 20 runs and collapsed in 12.
+- **Knowing the end beats adapting to it, in safety and in energy**: `fixed`
+  against `both`, breach rate 0.012 against 0.515 and mean energy 23.935
+  against 20.556 (p = 0.00006 each). `fixed` was given the horizon, which no
+  real defender has.
+
+**Limits.** One forger intensity was run; another could move the share of
+`both` that collapses, and with it the sign of the primary contrast. Twenty
+seeds an arm see large effects only, and the split of `both` rests on ten
+seeds a side. The settings were tuned on the pilot to put `vertical` in the
+middle of the scale. Detection is certain, strength is a formula at toy
+sizes, the runner holds every key, and the brain at one hop is close to a
+constant (accuracy 0.98 in every arm). The results are about this simulated
+world at these values, and say nothing about the security of any real system.
+
+Every number in the results above is rebuilt from the run records in
+`data/evolve4/` by `python3 docs/make_evolve4.py`.
+
+### 3.5 evolve-5: tesseract-gate, the immune system as a tool
+
+evolve-4 (section 3.4) gave the organisms an immune system whose cryptography
+is a model at toy sizes, made to be studied, not to protect anything.
 
 evolve-5 takes that structure out of the simulation and builds a real tool
 for the author's own machines: [`gate/`](gate/), a gatekeeper that checks its
@@ -850,7 +971,12 @@ differ between processors.
   Three more options, each off by default: `--questions N`, the number of
   held-out questions a life's accuracy is measured on (128); `--rank exact`,
   survival by this life's points before they are rounded; and `--control
-  floor`, random survival among the brains above the energy floor.
+  floor`, random survival among the brains above the energy floor. A fourth,
+  `--immune ARM`, also off by default, adds the immune system of evolve-4 (two
+  new programs, `immune.py` and `immune_world.py`), and so is the study run
+  with it ([docs/EVOLVE4.md](docs/EVOLVE4.md), section 3.4). The gatekeeper
+  in `gate/` (section 3.5) is a separate project: its releases are never
+  Tesseract releases.
 
 
 If you use this code, please cite the software. Zenodo gives each version its
