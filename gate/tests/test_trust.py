@@ -147,8 +147,11 @@ def test_bundle_rules():
     assert cls(t, s, b"x", name="other.py", bundle=dict(measured, **{"other.py": (1, sha256_hex(b"x"))})).status == "false"
     changed = dict(measured, **{"helper.py": (5, sha256_hex(b"X = 2"))})
     assert cls(t, s, files["main.py"], name="main.py", bundle=changed).status == "false"
-    missing = {"main.py": measured["main.py"]}
-    assert cls(t, s, files["main.py"], name="main.py", bundle=missing).status == "false"
+    missing = {"main.py": measured["main.py"]}                       # open item M1: not false, so no E1
+    assert cls(t, s, files["main.py"], name="main.py", bundle=missing).status == "incomplete"
+    other = bundle_sig(key(), files, cert=c)                         # well formed, but not k's signature
+    forged = dict(s, sig=other["sig"])
+    assert cls(t, forged, files["main.py"], name="main.py", bundle=missing).status == "false"
 
 
 def test_bundle_signature_without_measured_files_is_untrusted():

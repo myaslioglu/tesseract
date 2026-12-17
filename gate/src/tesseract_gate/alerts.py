@@ -18,13 +18,15 @@ from pathlib import Path
 from typing import Mapping
 
 from . import clock
-from .schema import ParseError, canonical, is_hex64, parse_strict
+from .schema import ParseError, canonical, is_hex64, parse_strict, sha256_hex
 
 _SAFE = re.compile(r"[^A-Za-z0-9_-]")
 _UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f`]")
 DAY = 86_400
 SEND_TIMEOUT = 30
 SENT_KEEP = 2 * DAY
+DAILY_ISSUES = 25                  # issues a gate opens in one UTC day; past it, one overflow issue says how many wait
+_BUDGET = "_issues_today"
 
 
 def _queue_dir(home) -> Path:
@@ -32,7 +34,9 @@ def _queue_dir(home) -> Path:
 
 
 def _queue_path(home, kind: str, key: str) -> Path:
-    return _queue_dir(home) / f"{_SAFE.sub('_', kind)}-{_SAFE.sub('_', str(key))[:16]}.json"
+    """One queue file per kind and whole key (hashed, so keys that share a prefix never merge)."""
+    digest = sha256_hex(f"{kind}/{key}".encode("utf-8", "surrogateescape"))[:32]
+    return _queue_dir(home) / f"{_SAFE.sub('_', kind)}-{digest}.json"
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -169,9 +173,14 @@ def send_pending(home, config, repo: str | None) -> int:
 
 def _send_locked(home, config, repo: str, gh: str) -> int:
     now = clock.now()
+    today = now // DAY
     sent = {k: v for k, v in _read_sent(home).items() if now - v["at"] < SENT_KEEP}
+    budget = sent.get(_BUDGET)
+    if budget is None or budget["at"] // DAY != today:
+        budget = {"at": today * DAY, "count": 0}
     machine, count = _this_machine(home, config), 0
-    for path in sorted(_queue_dir(home).glob("*.json")):
+    queue = sorted(_queue_dir(home).glob("*.json"))
+    for position, path in enumerate(queue):
         try:
             alert = parse_strict(path.read_bytes())
             ident = _ident(str(alert["kind"]), str(alert["key"]))
@@ -181,10 +190,31 @@ def _send_locked(home, config, repo: str, gh: str) -> int:
         if last is not None and now - last["at"] < DAY:
             sent[ident] = {"at": last["at"], "count": last["count"] + int(alert.get("count", 1))}
         else:
+            if budget["count"] >= DAILY_ISSUES:
+                count += _overflow(gh, repo, sent, machine, now, waiting=len(queue) - position)
+                break
             if not _gh(gh, repo, *_issue(alert, machine, config.redact_names)):
                 break
             sent[ident] = {"at": now, "count": int(alert.get("count", 1))}
+            budget["count"] += 1
             count += 1
+        sent[_BUDGET] = budget
         _write(_sent_path(home), canonical(sent))
         path.unlink(missing_ok=True)
+    sent[_BUDGET] = budget
+    _write(_sent_path(home), canonical(sent))
     return count
+
+
+def _overflow(gh: str, repo: str, sent: dict, machine: str, now: int, *, waiting: int) -> int:
+    """Once a day, past the daily number of issues: one issue that says how many alerts wait in gate status."""
+    key = f"day{now // DAY}"
+    ident = _ident("alert_overflow", key)
+    if ident in sent:
+        return 0
+    alert = {"kind": "alert_overflow", "key": key, "count": 1, "first_at": now, "last_at": now,
+             "summary": {"waiting": waiting, "daily_limit": DAILY_ISSUES}}
+    if not _gh(gh, repo, *_issue(alert, machine, False)):
+        return 0
+    sent[ident] = {"at": now, "count": 1}
+    return 1

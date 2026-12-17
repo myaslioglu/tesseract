@@ -146,6 +146,8 @@ def sign_bundle(gate: Gate, directory: Path) -> int:
         rel = path.relative_to(directory)
         if path.is_symlink() or not path.is_file() or any(part.startswith(".") for part in rel.parts):
             continue
+        if "__pycache__" in rel.parts or path.suffix == ".pyc":
+            continue                                       # Python's caches change by themselves
         entries.append((rel.as_posix(), _read(path)))
         if len(entries) > MAX_BUNDLE_FILES:
             raise UsageError(f"a bundle holds at most {MAX_BUNDLE_FILES} files")
@@ -271,6 +273,10 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
     from .. import quarantine
     denied = quarantined = unhealthy = False
     for path in map(Path, paths):
+        if path.is_symlink():
+            prompts.say(f"{_show(path)}: a symbolic link; give the file itself")
+            denied = True
+            continue
         if not path.is_file():
             prompts.say(f"{_show(path)}: not a file")
             denied = True

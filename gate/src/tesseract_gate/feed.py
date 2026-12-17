@@ -100,7 +100,7 @@ class Feed:
                     raise FeedError("git:clash local files would be overwritten") from None
 
     def commit(self, message: str) -> bool:
-        self.git("add", "-A")
+        self.git("add", "-A", "--", ".", ":(exclude)*.tmp")
         if self._ok("diff", "--cached", "--quiet"):
             return False
         self.git("commit", "-q", "-m", message)
@@ -116,7 +116,7 @@ class Feed:
         if reset_to:
             self.git("reset", "-q", "--hard", reset_to, check=False)
         for problem in problems:
-            kind = "fork" if problem.startswith("fork") else "rollback"
+            kind = "fork" if problem.startswith("fork") else "feed_error" if problem.startswith("git:") else "rollback"
             alerts.queue_alert(self.home, kind, problem.split(":", 1)[-1], {"problem": problem.split(":", 1)[0]})
         return PullResult(False, tuple(problems))
 

@@ -60,6 +60,7 @@ class Effective:
     machine_literals: Mapping[bytes, tuple[str, ...]] = field(default_factory=dict)  # literal -> machine advisory ids
     min_suite: str = SUITES[0]
     releases: Mapping[str, dict] = field(default_factory=dict)
+    revoked_releases: Mapping[str, dict] = field(default_factory=dict)   # statements the root has revoked
     ignored: tuple[tuple[str, str], ...] = ()
     newest_signed_at: int | None = None
 
@@ -369,6 +370,7 @@ def fold(chains: Mapping[str, Chain], trust: TrustState, now: int) -> Effective:
         machine_literals={lit: tuple(sorted(ids)) for lit, ids in machine_literals.items()},
         min_suite=SUITES[max(ranks)],
         releases={v: args for v, args in releases.items() if v not in revoked_versions},
+        revoked_releases={v: args for v, args in releases.items() if v in revoked_versions},
         ignored=tuple(sorted(ignored)),
         newest_signed_at=newest,
     )

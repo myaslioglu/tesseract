@@ -8,6 +8,7 @@ recomputed from the current state, never read back from meta.json.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import time
 from dataclasses import dataclass
@@ -49,31 +50,59 @@ def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
     os.replace(tmp, path)
 
 
+def _digest(path: Path) -> tuple[str, int]:
+    import hashlib
+    digest, size = hashlib.sha256(), 0
+    with open(path, "rb") as fh:
+        while block := fh.read(1 << 20):
+            digest.update(block)
+            size += len(block)
+    return digest.hexdigest(), size
+
+
 def hold(home: Home, path: Path, decision: Decision, received_at: int, boundary: str, *,
          advisory_ids: list[str] | tuple = (), signature: object | None = None) -> Held:
+    """Take the file into quarantine, then measure what was taken: it is filed under its own digest, and noted as
+    changed_after_check if it is not the bytes the decision saw. The same bytes held again keep their first
+    record; each later arrival is kept beside it, in arrivals/."""
     path = Path(path)
-    sha = decision.sha256 or sha256_hex(path.read_bytes())
     year = time.strftime("%Y", time.gmtime(received_at))
+    incoming = home.quarantine / ".incoming"
+    incoming.mkdir(mode=0o700, parents=True, exist_ok=True)
+    taken = incoming / f"{received_at}-{secrets.token_hex(8)}"
+    shutil.move(str(path), str(taken))
+    os.chmod(taken, 0o400)
+    sha, size = _digest(taken)
+    reasons = list(decision.reasons)
+    if decision.sha256 and sha != decision.sha256:
+        reasons.append("changed_after_check")
+    record = {"sha256": sha, "size": size, "original_name": path.name, "original_path": str(path.absolute()),
+              "received_at": received_at, "boundary": boundary, "reasons": reasons,
+              "rule_ids": [f.rule for f in decision.findings], "advisory_ids": list(advisory_ids),
+              "log_seq": decision.log_seq}
+    existing = next(iter(sorted(home.quarantine.glob(f"[0-9]*/{sha}/payload"))), None)
+    if existing is not None:                             # the same bytes are already held: keep the first record
+        taken.unlink()
+        folder = existing.parent
+        arrivals = folder / "arrivals"
+        arrivals.mkdir(mode=0o700, exist_ok=True)
+        _write_private(arrivals / f"{received_at}-{secrets.token_hex(4)}.json", canonical(record))
+        try:
+            meta = parse_strict((folder / "meta.json").read_bytes())
+        except (OSError, ParseError):
+            meta = record
+        return Held(sha, folder.parent.name, meta, existing)
     folder = home.quarantine / year / sha
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload = folder / "payload"
-    size = path.stat().st_size
-    if payload.exists():
-        path.unlink()                         # the same bytes are already held
-    else:
-        shutil.move(str(path), str(payload))
-        os.chmod(payload, 0o400)
-    meta = {"sha256": sha, "size": size, "original_name": path.name, "original_path": str(path.absolute()),
-            "received_at": received_at, "boundary": boundary, "reasons": list(decision.reasons),
-            "rule_ids": [f.rule for f in decision.findings], "advisory_ids": list(advisory_ids),
-            "log_seq": decision.log_seq}
-    _write_private(folder / "meta.json", canonical(meta))
+    os.replace(taken, payload)
+    _write_private(folder / "meta.json", canonical(record))
     if signature is not None:
         try:
             _write_private(folder / "signature.json", canonical(signature))
         except ParseError:
             pass
-    return Held(sha, year, meta, payload)
+    return Held(sha, year, record, payload)
 
 
 def list_held(home: Home) -> list[Held]:

@@ -232,3 +232,20 @@ def test_pre_push_scans_a_merge_resolution(gate_home, repo, monkeypatch):       
     git(repo, "add", "a.txt")
     git(repo, "commit", "-q", "--no-edit")
     assert push_hook(repo, monkeypatch, line_for(repo)) == EXIT_DENIED
+
+
+def test_pre_push_with_a_remote_tip_never_fetched(gate_home, repo, monkeypatch, capsys):   # open item M3
+    commit(repo, "a.txt", b"fine\n")
+    head = git(repo, "rev-parse", "HEAD")
+    unknown = "ab" * 20
+    capsys.readouterr()
+    assert push_hook(repo, monkeypatch, f"refs/heads/main {head} refs/heads/main {unknown}\n") == 0
+    commit(repo, "b.txt", b"KEY = '" + AWS + b"'\n")
+    head = git(repo, "rev-parse", "HEAD")
+    assert push_hook(repo, monkeypatch, f"refs/heads/main {head} refs/heads/main {unknown}\n") == EXIT_DENIED
+    assert "Traceback" not in "".join(capsys.readouterr())
+
+
+def test_pre_push_scans_an_added_line_that_looks_like_a_header(gate_home, repo, monkeypatch):   # open item M3
+    commit(repo, "x.txt", b"++ key = " + AWS + b"\n")
+    assert push_hook(repo, monkeypatch, line_for(repo)) == EXIT_DENIED

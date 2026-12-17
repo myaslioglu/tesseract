@@ -15,6 +15,7 @@ from .schema import ParseError, is_hex64, object_id, parse_strict, sha256_hex, v
 
 RETIRE_LIST_MAX = 64 << 20
 SIGNING_ROLES = ("sign", "external")
+INCOMPLETE = "incomplete"          # a bundle whose listed files are not all there to be judged
 
 
 @dataclass(frozen=True)
@@ -124,8 +125,9 @@ def retire_list_from_bytes(data: bytes, list_sha256: str) -> frozenset[str] | No
 
 
 def _subject_matches(subject: dict, *, sha256: str, size: int, name: str,
-                     bundle: Mapping[str, tuple[int, str]] | None) -> tuple[bool | None, str | None]:
-    """(matches, claimed digest). matches is None when a bundle cannot be judged without its files."""
+                     bundle: Mapping[str, tuple[int, str]] | None) -> tuple[bool | str | None, str | None]:
+    """(matches, claimed digest). matches is None when a bundle cannot be judged without its files, and INCOMPLETE
+    when the file in hand matches but another file the bundle lists is missing."""
     if subject["kind"] == "file":
         return subject["sha256"] == sha256 and subject["size"] == size, subject["sha256"]
     listed = {f["path"]: (f["size"], f["sha256"]) for f in subject["files"]}
@@ -134,7 +136,11 @@ def _subject_matches(subject: dict, *, sha256: str, size: int, name: str,
         return None, claimed
     if name not in listed or listed[name] != (size, sha256):
         return False, claimed
-    return all(bundle.get(path) == entry for path, entry in listed.items()), claimed
+    if any(bundle.get(path) not in (None, entry) for path, entry in listed.items()):
+        return False, claimed
+    if any(path not in bundle for path in listed):
+        return INCOMPLETE, claimed
+    return True, claimed
 
 
 def classify(sig_obj: object, *, sha256: str, size: int, name: str, bundle: Mapping[str, tuple[int, str]] | None,
@@ -174,6 +180,10 @@ def _classify(sig_obj, *, sha256, size, name, bundle, trust, min_suite, now) -> 
         return SigCheck("false", **base)
     if matches is None:
         return SigCheck("untrusted", **base)
+    if matches == INCOMPLETE:
+        if verify_object(cert.pub, sig_obj):
+            return SigCheck(INCOMPLETE, **base)          # genuine, but its bundle is not all here: no evidence
+        matches = False
 
     genuine = verify_object(cert.pub, sig_obj) and matches
     if not genuine:

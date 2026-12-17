@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from .schema import ParseError, canonical, is_hex64, parse_strict, sha256_hex
+from .schema import MAX_BYTES, ParseError, canonical, is_hex64, parse_strict, sha256_hex
 from .trust import RETIRE_LIST_MAX
 
 _SEQ_FILE = re.compile(r"^[0-9]{8}\.json$")
@@ -38,7 +39,10 @@ def _files(path: Path, pattern: re.Pattern) -> list[Path]:
 
 
 def _parse(path: Path) -> object:
+    """The object in a feed file, or a ParseError; a file over the size limit is refused before it is read."""
     try:
+        if path.stat().st_size > MAX_BYTES:
+            return ParseError(f"{path.name} is over {MAX_BYTES} bytes")
         return parse_strict(path.read_bytes())
     except (OSError, ParseError) as exc:
         return exc if isinstance(exc, ParseError) else ParseError(str(exc))
@@ -81,18 +85,33 @@ def object_path(feed_dir: Path, obj: dict) -> Path:
     raise ValueError(f"{kind!r} objects do not go in the feed")
 
 
+def _same(path: Path, data: bytes) -> None:
+    if path.read_bytes() != data:
+        raise ValueError(f"{path} already holds a different object; published objects are never replaced")
+
+
 def _write_once(path: Path, data: bytes) -> None:
+    """Publish a whole object under its name, or nothing: write a temporary file, then link it into place (a link
+    is atomic and never replaces a file that is there). A crash leaves at most a *.tmp file, which no reader
+    takes and no commit includes."""
     if path.exists():
-        if path.read_bytes() != data:
-            raise ValueError(f"{path} already holds a different object; published objects are never replaced")
+        _same(path, data)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     try:
-        os.write(fd, data)
-        os.fsync(fd)
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            _same(path, data)
     finally:
-        os.close(fd)
+        tmp.unlink(missing_ok=True)
 
 
 def write_object(feed_dir: Path, obj: dict) -> Path:

@@ -233,3 +233,18 @@ def test_update_refuses_when_unhealthy(gate_home, wheel, tools, monkeypatch, cap
     assert main(["update"]) == EXIT_UNHEALTHY                              # final review I2: 23, like every action
     assert not [c for c in tools.calls() if c["tool"] in ("uv", "pipx") or c["argv"][:2] == ["release", "download"]]
     assert "unhealthy" in capsys.readouterr().err
+
+
+def test_revoked_release_is_unhealthy_and_update_still_runs(gate_home, wheel, tools):       # open item M5
+    home = gate_home.home
+    home.config_file.write_text(f'release_repo = "{REPO}"\n')
+    root_signs(gate_home, "release", release.release_args(wheel, "0.1.0"))
+    root_signs(gate_home, "revoke_release", {"version": "0.1.0"})
+    g = Gate.open(home, T0)
+    assert g.mode == "release" and "release_revoked" in g.state.health
+    assert release.running_mode(g.state.effective, "0.1.0") == ("release", ["release_revoked"])
+    assert main(["status"]) == EXIT_UNHEALTHY
+    newer = publish(wheel, tools, "0.2.0")
+    root_signs(gate_home, "release", release.release_args(newer, "0.2.0"))
+    assert main(["update"]) == 0
+    assert [c for c in tools.calls() if c["tool"] == "uv"]

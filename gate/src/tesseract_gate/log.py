@@ -112,15 +112,43 @@ class Log:
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            tmp = self.tip_path.with_suffix(".tmp")
-            tmp_fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(tmp_fd, canonical({"seq": entry["seq"], "hash": entry_hash(entry)}))
-                os.fsync(tmp_fd)
-            finally:
-                os.close(tmp_fd)
-            os.replace(tmp, self.tip_path)
+            self._write_tip(entry)
         return entry["seq"]
+
+    def _write_tip(self, entry: dict) -> None:
+        tmp = self.tip_path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, canonical({"seq": entry["seq"], "hash": entry_hash(entry)}))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, self.tip_path)
+
+    def crash_gap(self) -> tuple[int, int] | None:
+        """(remembered tip, last entry) when the log shows what a crash between an append and its tip leaves: a
+        whole chain whose last entry is exactly one past the remembered tip. None for anything else."""
+        try:
+            entries = list(self.entries())
+        except LogError:
+            return None
+        expected_seq, expected_prev = 1, self.genesis
+        for entry in entries:
+            if entry["seq"] != expected_seq or entry["prev"] != expected_prev:
+                return None
+            expected_prev, expected_seq = entry_hash(entry), expected_seq + 1
+        if len(entries) < 2 or self.remembered_tip() != (entries[-2]["seq"], entry_hash(entries[-2])):
+            return None
+        return entries[-2]["seq"], entries[-1]["seq"]
+
+    def repair_tip(self) -> tuple[int, int]:
+        """Accept the one entry past the remembered tip as the tip, under the log's lock (see crash_gap)."""
+        with self._locked():
+            gap = self.crash_gap()
+            if gap is None:
+                raise LogError("the log is not in the state a crash leaves; it cannot be repaired here")
+            self._write_tip(list(self.entries())[-1])
+            return gap
 
     def entries(self) -> Iterator[dict]:
         try:

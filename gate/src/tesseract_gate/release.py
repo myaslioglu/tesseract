@@ -97,11 +97,18 @@ def release_args(wheel: Path, version: str) -> dict:
 
 
 def running_mode(effective, version: str) -> tuple[str, list[str]]:
-    """('release', problems) when an unrevoked release names this version, else ('dev', [])."""
+    """('release', problems) when a release names this version, else ('dev', []).
+
+    A release the root has revoked is still checked file by file, and adds release_revoked: the gate is then
+    unhealthy and acts again once gate update has installed a newer release.
+    """
     statement = effective.releases.get(version)
+    problems = []
+    if statement is None and version in effective.revoked_releases:
+        statement = effective.revoked_releases[version]
+        problems.append("release_revoked")
     if statement is None:
         return "dev", []
-    problems = []
     have, want = installed_files(), statement["files"]
     problems += [f"file_mismatch:{path}" for path in sorted(set(have) | set(want)) if have.get(path) != want.get(path)]
     problems += [f"dependency:{r['name']}" for r in statement["requires"] if dist_version(r["name"]) != r["version"]]
@@ -114,6 +121,11 @@ def running_mode(effective, version: str) -> tuple[str, list[str]]:
 def _refuse(message: str) -> int:
     prompts.say(f"update refused: {message}")
     return 20
+
+
+def _blocking(gate) -> list[str]:
+    """Health problems that stop an update: all of them but a revoked release, which an update is there to cure."""
+    return [p for p in gate.state.health if p != "release_revoked"]
 
 
 def _wheel_artifact(statement: dict) -> dict | None:
@@ -129,13 +141,13 @@ def update(gate) -> int:
     from . import clock
     from .gate import Gate
     config = gate.config
-    if config.feed_remote and gate.state.healthy:
+    if config.feed_remote and not _blocking(gate):
         from .feed import Feed
         result = Feed(gate.home, config.feed_remote).pull()
         if not result.ok:
             return _refuse("the feed pull was refused: " + ", ".join(result.problems))
         gate = Gate.open(gate.home, clock.now())
-    if not gate.state.healthy:
+    if _blocking(gate):
         return _refuse(f"this gate is unhealthy ({', '.join(gate.state.health)}); reinstall by hand, after "
                        "comparing the wheel's digest with the root's release statement")
     releases = gate.state.effective.releases

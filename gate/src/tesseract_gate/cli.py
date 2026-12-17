@@ -246,6 +246,31 @@ def cmd_log_verify(args, home: Home) -> int:
     return EXIT_OK
 
 
+def cmd_log_repair(args, home: Home) -> int:
+    """After a crash between writing an entry and saving the tip, accept that entry as the tip (open item M7)."""
+    service = home.keys / "service.key"
+    if not service.exists():
+        raise UsageError("this machine is not enrolled: there is no log")
+    log = Log(home.log_dir, kid_in_file(service))
+    gap = log.crash_gap()
+    if gap is None:
+        prompts.say("gate: the log is not in the state a crash leaves (one whole entry past the remembered tip), "
+                    "so it may have been cut or rewritten; see gate log verify. A machine whose log cannot be "
+                    "trusted is revoked, not repaired.")
+        return EXIT_DENIED
+    need_terminal()
+    tip_seq, last_seq = gap
+    print(f"Entry {last_seq} was written and the tip still names entry {tip_seq}, as a crash between the two "
+          f"leaves it. The chain up to entry {last_seq} is whole.")
+    if prompts.ask(f"Type 'repair' to accept entry {last_seq} as the tip: ").strip() != "repair":
+        print("nothing was changed")
+        return EXIT_DENIED
+    log.repair_tip()
+    log.append(clock.now(), "log_repaired", actor="owner", detail={"from": tip_seq, "to": last_seq})
+    print(f"repaired: the tip names entry {last_seq}, and the repair is logged")
+    return EXIT_OK
+
+
 # --- sign and run -----------------------------------------------------------------------------------------------
 
 
@@ -329,6 +354,7 @@ def cmd_quarantine(args, home: Home) -> int:
         for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
                      "rule_ids", "advisory_ids", "log_seq"):
             print(f"{name}: {prompts.visible(held.meta.get(name))}")
+        print(f"later arrivals: {len(list((held.folder / 'arrivals').glob('*.json')))}")
         return EXIT_OK
     gate = _open(home)
     if args.action == "release":
@@ -601,7 +627,7 @@ def cmd_root_release(args, home: Home) -> int:
 
 def cmd_update(args, home: Home) -> int:
     from . import release
-    return release.update(_open(home))
+    return release.update(_open(home, allow=("release_revoked",)))
 
 
 # --- retirement --------------------------------------------------------------------------------------------------
@@ -798,6 +824,8 @@ def build_parser() -> argparse.ArgumentParser:
     log_sub = log.add_subparsers(dest="log_command", required=True)
     p = log_sub.add_parser("verify", help="recompute the whole chain")
     p.set_defaults(handler=cmd_log_verify)
+    p = log_sub.add_parser("repair", help="after a crash: accept the one entry past the remembered tip")
+    p.set_defaults(handler=cmd_log_repair)
     return parser
 
 
@@ -856,6 +884,9 @@ def main(argv: list[str] | None = None) -> int:
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
+    except Exception as exc:                             # never a traceback, and never an allow
+        prompts.say(f"gate: an unexpected error stopped this command ({type(exc).__name__}); nothing was allowed")
+        return EXIT_DENIED
     finally:
         _after_command(home)
 

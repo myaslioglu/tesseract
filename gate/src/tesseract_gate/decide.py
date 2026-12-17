@@ -23,6 +23,7 @@ _CODE_STATUS = {
     "false": ("deny", "false_signature"),
     "revoked": ("deny", "revoked_signature"),
     "retired_unlisted": ("deny", "retired_unlisted"),
+    "incomplete": ("deny", "bundle_incomplete"),
 }
 _BAD_GSIG = {"false": "false_signature", "revoked": "revoked_signature", "retired_unlisted": "retired_unlisted"}
 
