@@ -1,535 +1,477 @@
-# tesseract-gate: self-perception (öz algı), stage 1 at user level
+# tesseract-gate: self-perception as a distributed organism, stage 1
 
-Status: approved by the owner on 2026-12-17. Builds on the core
-(`2026-12-16-tesseract-gate-core-design.md`, "the core spec"). It does not
-need the agent-boundary design (`2026-12-17-tesseract-gate-agent-boundary-design.md`,
-on branch `agent-design`, not yet approved). Stage 1 sees AI agents as
-programs like any other (5.2), and a later agent boundary can enforce this
-design's decisions (5.8).
+Status: design, for the owner's approval. Date: 2026-12-17 (organism-first
+revision of the approved self-perception design). Builds on the core
+(`2026-12-16-tesseract-gate-core-design.md`, "the core spec").
 
-Decisions are marked by who made them:
-
-- **[user]** for the owner's answers in the design conversation;
-- **[our call]** for a proposal the owner did not correct and may still veto;
-- **[spec]** for what the core spec fixed.
+Decisions are marked by who made them: **[user]** the owner's answers,
+**[our call]** a proposal the owner did not correct and may still veto,
+**[spec]** what the core fixed.
 
 ## 1. Intent
 
 The owner's first request was a Tesseract that "secures itself by raising its
 self-awareness, can mutate and adapt, and transfers the countermeasure when
-there is a threat". The core built the trust machinery: hybrid post-quantum
-signatures, a signed feed, countermeasures that travel. What it recognises,
-though, is only what someone listed: signed threat lists, secret patterns,
-false signatures. The owner asked why the work had narrowed to AI agents, and
-said that **Tesseract should notice every kind of threat by itself** [user].
+there is a threat". Reviewing the first version of this design, the owner said
+it was being treated as an application glued to one machine, and corrected the
+framing [user]:
 
-This design gives the gate that ability, the way an immune system has it.
+> It should not be judged only as an independent lump of code tied to my Mac,
+> another local computer, or Windows. In the end it is a **life-unit that
+> tries to protect its population.**
 
-- **Self:** it learns each machine's normal.
-- **Non-self:** it notices what departs from that normal, listed or not.
-- **Its own decisions:** it decides on its own, within limits.
-- **Memory that spreads:** what it learns spreads to the owner's other
-  machines as signed immune memory.
+So Tesseract is one **distributed organism**. Its body is not any computer; it
+is the trust root, the signed feed, and the shared immune memory — pure
+information that lives in the whole population, not on one host. Each machine
+the owner enrols is a **cell** of that organism. A cell senses its own
+surroundings, defends itself, and feeds what it learns back into the body, so
+the organism's memory outlives any single cell.
 
-The research behind it is Tesseract's own evolve-4 (`docs/EVOLVE4.md`).
-Passing a countermeasure sideways lowered the breach rate, and the same
-channel let a forger trap half the populations. So everything shared here is
-signed, bounded and short-lived.
+This revision re-centres the design on the organism. The host — macOS, Linux,
+Windows, a server, a container — stops being the subject and becomes a
+replaceable pair of organs: **sense organs** that turn a substrate's reality
+into substrate-neutral observations, and **effectors** that carry out
+substrate-neutral actions. The body knows nothing about any operating system.
 
-Nothing can notice every threat. A careful attacker can behave like the
-normal, and a departure from the normal is not proof. The aim is to notice
-what is new without anyone listing it first, and to say why every time.
+The immune research behind it is Tesseract's own evolve-4 (`docs/EVOLVE4.md`):
+passing a countermeasure sideways lowered the breach rate, and the same
+channel let a forger trap half the populations. So everything the body shares
+is signed, bounded and short-lived, and the organism grows only as the owner
+wills (section 2).
 
-## 2. Goals, non-goals, anti-goals
+Nothing notices every threat. A careful attacker behaves like the normal, and
+a departure is not proof. The aim is to notice what is new without anyone
+listing it first, and to say why every time.
+
+## 2. The organism
+
+**The body [our call].** The body is substrate-free information and the pure
+logic over it:
+
+- the trust graph (the root, certificates, standings) and the keys;
+- the signed feed: advisories, manifests, immune memory;
+- each cell's learned self (baselines and detectors), kept locally;
+- the detection and decision logic, which is pure Python over observations and
+  reads nothing of any host.
+
+The body runs wherever Python and the crypto run. It persists in the feed and
+in every cell's copy; losing a cell loses no memory.
+
+**A cell [our call].** A cell is one gate instance the owner has enrolled: a
+machine key certified by the root. A cell carries the body, grows sense organs
+and effectors for its substrate, senses locally, scores departures, acts
+within its reach, and publishes confirmed immune memory back to the body.
+
+**Reproduction is the owner's, and only the owner's [user, spec].** A new cell
+is born **only when the owner enrols a machine** — the root certifies its key.
+The organism never copies or installs itself anywhere, never recruits a host
+on its own. This is both the reproduction rule and the first safety line: a
+self-spreading organism is one that, once hijacked, spreads against its own
+population — exactly evolve-4's forger result. Owner-born cells plus signed
+memory are what keep the organism from being turned on itself.
+
+**Substrate-independence [user].** The body privileges no operating system.
+Everything host-specific lives behind two ports (6.2). macOS and Linux organs
+ship in stage 1; a Windows, server or container organ is a later adapter, not
+a rewrite. Windows is therefore no longer a non-goal of the design — only of
+stage 1's shipped organs.
+
+**Self and non-self at two scales [our call].**
+
+- *Cell self:* the machine's learned normal (6.4, 6.5).
+- *Organism self:* the enrolled cells and their expected health. A cell that
+  drops to dev mode, mismatches its manifest, or an unhealthy gate is a sick or
+  foreign cell; the organism distrusts its signals, as the core's attestation
+  already judges (6.8).
+
+**Obedience to the owner [spec, user].** The organism decides and spreads on
+its own, but the owner is its override: pause, undo, and withdraw at any cell
+with the passphrase; the root alone births cells and alone loosens globally
+(with one narrow exception, 6.8). The organism never resists its owner.
+
+## 3. Goals, non-goals, anti-goals
 
 ### Goals
 
-**G1. Observe [user].** Three things:
+**G1. Observe [user].** Each cell senses, through its organs:
 
-- the machine's behaviour: running programs, new executables, startup items,
-  changes in sensitive folders, sign-ins;
-- what comes in and goes out: files, downloads, network connections, AI
-  agents' actions;
-- the gate itself and its fleet: its own files and log, the other machines'
-  manifests, unusual things in the feed.
+- its own behaviour: running executions, new code objects, autostart entries,
+  changes in sensitive stores, sign-ins;
+- what comes in and goes out: files, downloads, connections, what AI agents
+  run;
+- the organism: its own body files and log, the other cells' manifests,
+  unusual feed activity.
 
-**G2. Learn the normal [user].** Each machine observes for 14 days and only
-reports what it notices. After that it decides on its own, once its learning
-has been calm enough (5.5). It keeps learning slowly, because the normal
-drifts.
+**G2. Learn the normal [user].** A cell observes for 14 active days and only
+reports, then decides on its own once its learning has been calm enough (6.6).
+It keeps learning slowly, because the normal drifts.
 
-**G3. Notice by two layers, approach C [user]:**
+**G3. Notice by two layers, approach C [user]:** an innate layer of first-seen
+baselines, fast and explainable, and an adaptive layer of detectors that
+evolve by negative and clonal selection. The owner chose both, as the body has
+both.
 
-- an innate layer, first-seen baselines that are fast and explainable;
-- an adaptive layer, detectors that evolve by negative and clonal selection.
+**G4. Act within the cell's reach [user].** On code only [spec, see rails]:
+isolate a code object (quarantine the bytes), halt a running execution (pause,
+reversibly), or disable an autostart entry. What a substrate cannot do, its
+effector reports as "alert only".
 
-The owner picked these together, as the body has both.
+**G5. Spread through the body [user].** A cell publishes its confirmed
+countermeasures and immune memory to the body without asking, even on weak
+evidence. For this subsystem that replaces the core's "only conclusive
+evidence spreads automatically". What a receiving cell does with it is in 6.8;
+the owner chose this knowing a false alarm can spread too.
 
-**G4. Decide and act on its own [user].** Three actions:
-
-- move a suspicious program file to quarantine;
-- stop a suspicious program running under the owner's account;
-- disable a newly added startup item by moving it to quarantine.
-
-Two limits apply:
-
-- **Code only.** Actions bind code: programs, scripts, app bundles and
-  startup items, never a document. The core fixed this line for automatic
-  blocks, so that no one can get the owner's document quarantined everywhere
-  [spec, decision 6]. This subsystem keeps it for local actions too [our
-  call], and documents stay the core's concern at its boundaries.
-- **Stop means pause.** The program is paused, not ended, so nothing is lost
-  and undo resumes it (section 3) [our call].
-
-**G5. Spread on its own [user].** A machine publishes its countermeasures and
-its immune memory to the fleet without asking. This holds even on weak
-evidence, a departure from the normal. For this subsystem it replaces the
-core's rule that only conclusive evidence spreads automatically. The owner
-chose this knowing that a false alarm can spread too. What a receiving
-machine does with a countermeasure is in 5.7 [user].
-
-**G6. Say why.** Every autonomous action is logged and alerted with its
-reason: which layer, which baseline or detector, and what it saw. Content
-and secrets are never included.
+**G6. Say why [user].** Every autonomous action is logged and alerted with its
+reason — which layer, which baseline or detector, what it saw — never content
+or secrets.
 
 ### Non-goals, stage 1
 
-- **Blocking before something runs**, and network blocking. Both need system
-  privileges: on macOS a root service and an Endpoint Security system
-  extension, which need Apple's approval; on Linux, root with eBPF or
-  fanotify. That is stage 2, a separate project. This stage prepares its
-  interface (5.8) [user: staged].
-- Seeing or acting on other users' and the system's processes beyond what the
-  owner's account can see.
-- Antivirus-style malware signatures, and judging documents. Known-bad lists
-  stay the core's signed threat lists, and documents stay with the core's
-  checks.
-- Windows.
+- **Acting before something runs, and network blocking.** Both need deeper
+  organs than the owner's user level grants: on macOS an Endpoint Security
+  system extension, on Linux eBPF or fanotify, each needing system privilege.
+  That is a later stage of embodiment (6.10), a separate project [user: staged].
+- **Seeing or acting beyond the owner's account** on a host.
+- **Antivirus-style malware signatures, and judging documents.** Known-bad
+  lists stay the core's signed threat lists; documents stay with the core's
+  checks at its boundaries.
+- **Shipping a Windows / server / container organ.** The architecture allows
+  one; stage 1 does not build it.
 
 ### Anti-goals
 
-- **Content or secrets leaving the machine.** Observation data leaves only as
-  far as the core already lets names go:
-  - Alerts and reports follow the core's rule. They go to the owner's private
-    feed repository and may name programs, files and destinations. With
-    `redact_names` they give digests instead [spec, our call 12].
-  - Fleet advisories carry digests and detector parameters only, never a
-    name, path or address in the clear [our call].
-  - The observations themselves, the baselines and anything tuned on them
-    stay on the machine [our call].
-- **The gate spreading itself as software.** Countermeasures travel inside
-  the owner's fleet; the gate never installs itself anywhere [spec].
-- **The gate resisting its owner.** The owner can always pause it, undo any
-  action, and withdraw any of its countermeasures (section 3).
-- **Breaking the owner's work by stopping what must not be stopped** (5.6).
-- **An administrator password prompt.** Nothing in stage 1 runs a command
-  that asks for one [our call].
+- **The organism reproducing itself.** Only owner enrolment births a cell; the
+  gate never installs or copies itself anywhere [spec, user].
+- **Resisting the owner** [spec].
+- **Content or secrets leaving a cell**, beyond what the core already permits:
+  alerts and reports go to the owner's private feed and may name files, with
+  `redact_names` giving digests [spec]; fleet immune memory carries digests,
+  detector parameters and counts only, never a name, path or address [our
+  call]; observations and anything tuned on them stay on the cell [our call].
+- **Breaking the owner's work** by acting on what must never be stopped (6.7).
+- **An administrator-password prompt.** Nothing in stage 1 runs a command that
+  asks for one [our call].
 
-## 3. Safety rails [our call]
+## 4. Safety rails [our call]
 
-The owner chose full autonomy, and these rails keep that choice while limiting
-the damage of a wrong decision. The owner did not correct them when they were
-proposed. The builder check sharpened them, and the owner decided the points
-marked [user].
+The owner chose full autonomy; these rails keep that choice while bounding a
+wrong decision. The owner did not correct them, and set the points marked
+[user].
 
-### Lifetime and renewal
+**Reproduction.** A cell is born only by owner enrolment (section 2). Nothing
+here lets the organism enrol, install or copy itself.
 
-- **Countermeasures are short-lived.** Every autonomous countermeasure, local
-  or fleet-wide, lives 24 hours and then lapses unless it is renewed.
-- **Only a machine's own, fresh detection renews or confirms.**
-  - A detection counts when the machine's innate layer or one of its own
-    detectors made it, on a new event.
-  - Seeing the same program again is not a new event. This matches the core,
-    where the bytes arriving again never renew a block [spec §7.2].
-  - Nothing a machine was told counts as its own detection: not a received
-    countermeasure, not an adopted detector, not a score that a hint raised.
+**Lifetime and renewal.**
 
-  So what a machine was told never confirms, renews, clones or re-publishes
-  anything. One machine's false alarm cannot keep itself alive by bouncing
-  between machines, which is the trap evolve-4 found.
-- **Automatic renewal of a fleet countermeasure stops after 72 hours.**
-  After that it lives on only if the owner confirms it with `gate sense
-  confirm ID` at a terminal. Confirming issues the core's by-hand block with
-  the sign key, within its bounds. On the machine itself, each fresh
-  detection still acts again.
+- Every autonomous countermeasure, local or in the body, lives 24 hours and
+  then lapses unless renewed.
+- **Only a cell's own fresh detection renews or confirms.** A detection counts
+  when the cell's innate layer or one of its own detectors made it on a new
+  event; seeing the same code again is not a new event [spec §7.2]. Nothing a
+  cell was told — a received countermeasure, an adopted detector, a hint — ever
+  confirms, renews, clones or re-publishes. So one cell's false alarm cannot
+  keep itself alive by bouncing through the population (evolve-4's trap).
+- Automatic renewal of a body-wide countermeasure stops after 72 hours; past
+  that it lives only if the owner confirms it with `gate sense confirm ID`,
+  which issues the core's by-hand block with the sign key.
 
-### Limits
+**Limits.**
 
-- **Some things are never stopped** (5.6):
-  - code that carries the owner's accepted code signature;
-  - the gate, its launcher and its repair paths;
-  - the operating system's own processes;
-  - the owner's shell, terminal, editor and AI agent sessions;
-  - a short list the owner can extend.
-- **Daily caps per machine**, for each action and for fleet countermeasures.
-  The core's cap of 20 automatic advisories a day applies, and local actions
-  get their own caps.
-- **A doubtful machine is not trusted.** Countermeasures and memory from a
-  machine whose last manifest is in dev mode, mismatched, or from an unhealthy
-  gate are ignored by the others, as the core's attestation already judges
-  them.
+- Never acted on (6.7): the owner's accepted signed code; the gate, its
+  launcher and repair paths; the operating system's own processes; the owner's
+  shell, terminal, editor and AI-agent sessions; a list the owner extends;
+  whatever the owner has undone.
+- Daily caps per cell, for each action and for body countermeasures; the
+  core's 20-automatic-advisories-a-day cap applies.
+- A doubtful cell's signals and countermeasures are ignored by the others
+  (dev mode, manifest mismatch, unhealthy — the core's attestation).
 
-### The owner's controls
+**The owner's controls.**
 
-- **Pause.** `gate sense pause` at a terminal stops autonomous action at
-  once. Observation and alerts go on, and `gate sense resume` turns action
-  back on.
-- **Undo.** One command, `gate sense undo ID` at a terminal, undoes any
-  action:
-  - a paused program is resumed;
-  - a disabled startup item is put back;
-  - a quarantined file is released, through the core's release.
-- **Withdrawal, without the root [user].** With the machine's passphrase,
-  undo also withdraws the fleet countermeasure that went with the action,
-  from every machine.
-  - It does so with a new advisory, `sense_withdraw`, signed by the sign key
-    (5.7).
-  - It can name only this subsystem's automatic countermeasures. It can never
-    name the root's advisories, a by-hand advisory or the core's automatic
-    blocks.
-  - A thief who holds only the passphrase-less service key cannot withdraw
-    anything.
-- **Undo teaches [our call].** The undone program's exact digest becomes part
-  of the machine's self, so it is not acted on again, and a withdrawal
-  carries that to every machine. A changed program has a new digest and is
-  new again.
-- **A paused program stays paused [our call]** until the owner resumes it
-  with undo, or ends it as any program is ended. The daily report lists
-  paused programs. If anything other than the owner's undo resumes one, that
-  is strong evidence: the program is ended and its file quarantined.
-- **A self-brake [our call].** If the owner undoes 3 actions within 7 days,
-  the machine drops to alerts only for 7 days and says why.
+- **Pause:** `gate sense pause` stops autonomous action at once; observation
+  and alerts continue; `gate sense resume` restores it.
+- **Undo:** `gate sense undo ID` resumes a halted execution, restores a
+  disabled autostart, or releases a quarantined file. The undone code object's
+  digest joins the cell's self, so it is not acted on again.
+- **Withdrawal, without the root [user]:** with the machine's passphrase, undo
+  also withdraws the matching body countermeasure from every cell, by a
+  `sense_withdraw` signed with the sign key. It can name only this subsystem's
+  automatic countermeasures, never the root's or the core's. A thief holding
+  only the passphrase-less service key cannot withdraw anything.
+- **Stop means pause [our call]:** a halted execution is paused, not killed, so
+  undo loses nothing. If anything but the owner's undo resumes it, that is
+  strong evidence: it is terminated and its code object quarantined.
+- **A self-brake [our call]:** three undos within 7 days drop the cell to
+  alerts only for 7 days, with a reason.
 
-## 4. Approaches
+## 5. Approaches
 
-The owner picked **C, both layers together [user]**.
+The owner chose **organism-first [user]**, over two alternatives put to them:
 
-- **A. First-seen baselines only.** Explainable and calm, but it does not
-  evolve, and it misses an attacker who stays inside the normal.
-- **B. An artificial immune system only.** Evolving detectors adapt the most,
-  but they are hard to explain and noisy at first.
-- **C. Both, as in the body.** The innate layer (A) filters first and gives
-  every alarm a reason. The adaptive layer (B) looks for what A misses.
-  Confirmed threats become immune memory that spreads. It also maps evolve-4's
-  simulation onto a real system:
-  - the cassette becomes the detector;
-  - the channel becomes the signed feed;
-  - the forger's lesson becomes signatures and health checks.
+- **Organism-first (chosen).** The body (population, trust, immune memory,
+  decision) is the centre and is substrate-free; the host is a replaceable
+  organ/effector adapter. Costs a design-and-plan revision; buys
+  substrate-independence (Windows, servers, containers as future cells) and a
+  body that cannot be hijacked into spreading itself.
+- **Abstract the host only.** Keep stage-1 scope but isolate the host behind a
+  port now, defer the re-centring. Cheaper; leaves the organism layer implicit.
+- **As-is.** The host-first observer, with the fleet as a secondary layer.
 
-## 5. Design
+Within the organism, the detection design is approach C of the earlier
+conversation: innate and adaptive layers together, mapping evolve-4 onto a real
+system — the cassette becomes the detector, the channel the signed feed, the
+forger's lesson signatures and health checks.
 
-### 5.1 The observer
+## 6. Design
 
-`gate sense` is a long-running process at the owner's user level.
+### 6.1 The body (substrate-free)
 
-- **Installing.** The owner installs it with `gate sense install`, which
-  needs a terminal. That command writes a LaunchAgent on macOS, or a systemd
-  user unit on Linux. The gate never installs it by itself [spec].
-- **Health.** It runs only while the gate is healthy. When the gate is
-  unhealthy it observes and alerts, but takes no action.
-- **Enrolment first [spec].** Fleet behaviour needs an installed, enrolled
-  gate: a root, a root-signed release and the feed. On a gate in dev mode,
-  sense acts only locally, and the fleet ignores its countermeasures, as
-  attestation already judges. The development Mac has no installed gate yet.
+The body is the existing core (trust, crypto, feed, log, quarantine, decide)
+plus the new detection and decision logic, all pure Python over
+substrate-neutral values. It gains no host knowledge. New pieces: the innate
+layer (6.4), the adaptive layer (6.5), the sense decision (6.6), and the
+population immune response (6.8). Each is pure and never raises (a sensor
+parser, `innate.score`, `detectors.matches`, `decide.sense_decide`,
+`fleet.fold`), checked with hypothesis as the core checks its parsers.
 
-**The launcher holds the macOS grant [user].** On macOS, seeing and moving
-files in Downloads, Desktop and Documents needs Full Disk Access, which the
-owner grants in System Settings. The grant goes to a small launcher, not to
-Python:
+A cell is a long-running process, `gate sense`, at the owner's user level. It
+runs only while the gate is healthy; unhealthy, it observes and alerts but
+takes no action. It needs an enrolled, healthy gate to take part in the body;
+a dev-mode cell acts only locally and the body ignores it.
 
-- its source is a short Swift file in the repository, readable like the rest;
-- `gate sense install` builds it on the machine with the Command Line Tools'
-  `swiftc` (installed on the development Mac) and points the LaunchAgent at
-  it;
-- it starts the gate as its child without passing the grant on, and does
-  itself the few file operations that need the grant: scanning a protected
-  folder, measuring a file (digest, entropy, kind, signer), taking a code
-  file into quarantine and putting one back. No file content leaves it, so
-  the grant never reaches Python, whose interpreter and standard library the
-  owner's account can change [user, after the plan's builder check];
-- Python and gate upgrades leave the grant alone. A release that changes the
-  launcher's source needs the grant once more, and the installer says so.
+### 6.2 The two ports
 
-Granting it to the Python interpreter was rejected. Every Python upgrade would
-drop it silently, and any background job using the same Python would inherit
-it. Linux needs nothing like it.
+The body speaks a substrate-neutral vocabulary; organs and effectors translate.
 
-### 5.2 Sensors (G1)
+**Observations (afferent).** A sense organ turns its substrate's reality into
+`Observation`s: who, what, where, when, with the content's digest and never the
+content. The body's entity vocabulary:
 
-Each sensor turns what it sees into an observation: who, what, where, when.
-The observation keeps the content's digest and never the content itself.
+- a **code object** — a digest, with a path hint (a program file, script, app
+  bundle, autostart target);
+- a **running execution** — an opaque handle a cell can re-check ("is this
+  still the same execution?") and act on; on a host it is `(pid, start, path)`;
+- an **autostart entry** — a handle and its target code object;
+- a **channel** — `(code object, destination, port)`;
+- an **identity** — a signer class and optional team;
+- a **sign-in** — a principal and a source;
+- a **self event** — a body-file change, a log gap, an unhealthy state, a cell
+  mismatch, a feed anomaly.
 
-| sensor | stage 1 source (user level) | sees |
-|---|---|---|
-| processes | polling the process table (`ps` / libproc on macOS, `/proc` on Linux) | program path and digest, signing identity (`codesign`), parent chain, start time, user |
-| files | file events (FSEvents / inotify) on watched folders | new and changed files, executables, mass changes |
-| startup items | `~/Library/LaunchAgents`, `/Library/LaunchAgents` (read); login items, from the system's store where readable, never through a command that asks for an administrator password; systemd user units, autostart | new and changed startup items |
-| network | the owner's processes' sockets (`lsof -i` / `/proc/net`) | which program connects to which address and port, first seen |
-| sign-ins | `last`, and the unified log where readable | sign-ins and their sources |
-| AI agents | as programs: an agent session and what it starts are processes like any other; the agent boundary's log events add detail once it exists | what agents run, by lineage |
-| the gate and its fleet | its log, health, manifests, the feed | log gaps, unhealthy states, unusual feed activity, other machines' anomalies |
+**Actions (efferent).** An effector carries out substrate-neutral verbs:
 
-Measured on the development Mac by the builder check:
+- `isolate(code_object)` — quarantine the bytes;
+- `halt(running_execution)` / `resume` / `terminate`;
+- `disable(autostart_entry)`.
 
-- a user process reads the program paths of all processes (about 720) in
-  about 3 ms;
-- `lsof -i -n -P` takes about 0.03 s but shows only the owner's connections;
-- one unified-log query for sign-ins takes about 1.7 s, so it is polled
-  rarely.
+Each effector declares what its substrate supports; an unsupported verb becomes
+"alert only", never a silent failure.
 
-**Lineage [our call].** Each process carries its parent chain. Under a
-package manager, a build tool or an AI agent session, novelty is expected:
-new executables appear there all the time. About 280 changed in two weeks in
-this Mac's uv and npm caches alone. So under them a new file alone scores
-low, and departures in behaviour count:
+This boundary is the whole of the host coupling. A new substrate is a new organ
+and effector, nothing in the body.
 
-- connecting to a new destination;
-- adding a startup item;
-- touching the gate's home;
-- a burst of rewrites.
+### 6.3 Sense organs, stage 1
 
-What an agent runs is fair game, while the agent itself is never paused
-(5.6).
+| organ | macOS source | Linux source | yields |
+|---|---|---|---|
+| executions | libproc via ctypes | `/proc` | code object (path, digest, signer via `codesign`/none), parent chain, start, user |
+| files | FSEvents-style polling of watched stores | inotify-style polling | new/changed files, executables, mass changes |
+| autostart | `~/Library/LaunchAgents`, `/Library/LaunchAgents`, login-items store (read; never a password-prompting command) | systemd user units, autostart | new/changed entries and targets |
+| channels | `lsof -i -n -P` | `/proc/net/*` | code object → destination, port, first seen |
+| sign-ins | `last`, unified log where readable | `last`, journal where readable | sign-ins and sources |
+| the organism | its own body files, log, health, the feed, other cells' manifests | same (substrate-free) | self events |
 
-### 5.3 Innate layer: first-seen baselines (G3)
+AI-agent activity is sensed as ordinary executions: an agent session and what
+it starts are executions like any other. A later agent organ can add detail,
+but stage 1 needs no unapproved design for it. What an agent runs is fair game;
+the agent session itself is never halted (6.7).
 
-The innate layer keeps a baseline of entities and relations seen on this
-machine:
+Measured on the development Mac: reading all ~720 executions' paths takes about
+3 ms; `lsof -i -n -P` about 0.03 s (owner's connections only); a sign-in log
+query about 1.7 s, so it is polled rarely.
 
-- executables, by digest and path;
-- signing identities;
-- parent and child pairs;
-- program and destination pairs;
-- startup items;
-- sign-in sources;
-- the rates of file changes.
+**Lineage [our call].** Each execution carries its parent chain. Under a package
+manager, a build tool or an agent session, new code is expected (about 280 new
+executables in two weeks in this Mac's caches alone), so there novelty alone
+scores low and only behaviour counts — a new destination, a new autostart, a
+touch of the body's files, a burst of rewrites.
 
-After the learning period, a new entity or relation is scored by its context,
-and context raises the score. For example:
+### 6.4 Innate layer: first-seen baselines
 
-- a new executable from Downloads;
-- with no known signer;
-- that opens a network connection;
-- or that adds a startup item.
+The cell keeps a baseline of what it has seen: code objects by digest and path,
+signers, parent–child pairs, code-object–destination pairs, autostart entries,
+sign-in sources, and file-change rates. After learning, a new entity or
+relation is scored by context, and context raises the score — a new code object
+from downloads, with no known signer, that opens a connection, or adds an
+autostart entry; or a burst of rewrites with rising entropy. Scoring rules are
+data shipped in the release, and every score names the facts behind it.
 
-So is a burst of changes to many files with rising entropy. The scoring rules
-are data shipped in the release, and every score names the facts it came from.
+### 6.5 Adaptive layer: evolving detectors
 
-### 5.4 Adaptive layer: evolving detectors (G3)
+A detector is a small bounded pattern over observation **feature classes** — the
+kind of store, the signer class, the lineage, the port class, the age, not any
+name — so a detector holds no name, path or address, and sharing one leaks
+none. Detectors are data; they never execute.
 
-**Representation.** A detector is a small, bounded pattern over observation
-features, such as a region in a feature space that has a fixed schema.
-Detectors are data: they never execute.
+- **Negative selection:** a detector that matches the cell's own normal is
+  discarded; only those silent on self are kept.
+- **Clonal selection:** a detector whose alarm is *confirmed* is cloned and its
+  clones mutated within bounds; an unused one fades. An alarm is confirmed when
+  the innate layer scores the same event high, the core's evidence agrees, the
+  owner confirms it, or another healthy cell detected the same entity **on its
+  own** (section 4: what a cell was told never confirms).
+- **Bounds:** a fixed population size, fixed mutation bounds; the core's
+  security parameters (suites, policy, keys) never mutate. A detector alone acts
+  only above the innate layer's action threshold.
+- **Provenance:** every detector records whether it is the cell's own or
+  adopted from a named body countermeasure; an adopted one acts only while its
+  source lives, becomes watch-only when the source lapses, and is removed when
+  the source is cancelled or withdrawn.
+- **Immune memory:** a confirmed detector becomes a memory cell, published to
+  the body (6.8); other cells adopt it after their own negative selection.
 
-The features are classes, not names: the kind of folder (downloads, temporary,
-applications), the signer's class, the port, the parent's kind. So a
-detector holds no name, path or address, and sharing one leaks none [our
-call].
+### 6.6 Deciding
 
-**Negative selection.** In the learning period and afterwards, a detector
-that matches the normal is discarded. Only detectors that stay silent on the
-machine's self are kept.
+A pure function combines the two layers' scores, the core's evidence and the
+cell's state into a verdict, logged through the core log with `boundary="sense"`.
 
-**Clonal selection.** A detector whose alarm is **confirmed** is cloned, and
-its clones are mutated within bounds to sharpen it. One that stays unused
-fades. An alarm counts as confirmed when one of these agrees with it:
+- **Learning:** every decision is "observe", logged and reported as "would have
+  acted". It ends on day 15 only if the last 7 active days held at most one
+  would-act; else learning continues, with a reason, until the owner forces it
+  with `gate sense start`.
+- **Acting:** nothing, an alert, or an action on a code object (isolate, halt,
+  disable), each with a body countermeasure, within the caps and the
+  never-act list.
+- A block never stops code carrying an accepted code signature [spec].
 
-- the innate layer scores the same event above its threshold;
-- another healthy machine detected the same entity on its own (section 3:
-  what it was told does not count);
-- the core's evidence agrees (a signed threat-list match, a false signature);
-- the owner confirms it with `gate sense confirm ID`.
+The core's `decide` stays pure and unchanged; the sense decision is a separate
+pure function with the same no-raise and logging rules.
 
-**Bounds.** The population has a fixed maximum size, mutation has fixed
-bounds, and the core's security parameters (suites, policy, keys) are never
-mutated. A detector's alarm alone can act only above the score the innate
-layer would need.
+### 6.7 What is never acted on
 
-**Provenance [our call].** Every detector and every alarm records where it
-came from: this machine's own, or adopted from a named advisory.
+The gate, its home and its launcher; the owner's accepted signed code; the
+operating system's own processes (on macOS Apple-signed platform binaries and
+the processes the system depends on); the owner's shell, terminal, editor and
+AI-agent sessions — what they start is not exempt; a list the owner extends
+with `gate sense allow PATH|DIGEST`; and whatever the owner has undone. A code
+object on this list is never isolated either.
 
-- **While its source advisory lives,** an adopted detector raises scores and
-  acts like the machine's own. It never confirms, clones, renews or
-  re-publishes anything (section 3).
-- **When its source lapses,** it stays as a watch-only detector: it raises a
-  score and alerts, but never acts.
-- **When its source is cancelled** by the root or withdrawn by the owner, it
-  is removed.
+### 6.8 The population immune response
 
-**Immune memory.** A confirmed detector becomes a memory cell. It is
-published to the fleet as a signed, short-lived advisory (5.7), and other
-machines add it to their populations after their own negative selection
-against their own self.
+Body countermeasures are new signed advisory actions, in their **own chain** so
+older gates never parse them. A cell signs them with its service key as
+automatic advisories, within the caps; they expire in 24 hours unless renewed
+by the cell's own fresh detection (section 4).
 
-### 5.5 Deciding (G4)
+- **`sense_block`** — a code object's digest. Code only [spec, decision 6].
+- **`sense_memory`** — a detector definition; a receiving cell runs it through
+  its own negative selection, then adopts it with its provenance.
+- **`sense_watch`** — the digest of a destination or signer, to score higher;
+  an alert hint only.
+- **`sense_withdraw`** — signed by a cell's sign key, by hand, with the
+  passphrase (section 4); names this subsystem's automatic countermeasures
+  only; the one place a machine key loosens anything.
 
-The two layers' scores, the core's evidence and the machine's state are
-combined into a decision. The decision is logged through the core's log, with
-boundary `sense`.
+**What a receiving cell does [user].**
 
-- **In the learning period**, every decision is "observe": it is logged and
-  reported as "would have acted".
-- **The end of learning [our call].** On day 15 the machine starts acting
-  only if, in the last 7 days of learning, it would have acted at most once.
-  Otherwise it keeps learning and says why in the daily report. The owner can
-  start it anyway with `gate sense start` at a terminal.
-- **After the learning period** a decision can be:
-  - nothing;
-  - an alert only;
-  - or an action on code: quarantine the program file, pause the program,
-    disable the startup item.
-
-  Actions come with a fleet countermeasure, within the caps and the
-  never-stop list.
-
-**One rule from the core spec still holds:** a block never stops code that
-carries an accepted code signature [spec].
-
-The core's `decide` stays pure, and the new decisions are a separate pure
-function with the same no-raise and logging rules [our call].
-
-### 5.6 What is never stopped
-
-- the gate itself, its home and its launcher;
-- the owner's accepted signed code;
-- the operating system's own processes: on macOS, Apple-signed platform
-  binaries and the processes the system depends on;
-- the owner's shell, terminal and editor, and the AI agent sessions the owner
-  runs, such as Claude Code. What they start is not exempt [our call];
-- a list the owner extends with `gate sense allow PATH|DIGEST`, at a
-  terminal;
-- what the owner has undone (section 3).
-
-A file under the never-stop list is not quarantined either.
-
-### 5.7 Spreading (G5)
-
-The fleet countermeasures are new advisory actions. Machines sign them with
-their service key, as automatic advisories, within the caps. They expire in
-24 hours unless they are renewed (section 3). Adding them extends the core's
-closed evidence list, through a root-signed release [spec §7.2].
-
-- **`sense_block`:** a program's digest. Code only [spec, decision 6].
-- **`sense_memory`:** a detector definition. Other machines run it through
-  their own negative selection, then add it with its provenance (5.4).
-- **`sense_watch`:** the digest of a destination or a signing identity, to
-  score higher. It is an alert hint only. A plain digest of an address can
-  be guessed by trying addresses. That is accepted, because the feed is the
-  owner's private repository and its reports already name files [our call].
-- **`sense_withdraw`:** signed by a machine's sign key, by hand, with the
-  passphrase (section 3) [user].
-  - It names automatic sense advisories only.
-  - It adds the undone digest to every machine's self.
-  - It is the one place a machine key loosens anything. The owner's rule that
-    only the root loosens gets this narrow exception, for this subsystem's
-    own countermeasures.
-
-**What a receiving machine does [user].** It looks at whether the program is
-new to it:
-
-- **Code new to it,** not part of its learned self: it acts on sight. It
-  quarantines the file, pauses the program and refuses `gate run`.
+- **Code new to it** (not in its learned self): it acts on sight — isolates the
+  file, halts the execution, refuses `gate run`.
 - **Code it knows as normal:** it alerts and raises the score only, and acts
   only if its own evidence agrees.
 
-A real threat that reaches another machine is new there, so it is stopped at
-once. A false alarm, or a thief's forged countermeasure, cannot stop the
-programs a machine already runs every day.
+So a real threat reaching another cell is new there and is stopped at once,
+while a false alarm — or a thief's forged countermeasure — cannot stop the code
+a cell already runs every day. A receiving cell also ignores a doubtful
+issuer's countermeasures, applies them only outside its never-act list, and
+logs each one.
 
-A receiving machine also:
+**A stolen service key [spec, user]** can publish up to 20 `sense_block`s a
+day. They bind code only, never the owner's signed code, act on sight only on
+code new to a cell, and lapse within 24 hours; the owner withdraws them with
+the passphrase, without the root.
 
-- ignores countermeasures from a doubtful issuer (section 3);
-- applies them only outside its never-stop list;
-- logs every one it applies.
+### 6.9 Embodiment on macOS: the launcher
 
-**A stolen service key [spec, user].** A thief can publish up to 20
-`sense_block`s a day. They bind code only and never the owner's signed code.
-They act on sight only where the program is new, and they lapse within 24
-hours. The owner withdraws them with the passphrase, without the root.
+A sense organ needs its substrate's senses. On macOS, seeing and moving files
+in Downloads, Desktop and Documents needs Full Disk Access, which the owner
+grants in System Settings. The grant goes to a small launcher, not to Python
+[user]:
 
-### 5.8 The stage-2 seam
+- its source is a short, readable Swift file in the repository;
+- `gate sense install` builds it on the machine with the Command Line Tools'
+  `swiftc` and points the LaunchAgent at it;
+- it starts the gate as its child **without passing the grant on**, and itself
+  does the few file operations that need it — scan a watched store, measure a
+  file, take a code object into quarantine, put one back — returning no content.
+  So the grant never reaches Python, whose interpreter and standard library the
+  owner's account can change;
+- Python and gate upgrades leave the grant alone; a change to the launcher's
+  own source needs the grant again, and the installer says so.
 
-The decision function and the actions sit behind an interface with two
-calls:
+This is wholly a property of the macOS organ. Linux needs nothing like it; a
+future organ brings its own embodiment.
 
-- "may this happen?", before execution and before a connection;
-- "act on this", after the fact.
+### 6.10 Stages of embodiment
 
-Stage 1 implements only the second, through user-level actions. A future
-system-level enforcer can answer the first: an Endpoint Security extension,
-or eBPF. A later agent boundary can call the same interface, and refuse a
-tool call that touches a blocked digest.
+The decision and the effectors sit behind an interface with two calls: "may
+this happen?", before execution or a connection, and "act on this", after the
+fact. Stage 1 implements only the second, through user-level effectors. A later
+stage — an Endpoint Security extension, eBPF, a Windows service — answers the
+first and gives the cell deeper organs, with the same body. A later agent organ
+can call the same interface to refuse a tool call that touches a blocked digest.
 
-### 5.9 Resources
+### 6.11 Resources
 
-The observer is meant to stay below about 2% of one core on average, and under
-a set memory size, with polling intervals tuned to that. It is measured in
-tests on recorded event streams.
+A cell stays below about 2% of one core on average and under a set memory size,
+polling intervals tuned to that, measured on recorded streams.
 
-## 6. Testing
+## 7. Testing
 
-- **Recorded normal streams [our call].**
-  - The learning period records the machine's normal. The recording, and
-    anything tuned on it, stays on that machine.
-  - A local evaluation there reports the false-action rate.
-  - Public CI runs on synthetic streams only, and no release ships anything
-    learned from the owner.
-  - The target is at most one false action a week, the same bar as the end
-    of learning (5.5).
-- **Planted anomalies.** Each of these is noticed:
-  - a new unsigned executable from Downloads that connects out;
-  - a new LaunchAgent pointing into a temporary folder;
-  - a burst of high-entropy file rewrites;
-  - a sign-in from a new source;
-  - a gap in the gate's own log;
-  - a script an agent session starts that writes into the gate's home.
+- **Recorded normal streams [our call]:** learning records the cell's normal;
+  the recording and anything tuned on it stay on the cell; a local evaluation
+  reports the false-action rate; public CI runs on synthetic streams only; no
+  release ships anything learned from the owner. The bar is at most one false
+  action a week.
+- **Planted anomalies**, each noticed with a reason that names the facts: a new
+  unsigned executable from downloads that connects out; a new autostart into a
+  temporary store; a burst of high-entropy rewrites; a sign-in from a new
+  source; a gap in the body's log; a script an agent starts that writes into
+  the body's files.
+- **Substrate port:** the body decides identically given the same observations,
+  whichever organ produced them; an effector that cannot perform a verb yields
+  "alert only".
+- **The learning period:** 14 active days of observe-only; day 15 acts only if
+  calm.
+- **The rails:** 24-hour expiry and renewal only by own fresh detection;
+  nothing told confirms, renews or re-publishes; the 72-hour ceiling and
+  `confirm`; the receiving rule (on sight for new code, alert for known); the
+  caps; the never-act list; pause/resume; every undo path and the withdrawal
+  with the passphrase (refused for anything but this subsystem's automatic
+  countermeasures, and without the passphrase); an undone digest is not acted
+  on again; a halted execution resumed by another is terminated and quarantined;
+  the self-brake; a doubtful issuer ignored; a memory cell through the
+  receiver's own negative selection; the launcher's grant never reaching its
+  child.
+- **Reproduction:** nothing in sense enrols, installs or copies a cell; a cell
+  joins the body only through `gate enroll` and a root certificate.
+- **Privacy:** no feed object holds a name, path, address or content; alerts and
+  reports follow the core's rules and `redact_names`.
+- **No raise**, and **no administrator prompt** (a source scan for the banned
+  commands).
 
-  The action and the countermeasure follow, with a reason that names the
-  facts.
-- **Lineage.** On a stream with a package manager installing new
-  executables, nothing is acted on; the same executables connecting to a new
-  destination are noticed.
-- **The learning period.** For 14 days the observer acts on nothing and
-  reports "would have acted". On day 15 it acts if its last week was calm
-  enough, and otherwise keeps learning.
-- **The rails:**
-  - expiry, and renewal only by the machine's own fresh detection;
-  - nothing a machine was told confirms, renews, clones or re-publishes;
-  - the 72-hour ceiling, and `gate sense confirm`;
-  - the receiving rule: on sight for new code, an alert for known code;
-  - the caps;
-  - the never-stop list (signed code, system processes, the gate, the
-    launcher, the shell and agent sessions);
-  - pause and resume;
-  - every undo path, and the withdrawal with the passphrase. The withdrawal
-    is refused for any advisory other than this subsystem's automatic ones,
-    and without the passphrase;
-  - an undone digest is not acted on again;
-  - a paused program resumed by anything but undo is ended and its file
-    quarantined;
-  - the self-brake;
-  - an issuer in dev mode or unhealthy is ignored;
-  - a memory cell goes through the receiver's own negative selection, turns
-    watch-only when its source lapses, and is removed when it is withdrawn;
-  - the launcher's grant never reaches its child, and the launcher does
-    nothing but its four file operations.
-- **Privacy.** No feed object holds a name, path, address or content.
-  Alerts and reports follow the core's rules and `redact_names`.
-- **No raise.** Never-raise properties hold for every sensor parser and for
-  the decision function.
-- **No administrator prompt.** Nothing in sense runs a command that asks for
-  one.
-
-## 7. Left to the builder
+## 8. Left to the builder
 
 - The feature schema, the detector representation and the mutation operator.
 - The scores, thresholds and context weights, tuned on synthetic streams and
-  the owner's own learning, and shipped as data in the release without
-  anything learned from the owner.
-- Polling intervals and resource budgets per platform.
-- The platform details of each sensor, and what is readable without root.
-- The exact never-stop list per platform.
+  the owner's own learning, shipped as release data with nothing learned from
+  the owner.
+- Polling intervals and resource budgets per substrate.
+- The exact organ and effector details per substrate, and what is readable or
+  doable without system privilege.
+- The exact never-act list per substrate.
 - The launcher's protocol, and how it keeps the grant from its child.
 - The lineage features, and which tools count as package managers and build
   tools.
-- The format of action IDs.
+- The handle a running execution and an autostart entry carry across the port.
+- The format of action IDs, and how `gate sense confirm ID` is entered.
