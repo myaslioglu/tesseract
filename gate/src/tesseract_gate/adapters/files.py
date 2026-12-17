@@ -444,8 +444,8 @@ def send_out(gate: Gate, paths: list[Path], *, to: Path | None = None, as_json: 
 
 
 def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decision, to: Path | None) -> bool:
-    import shutil
     from ..gate import _hash_file
+    from ..newfile import write_new
     where = path
     if to is not None:
         Path(to).mkdir(parents=True, exist_ok=True)
@@ -453,17 +453,14 @@ def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decisio
         if where.exists():
             raise UsageError(f"{_show(where)} already exists")
     try:
+        if to is not None:                               # a new file, never through a link, at any size
+            write_new(where, 0o644, data=data, source=path if data is None else None)
         if data is not None and to is not None:
-            fd = os.open(where, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            try:
-                os.write(fd, data)
-            finally:
-                os.close(fd)
             sha, size = sha256_hex(data), len(data)
         else:
-            if to is not None:
-                shutil.copyfile(path, where)
             sha, size = _hash_file(where)
+    except FileExistsError:                              # a file or a link, live or broken, holds the name
+        raise UsageError(f"{_show(where)} already exists") from None
     except OSError as exc:
         raise UsageError(f"cannot write {_show(where)}: {exc.strerror or exc}") from None
     if sha != decision.sha256:

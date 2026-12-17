@@ -23,6 +23,7 @@ from .crypto import sign_object
 from .decide import Decision
 from .errors import OwnerNeeded, UsageError
 from .home import Home
+from .newfile import write_all, write_new
 from .schema import ParseError, canonical, parse_strict, sha256_hex
 from .trust import classify
 
@@ -56,18 +57,12 @@ class Incoming:
     name: str
 
 
-def _write_all(fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        view = view[os.write(fd, view):]
-
-
 def _write_private(path: Path, data: bytes, mode: int = 0o600) -> None:
     tmp = path.with_name(path.name + ".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
         try:
-            _write_all(fd, data)
+            write_all(fd, data)
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -121,7 +116,7 @@ def _copy(src: int, copy: Path) -> tuple[str, int]:
         try:
             while block := os.read(src, CHUNK):
                 digest.update(block)
-                _write_all(out, block)
+                write_all(out, block)
                 size += len(block)
             os.fsync(out)
             os.fchmod(out, 0o400)
@@ -230,32 +225,11 @@ def _file(home: Home, copy: Path, record: dict, signature: object | None, year: 
         raise
 
 
-def _write_new(source: Path, target: Path, mode: int, times: tuple[int, int] | None = None) -> None:
-    """Copy source into a new file at target, never through a link: the name is created exclusively and without
-    following a link, so a file or a link already there, live or broken, raises FileExistsError. The mode, and the
-    times if given, are set through the descriptor. A copy that cannot be finished is removed."""
-    out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        try:
-            with open(source, "rb") as fh:
-                while block := fh.read(CHUNK):
-                    _write_all(out, block)
-            os.fchmod(out, mode)
-            if times is not None and os.utime in os.supports_fd:
-                os.utime(out, ns=times)
-            os.fsync(out)
-        finally:
-            os.close(out)
-    except BaseException:
-        target.unlink(missing_ok=True)
-        raise
-
-
 def _put_back(copy: Path, path: Path, st: os.stat_result) -> bool:
     """Write the copy's bytes back at path, with the file's mode and times, unless another file has taken the name.
     True if the file is back."""
     try:
-        _write_new(copy, path, stat.S_IMODE(st.st_mode) & 0o777, (st.st_atime_ns, st.st_mtime_ns))
+        write_new(path, stat.S_IMODE(st.st_mode) & 0o777, source=copy, times=(st.st_atime_ns, st.st_mtime_ns))
     except OSError:
         return False
     copy.unlink(missing_ok=True)
@@ -414,8 +388,8 @@ def _occupant(path: Path) -> str | None:
 
 def release(gate, held: Held, *, to: Path | None) -> int:
     """Give a held file back: at its original path if that name is free, else at --to DIR. The file is created
-    there exclusively and never through a link (_write_new): a name taken by a file, or by a link live or broken,
-    is refused and the file stays in quarantine. The local release is written only once the file is back."""
+    there exclusively and never through a link (newfile.write_new): a name taken by a file, or by a link live or
+    broken, is refused and the file stays in quarantine. The local release is written only once the file is back."""
     if "root" in holders(gate, held):
         prompts.say("only the root can cancel this block: the file stays in quarantine")
         return EXIT_DENIED
@@ -443,7 +417,7 @@ def release(gate, held: Held, *, to: Path | None) -> int:
         raise UsageError(f"cannot make {prompts.visible(target.parent)} ({_why(exc)}); the file stays in "
                          "quarantine") from None
     try:
-        _write_new(held.payload, target, 0o644)
+        write_new(target, 0o644, source=held.payload)
     except FileExistsError:
         raise UsageError(f"{prompts.visible(target)} was taken meanwhile; the file stays in quarantine") from None
     except OSError as exc:

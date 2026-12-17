@@ -1,6 +1,7 @@
 """The three minors the review of the open items deferred (PR #32): m2, how quarantine takes a file; m3, what a
-failure after the take leaves; m6, feed files written whole and read within the size limit. Then the two
-write-through follow-ups found on the way: a release, and a feed write, never land through a planted link."""
+failure after the take leaves; m6, feed files written whole and read within the size limit. Then the
+write-through follow-ups found on the way: a release, a feed write and gate out --to never land through a planted
+link."""
 
 import errno
 import json
@@ -460,3 +461,34 @@ def test_feed_readers_skip_what_writers_refuse(gate_home, tmp_path):
     (home.feed / "advisories" / k.public.kid).symlink_to(chain_elsewhere, target_is_directory=True)
     assert read_objects(home.feed).advisories == {}                 # read_objects already skipped this one
     assert _own_chain(home, k.public.kid) == []
+
+
+@pytest.mark.parametrize("size", [10, 40])                          # under and over a scan limit of 16 bytes
+def test_out_to_never_writes_through_a_link_there(gate_home, tmp_path, capsys, size):
+    gate_home.home.config_file.write_text("[scan]\nmax_bytes = 16\n")
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"n" * size)
+    to, elsewhere = tmp_path / "outbox", tmp_path / "elsewhere"
+    to.mkdir()
+    elsewhere.mkdir()
+    (to / "notes.txt").symlink_to(elsewhere / "planted.txt")        # broken: nothing is there yet
+    gate_home.scripted.answers = [SIGN_PASS]
+    capsys.readouterr()
+    assert main(["out", str(f), "--to", str(to)]) == 2
+    err = capsys.readouterr().err
+    assert f"{to / 'notes.txt'} already exists" in err and "Traceback" not in err
+    assert not (elsewhere / "planted.txt").exists() and (to / "notes.txt").is_symlink()
+    assert not (to / "notes.txt.gsig").exists()
+
+
+def test_out_to_still_writes_a_file_over_the_scan_limit(gate_home, tmp_path):
+    gate_home.home.config_file.write_text("[scan]\nmax_bytes = 16\n")
+    f = tmp_path / "notes.txt"
+    f.write_bytes(b"n" * 40)
+    to = tmp_path / "outbox"
+    to.mkdir()
+    gate_home.scripted.answers = [SIGN_PASS]
+    assert main(["out", str(f), "--to", str(to)]) == 0
+    sent = to / "notes.txt"
+    assert sent.read_bytes() == f.read_bytes() and stat.S_IMODE(sent.stat().st_mode) == 0o644
+    assert json.loads((to / "notes.txt.gsig").read_bytes())["subject"]["sha256"] == sha256_hex(b"n" * 40)
