@@ -8,12 +8,12 @@ A remote that no longer descends from that head (rewound or rewritten), a chain 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import alerts, clock
+from .feedfiles import write_copy
 from .home import Home
 from .keys import read_pin
 from .schema import ParseError, canonical, parse_strict
@@ -193,16 +193,14 @@ class Feed:
             _write(seen_path, canonical(sorted(seen | {adv_id for adv_id, _ in new})))
 
     def publish_own(self) -> None:
-        """Copy this machine's certificates into the feed, and the pin as root.pub.json (for reading only)."""
+        """Copy this machine's certificates into the feed, and the pin as root.pub.json (for reading only). Each copy
+        is written whole; one already there with other bytes is rewritten only if it does not parse, as a copy that
+        a crash cut short does not (feedfiles.write_copy)."""
         for cert_file in sorted(self.home.certs.rglob("*.json")):
-            target = self.dir / "certs" / cert_file.relative_to(self.home.certs)
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(cert_file, target)
-        pub = self.dir / "root.pub.json"
-        if not pub.exists() and self.home.pin_file.exists():
-            read_pin(self.home.pin_file)
-            shutil.copyfile(self.home.pin_file, pub)
+            write_copy(self.dir / "certs" / cert_file.relative_to(self.home.certs), cert_file.read_bytes())
+        if self.home.pin_file.exists():
+            read_pin(self.home.pin_file)                 # only a pin that reads as one is published
+            write_copy(self.dir / "root.pub.json", self.home.pin_file.read_bytes())
 
     def _ok(self, *args: str) -> bool:
         env = _git_env()

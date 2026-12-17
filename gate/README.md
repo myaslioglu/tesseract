@@ -204,10 +204,20 @@ provenance signature then stays in the gate's store). `gate out` sends the
 bytes it scanned, and refuses a file that changed after its scan.
 `gate in --watch` sends alerts and publishes its blocks after every pass, and
 decides a file it denied only once, until the file changes. `gate in` takes
-files, not symbolic links. A bundle with a listed file missing is refused as
-`bundle_incomplete`: it is not a false signature, so it blocks nothing
-elsewhere. Bundles leave out Python's caches (`__pycache__`, `*.pyc`); sign
-again any bundle signed by an earlier build that listed them.
+files, not symbolic links, and quarantines only a file with one name: a file
+it would quarantine that has another name (a hard link) is denied and left
+where it is, because taking one name would leave the bytes under the other. A
+bundle with a listed file missing is refused as `bundle_incomplete`: it is not
+a false signature, so it blocks nothing elsewhere. Bundles leave out Python's
+caches (`__pycache__`, `*.pyc`); sign again any bundle signed by an earlier
+build that listed them.
+
+Quarantine copies a file in, then removes it, so what it holds is exactly what
+it took. If filing it then fails (a full disk, say), the file is put back where
+it was; if it cannot go back (another file took its name meanwhile, say), it
+stays in `quarantine/.incoming/` with a note beside it. `gate quarantine list`
+shows such a file as `incoming (not filed)`, with its name and size, and
+`gate status` counts them. Move it out by hand.
 
 Exit codes: 0 done, 2 a usage error, 20 denied or refused, 21 quarantined, 22
 the owner is needed at a terminal, 23 the gate is unhealthy. An unhealthy gate

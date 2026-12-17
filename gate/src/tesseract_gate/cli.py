@@ -221,6 +221,10 @@ def cmd_status(args, home: Home) -> int:
         lines.append(f"automatic blocks today: {_automatic_today(g)}")
     lines.append(f"alerts queued: {len(alerts.pending(home))}")
     lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
+    from .quarantine import list_incoming
+    waiting = len(list_incoming(home))
+    if waiting:
+        lines.append(f"files waiting in quarantine/.incoming, not filed: {waiting} (see gate quarantine list)")
     lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
     print("\n".join(lines))
     return EXIT_OK if s.healthy else EXIT_UNHEALTHY
@@ -353,6 +357,9 @@ def cmd_quarantine(args, home: Home) -> int:
         for h in quarantine.list_held(home):
             print(f"{h.sha256[:16]}  {h.year}  {prompts.visible(h.meta.get('original_name'))}  "
                   f"{', '.join(h.meta.get('reasons', []))}")
+        for waiting in quarantine.list_incoming(home):                    # taken, never filed: moved out by hand
+            print(f"incoming (not filed)  {prompts.visible(waiting.name)}  {waiting.size} bytes  "
+                  f"{prompts.visible(waiting.path)}")
         return EXIT_OK
     if not args.digest:
         raise UsageError(f"quarantine {args.action} needs a digest")
@@ -397,14 +404,16 @@ def cmd_hook(args, home: Home) -> int:
 
 
 def _write_report(home: Home) -> None:
-    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4)."""
+    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4), written to a temporary
+    file and renamed over the day's earlier report, so the report there is always whole."""
+    from .feedfiles import write_whole
     from .gate import Gate
     from .report import daily_report
     g = Gate.open(home, clock.now())
     day = _date(g.now)
     folder = home.feed / "reports" / (g.machine or "machine")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (folder / f"{day}.md").write_text(daily_report(g, day), encoding="utf-8")
+    write_whole(folder / f"{day}.md", daily_report(g, day).encode("utf-8"), replace=True)
 
 
 def cmd_feed(args, home: Home) -> int:

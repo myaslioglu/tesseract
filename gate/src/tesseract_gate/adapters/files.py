@@ -287,7 +287,15 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
             print_decision(decision)
         if decision.verdict == "quarantine":
             ids = [a.id for a in _block_advisories(gate, decision.sha256)] if decision.sha256 else []
-            quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
+            try:
+                quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
+            except quarantine.NotTaken as exc:                 # nothing was filed: the log and the owner hear why
+                gate.log_event("quarantine_failed", subject=path.name, sha256=decision.sha256, actor=actor,
+                               detail={"problem": str(exc)})
+                prompts.say(f"denied {_show(path.name)}: {', '.join(decision.reasons)}; not quarantined: "
+                            f"{_show(exc)}")
+                denied = True
+                continue
             companion = sigstore.gsig_path(path)
             if sigstore.exists(companion):
                 companion.unlink()

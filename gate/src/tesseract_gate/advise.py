@@ -12,8 +12,8 @@ from pathlib import Path
 from . import prompts
 from .advisory import Advisory, bounds_problem, make_advisory
 from .errors import UsageError
-from .feedfiles import write_object
-from .schema import ParseError, object_id, parse_strict
+from .feedfiles import _parse, write_object
+from .schema import ParseError, object_id
 from .trust import classify
 
 DAY = 86_400
@@ -21,14 +21,16 @@ issued_this_run: list[str] = []
 
 
 def _own_chain(home, kid: str) -> list[dict]:
+    """This machine's chain under kid, up to the first file that is unreadable: one that does not parse, is over
+    the size limit or is not a regular file (feedfiles._parse reads nothing else)."""
     folder = home.feed / "advisories" / kid
     out = []
     if folder.is_dir():
         for path in sorted(folder.glob("[0-9]" * 8 + ".json")):
-            try:
-                out.append(parse_strict(path.read_bytes()))
-            except (OSError, ParseError):
+            obj = _parse(path)
+            if isinstance(obj, ParseError):
                 break
+            out.append(obj)
     return out
 
 
