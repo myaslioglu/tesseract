@@ -119,6 +119,8 @@ class Home:
                 data = tomllib.loads(self.config_file.read_text(encoding="utf-8"))
             except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
                 raise ConfigError(f"config.toml: {exc}") from None
+            except OSError as exc:
+                raise ConfigError(f"config.toml cannot be read: {exc.strerror or exc}") from None
         for name in sorted(set(data) - _KNOWN):
             warnings.append(f"config.toml: unknown key {name!r} ignored")
 

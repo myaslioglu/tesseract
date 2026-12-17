@@ -18,13 +18,15 @@ from pathlib import Path
 from typing import Mapping
 
 from . import clock
-from .schema import ParseError, canonical, is_hex64, parse_strict
+from .schema import ParseError, canonical, is_hex64, parse_strict, sha256_hex
 
 _SAFE = re.compile(r"[^A-Za-z0-9_-]")
 _UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f`]")
 DAY = 86_400
 SEND_TIMEOUT = 30
 SENT_KEEP = 2 * DAY
+DAILY_ISSUES = 25                  # issues of one kind a gate opens in a UTC day; past it, one overflow issue a day
+_BUDGET = "_issues_today"
 
 
 def _queue_dir(home) -> Path:
@@ -32,7 +34,9 @@ def _queue_dir(home) -> Path:
 
 
 def _queue_path(home, kind: str, key: str) -> Path:
-    return _queue_dir(home) / f"{_SAFE.sub('_', kind)}-{_SAFE.sub('_', str(key))[:16]}.json"
+    """One queue file per kind and whole key (hashed, so keys that share a prefix never merge)."""
+    digest = sha256_hex(f"{kind}/{key}".encode("utf-8", "surrogateescape"))[:32]
+    return _queue_dir(home) / f"{_SAFE.sub('_', kind)}-{digest}.json"
 
 
 def _write(path: Path, data: bytes) -> None:
@@ -168,23 +172,59 @@ def send_pending(home, config, repo: str | None) -> int:
 
 
 def _send_locked(home, config, repo: str, gh: str) -> int:
+    """Oldest alerts first, and each kind with its own daily number of issues, so a flood of one kind (junk files
+    in the inbox) never holds back another (a revoked key, a rollback)."""
     now = clock.now()
+    today = now // DAY
     sent = {k: v for k, v in _read_sent(home).items() if now - v["at"] < SENT_KEEP}
     machine, count = _this_machine(home, config), 0
-    for path in sorted(_queue_dir(home).glob("*.json")):
+    queued = []
+    for path in _queue_dir(home).glob("*.json"):
         try:
             alert = parse_strict(path.read_bytes())
-            ident = _ident(str(alert["kind"]), str(alert["key"]))
+            kind, key = str(alert["kind"]), str(alert["key"])
         except (OSError, ParseError, KeyError, TypeError):
             continue
+        first = alert.get("first_at") if isinstance(alert.get("first_at"), int) else 0
+        queued.append((first, path.name, path, alert, kind, key))
+    queued.sort(key=lambda q: (q[0], q[1]))
+    held_back: dict[str, int] = {}
+    for _, _, path, alert, kind, key in queued:
+        ident = _ident(kind, key)
         last = sent.get(ident)
         if last is not None and now - last["at"] < DAY:
             sent[ident] = {"at": last["at"], "count": last["count"] + int(alert.get("count", 1))}
         else:
+            budget_key = f"{_BUDGET}/{kind}"
+            budget = sent.get(budget_key)
+            if budget is None or budget["at"] // DAY != today:
+                budget = {"at": today * DAY, "count": 0}
+            if budget["count"] >= DAILY_ISSUES:
+                held_back[kind] = held_back.get(kind, 0) + 1
+                continue                                     # this kind waits for tomorrow; the others go on
             if not _gh(gh, repo, *_issue(alert, machine, config.redact_names)):
                 break
             sent[ident] = {"at": now, "count": int(alert.get("count", 1))}
+            budget["count"] += 1
+            sent[budget_key] = budget
             count += 1
         _write(_sent_path(home), canonical(sent))
         path.unlink(missing_ok=True)
+    for kind, waiting in sorted(held_back.items()):
+        count += _overflow(gh, repo, sent, machine, now, kind=kind, waiting=waiting)
+    _write(_sent_path(home), canonical(sent))
     return count
+
+
+def _overflow(gh: str, repo: str, sent: dict, machine: str, now: int, *, kind: str, waiting: int) -> int:
+    """Once a day for a kind past its daily number of issues: one issue that says how many of it wait."""
+    key = f"{kind}-day{now // DAY}"
+    ident = _ident("alert_overflow", key)
+    if ident in sent:
+        return 0
+    alert = {"kind": "alert_overflow", "key": key, "count": 1, "first_at": now, "last_at": now,
+             "summary": {"held_back": kind, "waiting": waiting, "daily_limit": DAILY_ISSUES}}
+    if not _gh(gh, repo, *_issue(alert, machine, False)):
+        return 0
+    sent[ident] = {"at": now, "count": 1}
+    return 1

@@ -192,7 +192,9 @@ def cmd_status(args, home: Home) -> int:
     g = Gate.open(home, clock.now())
     s = g.state
     lines = ["health: healthy" if s.healthy else f"health: UNHEALTHY ({', '.join(s.health)})",
-             f"mode: {g.mode}", f"machine: {g.machine or 'not enrolled'}"]
+             f"mode: {g.mode}" + (" (this release is revoked by the root: run gate update)"
+                                  if g.extra.get("release_revoked") else ""),
+             f"machine: {g.machine or 'not enrolled'}"]
     for role, kid in (("sign", g.sign_kid), ("service", g.service_kid)):
         if kid:
             cert = s.trust.key(kid)
@@ -246,6 +248,36 @@ def cmd_log_verify(args, home: Home) -> int:
     return EXIT_OK
 
 
+def cmd_log_repair(args, home: Home) -> int:
+    """After a crash between writing an entry and saving the tip, accept that entry as the tip (open item M7)."""
+    service = home.keys / "service.key"
+    if not service.exists():
+        raise UsageError("this machine is not enrolled: there is no log")
+    log = Log(home.log_dir, kid_in_file(service))
+    gap = log.crash_gap()
+    if gap is None:
+        prompts.say("gate: the log is not in the state a crash leaves (one whole entry past the remembered tip), "
+                    "so it may have been cut or rewritten; see gate log verify. A machine whose log cannot be "
+                    "trusted is revoked, not repaired.")
+        return EXIT_DENIED
+    need_terminal()
+    tip_seq, last_seq = gap
+    last = list(log.entries())[-1]
+    print(f"Entry {last_seq} was written and the tip still names entry {tip_seq}, as a crash between the two "
+          f"leaves it. The chain up to entry {last_seq} is whole.")
+    print(f"Entry {last_seq}: {prompts.visible(last['event'])} at {_date(last['ts'])} "
+          f"{time.strftime('%H:%M:%S', time.gmtime(last['ts']))} UTC, by {prompts.visible(last['actor'])}"
+          + (f", subject {prompts.visible(last['subject'])}" if last["subject"] else "")
+          + (f", verdict {last['verdict']}" if last["verdict"] else ""))
+    if prompts.ask(f"Type 'repair' to accept entry {last_seq} as the tip: ").strip() != "repair":
+        print("nothing was changed")
+        return EXIT_DENIED
+    log.repair_tip()
+    log.append(clock.now(), "log_repaired", actor="owner", detail={"from": tip_seq, "to": last_seq})
+    print(f"repaired: the tip names entry {last_seq}, and the repair is logged")
+    return EXIT_OK
+
+
 # --- sign and run -----------------------------------------------------------------------------------------------
 
 
@@ -263,7 +295,7 @@ def _open(home: Home, allow: tuple[str, ...] = ()):
     if problems:
         gate.alert("unhealthy", gate.machine or "unknown", machine=gate.machine, problems=",".join(gate.state.health))
         raise Unhealthy(f"the gate is unhealthy ({', '.join(gate.state.health)}); it will not act until gate "
-                        "status shows it healthy (status, log verify and attest still work)")
+                        "status shows it healthy (status, log verify, log repair and attest still work)")
     return gate
 
 
@@ -329,6 +361,7 @@ def cmd_quarantine(args, home: Home) -> int:
         for name in ("sha256", "size", "original_name", "original_path", "received_at", "boundary", "reasons",
                      "rule_ids", "advisory_ids", "log_seq"):
             print(f"{name}: {prompts.visible(held.meta.get(name))}")
+        print(f"later arrivals: {len(list((held.folder / 'arrivals').glob('*.json')))}")
         return EXIT_OK
     gate = _open(home)
     if args.action == "release":
@@ -798,6 +831,8 @@ def build_parser() -> argparse.ArgumentParser:
     log_sub = log.add_subparsers(dest="log_command", required=True)
     p = log_sub.add_parser("verify", help="recompute the whole chain")
     p.set_defaults(handler=cmd_log_verify)
+    p = log_sub.add_parser("repair", help="after a crash: accept the one entry past the remembered tip")
+    p.set_defaults(handler=cmd_log_repair)
     return parser
 
 
@@ -856,6 +891,10 @@ def main(argv: list[str] | None = None) -> int:
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_USAGE
+    except Exception as exc:                             # never a traceback, and never an allow
+        prompts.say(f"gate: an unexpected error stopped this command ({type(exc).__name__}); what it did before "
+                    "stopping is in the log (gate status)")
+        return EXIT_DENIED
     finally:
         _after_command(home)
 

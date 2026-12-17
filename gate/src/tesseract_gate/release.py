@@ -97,11 +97,16 @@ def release_args(wheel: Path, version: str) -> dict:
 
 
 def running_mode(effective, version: str) -> tuple[str, list[str]]:
-    """('release', problems) when an unrevoked release names this version, else ('dev', [])."""
-    statement = effective.releases.get(version)
+    """('release', problems) when a release names this version, else ('dev', []).
+
+    A release the root has revoked is still a release: the gate checks its files against it as before, keeps
+    working, and says it is revoked (is_revoked) in gate status and an alert, until gate update installs a newer
+    one. Revoking a release never locks a gate, the root's own included, out of anything.
+    """
+    statement = effective.releases.get(version) or effective.revoked_releases.get(version)
+    problems = []
     if statement is None:
         return "dev", []
-    problems = []
     have, want = installed_files(), statement["files"]
     problems += [f"file_mismatch:{path}" for path in sorted(set(have) | set(want)) if have.get(path) != want.get(path)]
     problems += [f"dependency:{r['name']}" for r in statement["requires"] if dist_version(r["name"]) != r["version"]]
@@ -114,6 +119,11 @@ def running_mode(effective, version: str) -> tuple[str, list[str]]:
 def _refuse(message: str) -> int:
     prompts.say(f"update refused: {message}")
     return 20
+
+
+def is_revoked(effective, version: str) -> bool:
+    """True when the root has revoked the release this version runs, and has not released it again."""
+    return version not in effective.releases and version in effective.revoked_releases
 
 
 def _wheel_artifact(statement: dict) -> dict | None:
@@ -141,6 +151,9 @@ def update(gate) -> int:
     releases = gate.state.effective.releases
     newest = max(releases, key=parse_version, default=None)
     if newest is None or parse_version(newest) <= parse_version(__version__):
+        if is_revoked(gate.state.effective, __version__):
+            return _refuse(f"release {__version__} is revoked and the root has published nothing newer; run gate "
+                           "update again once it has")
         print(f"up to date: no release newer than {__version__}")
         return 0
     statement = releases[newest]

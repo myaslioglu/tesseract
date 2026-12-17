@@ -39,7 +39,10 @@ the plan it was built from is
   manifest, so another machine can see if a log was cut or rewritten.
 - **Alerts** become issues in the feed repository, so they reach the owner's
   phone. An alert names kinds, digests and file names (only digests with
-  `redact_names`), never content and never a secret.
+  `redact_names`), never content and never a secret. A gate opens at most 25
+  issues of each kind a day, oldest first, so a flood of one kind never holds
+  back another; past that, one issue a day says how many of that kind wait in
+  `gate status`.
 
 ## What it does not protect against
 
@@ -191,6 +194,7 @@ for reading: the anchor is the fingerprint you confirm. Then run
 | `gate feed pull` / `gate feed push [--report]` | sync with the other machines; `--report` also publishes today's report |
 | `gate status` | health, keys and their expiry, feed age, policy, advisories, queued alerts |
 | `gate log verify` | recompute the log's chain and compare it with this machine's manifests |
+| `gate log repair` | after a crash: accept the one entry written past the remembered tip (see Recovery) |
 | `gate attest [--check]` | write this machine's manifest, or compare the others' |
 
 Code that is not signed asks you at a terminal (the `--inspect` flow) and
@@ -199,13 +203,81 @@ signature there wins over a provenance one, and `gate out` keeps it (the
 provenance signature then stays in the gate's store). `gate out` sends the
 bytes it scanned, and refuses a file that changed after its scan.
 `gate in --watch` sends alerts and publishes its blocks after every pass, and
-decides a file it denied only once, until the file changes.
+decides a file it denied only once, until the file changes. `gate in` takes
+files, not symbolic links. A bundle with a listed file missing is refused as
+`bundle_incomplete`: it is not a false signature, so it blocks nothing
+elsewhere. Bundles leave out Python's caches (`__pycache__`, `*.pyc`); sign
+again any bundle signed by an earlier build that listed them.
 
 Exit codes: 0 done, 2 a usage error, 20 denied or refused, 21 quarantined, 22
 the owner is needed at a terminal, 23 the gate is unhealthy. An unhealthy gate
-denies every check and refuses to act; only `status`, `log verify`, `attest`
-and `quarantine list|show` still work, and, on a machine not enrolled yet,
+denies every check and refuses to act; only `status`, `log verify`,
+`log repair`, `attest` and `quarantine list|show` still work, and, on a machine
+not enrolled yet,
 `init`, `enroll` and the root device's `backup`, `check` and `certify`.
+
+### The inbox watcher, unattended
+
+The gate installs no service. To keep `gate in --watch` running, write a unit
+yourself; find the path of `gate` with `command -v gate`. On macOS, save this as
+`~/Library/LaunchAgents/local.tesseract-gate.watch.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.tesseract-gate.watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/YOU/.local/bin/gate</string>
+    <string>in</string>
+    <string>--watch</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>StandardOutPath</key><string>/Users/YOU/Library/Logs/tesseract-gate-watch.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/tesseract-gate-watch.log</string>
+</dict>
+</plist>
+```
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.tesseract-gate.watch.plist
+launchctl bootout gui/$(id -u)/local.tesseract-gate.watch      # to stop it
+```
+
+On Linux, save this as `~/.config/systemd/user/tesseract-gate-watch.service`:
+
+```ini
+[Unit]
+Description=tesseract-gate inbox watcher
+
+[Service]
+ExecStart=%h/.local/bin/gate in --watch
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now tesseract-gate-watch
+```
+
+`PATH` must reach `gh` and `git`, for alerts and for publishing blocks. An
+unhealthy gate refuses to start watching (exit 23); the unit retries once a
+minute. On Linux a user unit runs only while you are logged in, unless you run
+`loginctl enable-linger $USER` once. On macOS an inbox inside Downloads,
+Desktop or Documents is readable by a launchd agent only after you give `gate`
+(or its Python) Full Disk Access in System Settings, Privacy & Security.
 
 ## Countermeasures
 
@@ -305,6 +377,12 @@ Each machine follows the rotation on its next `gate feed pull`.
   gate root certify req.json --root-dir NEW --out certs.json   # where the new root is
   gate enroll --install certs.json
   ```
+- **A crash while the log was written.** If the machine stopped between writing
+  a log entry and saving its tip, the gate reports `log_tip_mismatch` and stays
+  unhealthy: its log takes no entry until then, so nothing can hide the gap.
+  `gate log repair` shows that one entry and accepts it as the tip after you
+  type `repair`, and logs the repair. It refuses anything else (a log cut short,
+  an entry rewritten): a log that cannot be trusted means revoking the machine.
 
 ## Updates
 
@@ -325,10 +403,10 @@ unhealthy gate. A gate whose version has a release statement checks its
 installed files and dependencies against it at every start; one without runs
 in `dev` mode and says so.
 
-## Open items
-
-The review of the core left ten minor findings for later; they are listed in
-[`docs/open-items.md`](docs/open-items.md).
+When the root revokes a release (`gate root advise revoke-release VERSION`),
+every gate running it says so in `gate status` and in an alert once a day, and
+keeps working. `gate update` installs the next release as soon as the root
+publishes one; until then it exits 20 and says why.
 
 ## Development
 

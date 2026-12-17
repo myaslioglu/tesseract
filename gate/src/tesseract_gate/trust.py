@@ -15,6 +15,7 @@ from .schema import ParseError, is_hex64, object_id, parse_strict, sha256_hex, v
 
 RETIRE_LIST_MAX = 64 << 20
 SIGNING_ROLES = ("sign", "external")
+INCOMPLETE = "incomplete"          # a bundle whose listed files are not all there to be judged
 
 
 @dataclass(frozen=True)
@@ -124,8 +125,9 @@ def retire_list_from_bytes(data: bytes, list_sha256: str) -> frozenset[str] | No
 
 
 def _subject_matches(subject: dict, *, sha256: str, size: int, name: str,
-                     bundle: Mapping[str, tuple[int, str]] | None) -> tuple[bool | None, str | None]:
-    """(matches, claimed digest). matches is None when a bundle cannot be judged without its files."""
+                     bundle: Mapping[str, tuple[int, str]] | None) -> tuple[bool | str | None, str | None]:
+    """(matches, claimed digest). matches is None when a bundle cannot be judged without its files, and INCOMPLETE
+    when the file in hand matches but another file the bundle lists is missing."""
     if subject["kind"] == "file":
         return subject["sha256"] == sha256 and subject["size"] == size, subject["sha256"]
     listed = {f["path"]: (f["size"], f["sha256"]) for f in subject["files"]}
@@ -134,7 +136,11 @@ def _subject_matches(subject: dict, *, sha256: str, size: int, name: str,
         return None, claimed
     if name not in listed or listed[name] != (size, sha256):
         return False, claimed
-    return all(bundle.get(path) == entry for path, entry in listed.items()), claimed
+    if any(bundle.get(path) not in (None, entry) for path, entry in listed.items()):
+        return False, claimed
+    if any(path not in bundle for path in listed):
+        return INCOMPLETE, claimed
+    return True, claimed
 
 
 def classify(sig_obj: object, *, sha256: str, size: int, name: str, bundle: Mapping[str, tuple[int, str]] | None,
@@ -174,8 +180,12 @@ def _classify(sig_obj, *, sha256, size, name, bundle, trust, min_suite, now) -> 
         return SigCheck("false", **base)
     if matches is None:
         return SigCheck("untrusted", **base)
+    # A bundle with a listed file missing is judged like a whole one (genuineness, the key's standing, its list, the
+    # suite), and is "incomplete" only where it would otherwise be accepted: never evidence, never a way around an
+    # alert the key's standing calls for.
+    incomplete = matches == INCOMPLETE
 
-    genuine = verify_object(cert.pub, sig_obj) and matches
+    genuine = verify_object(cert.pub, sig_obj) and (incomplete or matches)
     if not genuine:
         return SigCheck({"live": "false", "lapsed": "untrusted"}.get(standing, "retired_unlisted"), **base)
 
@@ -187,4 +197,4 @@ def _classify(sig_obj, *, sha256, size, name, bundle, trust, min_suite, now) -> 
             return SigCheck("retired_unlisted", **base)
     if suite_rank(cert.pub.suite) < suite_rank(min_suite):
         return SigCheck("weak", **base)
-    return SigCheck("accepted", **base)
+    return SigCheck(INCOMPLETE if incomplete else "accepted", **base)

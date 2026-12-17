@@ -233,3 +233,25 @@ def test_update_refuses_when_unhealthy(gate_home, wheel, tools, monkeypatch, cap
     assert main(["update"]) == EXIT_UNHEALTHY                              # final review I2: 23, like every action
     assert not [c for c in tools.calls() if c["tool"] in ("uv", "pipx") or c["argv"][:2] == ["release", "download"]]
     assert "unhealthy" in capsys.readouterr().err
+
+
+def test_revoked_release_is_reported_and_the_gate_keeps_working(gate_home, wheel, tools, capsys):  # M5, review I2
+    from tesseract_gate.alerts import pending
+    home = gate_home.home
+    home.config_file.write_text(f'release_repo = "{REPO}"\n')
+    root_signs(gate_home, "release", release.release_args(wheel, "0.1.0"))
+    root_signs(gate_home, "revoke_release", {"version": "0.1.0"})
+    g = Gate.open(home, T0)
+    assert g.mode == "release" and g.state.healthy and g.extra.get("release_revoked")
+    assert release.running_mode(g.state.effective, "0.1.0") == ("release", [])
+    assert "release_revoked" in {a["kind"] for a in pending(home)}
+    capsys.readouterr()
+    assert main(["status"]) == 0 and "revoked" in capsys.readouterr().out
+    assert main(["update"]) == EXIT_DENIED                    # revoked, and nothing newer to install
+    assert "revoked" in capsys.readouterr().err
+    gate_home.scripted.answers = [ROOT_PASS]                  # the root machine is not locked out
+    assert main(["root", "advise", "block", "ab" * 32, "--root-dir", str(gate_home.root_dir)]) == 0
+    newer = publish(wheel, tools, "0.2.0")
+    root_signs(gate_home, "release", release.release_args(newer, "0.2.0"))
+    assert main(["update"]) == 0
+    assert [c for c in tools.calls() if c["tool"] == "uv"]

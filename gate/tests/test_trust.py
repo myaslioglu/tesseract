@@ -147,8 +147,11 @@ def test_bundle_rules():
     assert cls(t, s, b"x", name="other.py", bundle=dict(measured, **{"other.py": (1, sha256_hex(b"x"))})).status == "false"
     changed = dict(measured, **{"helper.py": (5, sha256_hex(b"X = 2"))})
     assert cls(t, s, files["main.py"], name="main.py", bundle=changed).status == "false"
-    missing = {"main.py": measured["main.py"]}
-    assert cls(t, s, files["main.py"], name="main.py", bundle=missing).status == "false"
+    missing = {"main.py": measured["main.py"]}                       # open item M1: not false, so no E1
+    assert cls(t, s, files["main.py"], name="main.py", bundle=missing).status == "incomplete"
+    other = bundle_sig(key(), files, cert=c)                         # well formed, but not k's signature
+    forged = dict(s, sig=other["sig"])
+    assert cls(t, forged, files["main.py"], name="main.py", bundle=missing).status == "false"
 
 
 def test_bundle_signature_without_measured_files_is_untrusted():
@@ -163,3 +166,17 @@ def test_bundle_signature_without_measured_files_is_untrusted():
 def test_classify_never_raises(junk):
     assert cls(TRUST, junk, b"x").status in {"none", "untrusted", "false", "accepted", "weak", "revoked",
                                               "retired_unlisted"}
+
+
+
+def test_an_incomplete_bundle_never_hides_the_keys_standing():                            # review m1
+    from tesseract_gate.trust import Retirement
+    r, k = root_key(), key()
+    files = {"main.py": b"import helper", "helper.py": b"X = 1"}
+    missing = {"main.py": (len(files["main.py"]), sha256_hex(files["main.py"]))}
+    retired_cert = cert(r, k, nb=T0 - 400 * DAY, na=T0 - DAY)
+    s = bundle_sig(k, files, cert=retired_cert)
+    retired = trust_of(r, retired_cert, retired={k.public.kid: Retirement(0, frozenset())})
+    assert cls(retired, s, files["main.py"], name="main.py", bundle=missing).status == "retired_unlisted"
+    lapsed = trust_of(r, retired_cert)
+    assert cls(lapsed, s, files["main.py"], name="main.py", bundle=missing).status == "untrusted"
