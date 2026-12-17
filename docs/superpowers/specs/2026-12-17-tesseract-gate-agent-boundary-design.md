@@ -36,11 +36,25 @@ Goals, as the owner chose them **[user]**:
   threat lists is replaced by a short notice before the model sees it, and is
   kept in quarantine for the owner **[our call]**.
 - **G4. Read-only while the gate is down** **[user]**. While the gate cannot
-  vouch for anything (unhealthy, a broken install, a hook that crashes or
-  times out), the agent may still read and search files in its project,
-  unchecked. Shell commands, writes, web access and MCP tools are refused until
-  the gate is healthy. The owner's prompts still pass, unchecked, because they
-  come from the owner **[our call]**.
+  vouch for anything, the agent may still read and search files in its
+  project, unchecked. Shell commands, writes, web access and MCP tools are
+  refused until the gate is healthy.
+  - **A project is a real project folder [user].** A session started in `~`, in
+    `/`, or in any folder above `~` has none, and reads nothing unchecked.
+  - **Prompts.** The owner's prompts still pass, unchecked, because they come
+    from the owner **[our call]**.
+  - **Session tools.** Tools that only talk to the owner or manage the session
+    also pass, so a gate that is down can still say so **[our call]**.
+- **G6. No blind spot passes silently [user].** Some output reaches the model
+  where no hook can rewrite it:
+  - a tool call that fails;
+  - files @-mentioned in a prompt;
+  - events from long-running monitors.
+
+  Where it can be seen and holds a stopping secret or a threat, the gate stops
+  the agent's turn before the next model call, and tells the owner to rewind.
+  @-mentioned files go through Read, where they are checked. Monitor events
+  stay a documented limit.
 - **G5. Every decision is logged**, as in the core **[spec]**.
 
 Non-goals:
@@ -130,6 +144,20 @@ core section 7.2 is unchanged.
 
 **`out`/`prompt`** runs the secret scan of core section 9 on the prompt text.
 
+**The gate's own source must not match its own rules [our call].** The
+root-key marker (`TESSERACT-GATE-KEY-ROOT`, in `crypto.py`'s markers and in
+the `gate-root-key` rule of `checks/secrets.py`) and the secret vectors in the
+tests appear literally in the gate's source today. Without a fix:
+
+- an agent working on the gate would be refused for good, since the
+  `gate-root-key` finding can never be overridden;
+- a push of the repository through the pre-push hook would stop too.
+
+This sub-project therefore changes the core so that those strings are built
+from parts at run time and in the tests, and no file of the gate matches its
+own rules. New fixtures follow the same rule. The release digest changes with
+it.
+
 **`out`/`tool_call`** has two parts.
 
 1. **Self-protection (G1).** It looks for any protected path, and for any
@@ -190,7 +218,26 @@ owner overrides a false positive with the same `gate out --override ID` that
 **A consequence to accept.** An agent cannot edit a line it never saw. To
 change a file's secret lines, the owner edits them, or overrides that finding.
 
-### 5.4 Read-only while down (G4)
+### 5.4 Blind spots (G6)
+
+Only `PostToolUse` can replace output, and only for a call that succeeded.
+
+- **A failed call.** For a failed call (any tool, including a Bash command
+  that exits non-zero), the text the model receives is checked where a hook
+  sees it: in `PostToolUseFailure`'s `error` text and in `PostToolBatch`,
+  which sees the batch the model is about to receive. If that text holds a
+  stopping secret or a threat, the hook stops the turn (`continue: false`).
+  It tells the owner which rule matched, never the secret, and that the text
+  is already in the session's history, so they should rewind (Esc Esc) before
+  continuing. The decision is logged like any other, with direction `in`,
+  kind `tool_result`.
+- **@-mentioned files.** `gate agent install` sets
+  `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` in the settings' `env`, so a mentioned
+  file is read through Read and checked.
+- **Monitor events** arrive as notifications, not tool results. No hook sees
+  them, and the README says so.
+
+### 5.5 Read-only while down (G4)
 
 There are two ways the gate can be down, and both must give the owner's
 choice.
@@ -198,34 +245,53 @@ choice.
 - **The gate runs but is unhealthy.** The hook answers by tool, as the owner
   chose.
   - Read, Glob and Grep inside the session's project directory pass,
-    unchecked. Self-protection still applies to them, since it needs no trust
-    state.
+    unchecked.
+    - The project directory is the session's working directory, unless that
+      is `~`, `/` or a folder above `~`, in which case there is none and no
+      read passes [user].
+    - Self-protection still applies to these reads, since it needs no trust
+      state.
+    - Search goes through Grep and Glob. Shell commands stay refused, because
+      a check on a command's text is too weak to call it read-only
+      [our call].
+  - Tools that only talk to the owner or manage the session pass [our call]:
+    asking the owner a question, entering and leaving plan mode, the to-do
+    list, finding a deferred tool, loading a skill, starting a subagent (whose
+    own calls are hooked the same way), and handing back a subagent's report.
+    The builder fixes the exact names. Monitor runs commands and is refused.
   - Every other tool call is refused, with the health reasons.
   - Tool outputs pass unchanged, since the gate vouches for nothing.
   - Prompts pass.
 - **The hook does not run** (crash, missing install, timeout). Only Claude
-  Code's failure setting acts, so `gate agent install` writes the entries so
-  that:
-  - prompts and the read tools fail open;
-  - every other tool fails closed.
+  Code's failure setting acts, and without the hook nothing can tell a project
+  from `~`. So `gate agent install` writes the entries so that:
+  - prompts and the session tools fail open;
+  - the read tools fail closed with everything else [our call, from the
+    owner's project rule].
+
+  Read-only access is therefore the mode of a gate that runs but is
+  unhealthy; a gate that cannot run at all stops every tool but those that
+  talk to the owner.
 
 **The settings `gate agent install` writes**, merged into the owner's
 `~/.claude/settings.json` and keeping every existing hook (the owner has a
 `Stop` hook today):
 
 - `UserPromptSubmit`: `gate agent hook`, failing open.
-- `PreToolUse`, matcher `Read|Glob|Grep`: `gate agent hook`, failing open.
-- `PreToolUse`, every other tool: `gate agent hook` with `"onFailure": "block"`.
-- `PostToolUse`, every tool: `gate agent hook`, failing open. If it does not
-  run, the read tools' output passes unchecked, which is G4, and the other
-  tools were already refused by their `PreToolUse` entry.
+- `PreToolUse`, matcher for the session tools: `gate agent hook`, failing open.
+- `PreToolUse`, every other tool (the read tools included):
+  `gate agent hook` with `"onFailure": "block"`.
+- `PostToolUse`, `PostToolUseFailure` and `PostToolBatch`, every tool:
+  `gate agent hook`, failing open. If it does not run, the tools were already
+  refused by their `PreToolUse` entry.
+- `env`: `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (G6).
 
 `gate agent install` refuses to run where Claude Code is older than the
 version that has `onFailure`, and needs the owner at a terminal.
 `gate agent uninstall` removes exactly what install wrote. Both print what
 they changed.
 
-### 5.5 Logging and alerts
+### 5.6 Logging and alerts
 
 - **Log entries.** Every decision is logged: boundary `agent`, the kind, the
   tool name as subject, the digest and size of the content, the verdict,
@@ -241,7 +307,7 @@ they changed.
   A withheld secret is logged but not alerted: it is the system working as
   meant, and it would be frequent.
 
-### 5.6 Installing
+### 5.7 Installing
 
 The owner runs `gate agent install` on each machine where an agent runs. It
 is never done by the gate itself (core anti-goal: no self-spreading). The
@@ -263,9 +329,17 @@ hook command is the installed `gate`, found by absolute path when installing.
   not protect its source.
 - **Threats:** a literal, a name and a blocked digest each give a replaced
   output and a quarantine copy.
+- **Blind spots:**
+  - a failed Bash call whose error text holds a secret stops the turn, and the
+    message names the rule, not the secret;
+  - the install sets the file-mention variable.
+- **The gate's own source:** the gate's repository, scanned with the gate's
+  own secret rules, gives no stopping finding.
 - **Read-only mode:**
   - an unhealthy gate passes Read inside the project and refuses Read outside
     it and every other tool;
+  - a session started in `~` or `/` reads nothing;
+  - the session tools pass;
   - the settings install validates against the documented schema, keeps the
     owner's other hooks, and splits fail-open from fail-closed as in 5.4;
   - uninstall restores the file.
@@ -276,6 +350,10 @@ hook command is the installed `gate`, found by absolute path when installing.
   under 0.2 s on the owner's Mac (reported, not a CI gate).
 
 ## 7. Left to the builder
+
+- The exact names of the session tools that pass while the gate is down.
+- Which of `PostToolUseFailure` and `PostToolBatch` carries the text the model
+  receives, for each tool, and how `continue: false` is answered there.
 
 - The matcher pattern that selects "every other tool". Check whether Claude
   Code's matcher accepts a negative lookahead; otherwise list the known tool
