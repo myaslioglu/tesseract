@@ -259,6 +259,18 @@ content. The body's entity vocabulary:
 - a **self event** — a body-file change, a log gap, an unhealthy state, a cell
   mismatch, a feed anomaly.
 
+**Where host knowledge lives [our call].** The organ does all the classifying.
+It maps a substrate's reality into a fixed, closed vocabulary of classes — the
+kind of store (downloads, temporary, applications, system, cache, …), the
+signer class, the lineage, the port class, the age band — and the body scores
+only those classes, plus opaque digests and handles. The body never parses or
+interprets a raw path, name or address. A path survives across the port only as
+a display hint for the owner's alerts and as part of the cell's own local
+baseline identity; it is never a scoring input. So the body has no
+operating-system knowledge, and two organs that emit the same classes drive the
+same decision (the §7 determinism test). The §8 "feature schema" fixes the
+classes' contents; this fixes where they are decided.
+
 **Actions (efferent).** An effector carries out substrate-neutral verbs:
 
 - `isolate(code_object)` — quarantine the bytes;
@@ -267,6 +279,18 @@ content. The body's entity vocabulary:
 
 Each effector declares what its substrate supports; an unsupported verb becomes
 "alert only", never a silent failure.
+
+**The handle's life [our call].** A running-execution handle lets the cell
+re-check identity later (on a host, the pid with its start time and path). The
+cell persists each live halt and isolation as an obligation in its local store,
+keyed by the action ID. On restart it reconciles every obligation: the same
+execution still halted is kept; a different execution now at that pid means the
+original ended and the obligation closes; an execution running again that the
+owner did not resume is terminated and its code object isolated (section 4). On
+uninstall the cell resumes every execution it halted. `isolate` reuses the core
+quarantine store under a new `sense` holder class, so undo — and the "undone
+digest joins the cell's self" rule — have a holder to key on, and a resident
+file the cell quarantined is released exactly as any held file.
 
 This boundary is the whole of the host coupling. A new substrate is a new organ
 and effector, nothing in the body.
@@ -359,10 +383,13 @@ object on this list is never isolated either.
 
 ### 6.8 The population immune response
 
-Body countermeasures are new signed advisory actions, in their **own chain** so
-older gates never parse them. A cell signs them with its service key as
-automatic advisories, within the caps; they expire in 24 hours unless renewed
-by the cell's own fresh detection (section 4).
+Body countermeasures are new signed advisory actions. They live in a separate
+feed tree, `sense/<service-kid>/<seq>.json`, signed by the cell's service key
+and verified as an independent chain with its own rollback and fork memory. So
+they never collide with the core's `advisories/<kid>/` chain, and a gate
+without the sense subsystem simply never reads the `sense/` tree — no new key,
+no lost compatibility [our call]. They expire in 24 hours unless renewed by the
+cell's own fresh detection (section 4), within the caps.
 
 - **`sense_block`** — a code object's digest. Code only [spec, decision 6].
 - **`sense_memory`** — a detector definition; a receiving cell runs it through
@@ -370,8 +397,13 @@ by the cell's own fresh detection (section 4).
 - **`sense_watch`** — the digest of a destination or signer, to score higher;
   an alert hint only.
 - **`sense_withdraw`** — signed by a cell's sign key, by hand, with the
-  passphrase (section 4); names this subsystem's automatic countermeasures
-  only; the one place a machine key loosens anything.
+  passphrase (section 4). It is the one place a machine key loosens anything:
+  the fold accepts it only against this subsystem's own automatic
+  countermeasures and ignores a withdraw that names a root or core advisory. A
+  stolen sign key *with* its passphrase could therefore withdraw fleet sense
+  protections — an exposure already dominated by what such a key does in the
+  core (it can sign code every gate trusts), so it opens no new catastrophic
+  surface [our call].
 
 **What a receiving cell does [user].**
 
@@ -382,9 +414,17 @@ by the cell's own fresh detection (section 4).
 
 So a real threat reaching another cell is new there and is stopped at once,
 while a false alarm — or a thief's forged countermeasure — cannot stop the code
-a cell already runs every day. A receiving cell also ignores a doubtful
-issuer's countermeasures, applies them only outside its never-act list, and
-logs each one.
+a cell already runs every day. A receiving cell decides doubt for itself, from
+the issuer's signed manifest, reusing the core's attestation judgment: an issuer
+in dev mode, whose `code_digest` does not match the root-signed release it
+claims, or whose release the root revoked, is doubtful and its countermeasures
+are ignored; so is an issuer with no manifest, or one older than the feed's
+staleness bound. This needs no new manifest field — the manifest is signed by
+the issuer's service key and already carries the mode, the version and the
+`code_digest`, and an older gate would reject an added field — it only wires
+`attest.compare`'s existing judgment into the receive path, where today it only
+raises an alert [our call]. A receiving cell applies a countermeasure only
+outside its never-act list, and logs each one.
 
 **A stolen service key [spec, user]** can publish up to 20 `sense_block`s a
 day. They bind code only, never the owner's signed code, act on sight only on
