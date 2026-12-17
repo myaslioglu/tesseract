@@ -14,6 +14,7 @@ import time
 from . import __version__, alerts, clock, enroll, prompts, selfcheck
 from .crypto import KeyFileError, passphrase_ok
 from .errors import OwnerNeeded, Unhealthy, UsageError
+from .feedfiles import FeedPathError
 from .home import ConfigError, Home
 from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
 from .log import Log, LogError
@@ -221,6 +222,10 @@ def cmd_status(args, home: Home) -> int:
         lines.append(f"automatic blocks today: {_automatic_today(g)}")
     lines.append(f"alerts queued: {len(alerts.pending(home))}")
     lines.append(f"quarantined files: {len(list(home.quarantine.glob('*/*/payload')))}")
+    from .quarantine import list_incoming
+    waiting = len(list_incoming(home))
+    if waiting:
+        lines.append(f"files waiting in quarantine/.incoming, not filed: {waiting} (see gate quarantine list)")
     lines.extend(f"warning: {w}" for w in g.extra.get("warnings", []))
     print("\n".join(lines))
     return EXIT_OK if s.healthy else EXIT_UNHEALTHY
@@ -353,6 +358,9 @@ def cmd_quarantine(args, home: Home) -> int:
         for h in quarantine.list_held(home):
             print(f"{h.sha256[:16]}  {h.year}  {prompts.visible(h.meta.get('original_name'))}  "
                   f"{', '.join(h.meta.get('reasons', []))}")
+        for waiting in quarantine.list_incoming(home):                    # taken, never filed: moved out by hand
+            print(f"incoming (not filed)  {prompts.visible(waiting.name)}  {waiting.size} bytes  "
+                  f"{prompts.visible(waiting.path)}")
         return EXIT_OK
     if not args.digest:
         raise UsageError(f"quarantine {args.action} needs a digest")
@@ -397,14 +405,17 @@ def cmd_hook(args, home: Home) -> int:
 
 
 def _write_report(home: Home) -> None:
-    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4)."""
+    """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4), written to a temporary
+    file and renamed over the day's earlier report, so the report there is always whole. A folder on the way that
+    is a symbolic link is refused (FeedPathError), so the report never lands outside the feed."""
+    from .feedfiles import make_folders, write_whole
     from .gate import Gate
     from .report import daily_report
     g = Gate.open(home, clock.now())
     day = _date(g.now)
     folder = home.feed / "reports" / (g.machine or "machine")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (folder / f"{day}.md").write_text(daily_report(g, day), encoding="utf-8")
+    make_folders(home.feed, folder, 0o700)
+    write_whole(home.feed, folder / f"{day}.md", daily_report(g, day).encode("utf-8"), replace=True)
 
 
 def cmd_feed(args, home: Home) -> int:
@@ -885,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
     except Unhealthy as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_UNHEALTHY
-    except LogError as exc:
+    except (LogError, FeedPathError) as exc:             # refused: a log it cannot append to, a feed folder link
         prompts.say(f"gate: {exc}")
         return EXIT_DENIED
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:

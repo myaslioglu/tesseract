@@ -84,16 +84,13 @@ def _code_signature_beside(path: Path, sha: str) -> bool:
 
 
 def _write_signature(path: Path, sig: dict) -> None:
-    """Write the signature beside its file; if the name cannot take '.gsig', the store copy is enough."""
+    """Write the signature beside its file, through a new file under a random name renamed onto it, so a link
+    planted beside the file is never written through (newfile.replace_whole); if the name cannot take '.gsig',
+    the store copy is enough."""
+    from ..newfile import replace_whole
     target = sigstore.gsig_path(path) if sig["subject"]["kind"] == "file" else path / sigstore.BUNDLE_SIG
-    tmp = target.with_name(target.name + ".tmp")
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-        try:
-            os.write(fd, canonical(sig))
-        finally:
-            os.close(fd)
-        os.replace(tmp, target)
+        replace_whole(target, canonical(sig), 0o644, umask=True)
     except OSError as exc:
         prompts.say(f"note: cannot write {_show(target.name[:40])}... beside the file ({exc.strerror}); "
                     "the signature is kept in the gate's store")
@@ -287,7 +284,15 @@ def check_in(gate: Gate, paths: list[Path], *, actor: str = "owner", as_json: bo
             print_decision(decision)
         if decision.verdict == "quarantine":
             ids = [a.id for a in _block_advisories(gate, decision.sha256)] if decision.sha256 else []
-            quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
+            try:
+                quarantine.hold(gate.home, path, decision, gate.now, "file", advisory_ids=ids, signature=signature)
+            except quarantine.NotTaken as exc:                 # nothing was filed: the log and the owner hear why
+                gate.log_event("quarantine_failed", subject=path.name, sha256=decision.sha256, actor=actor,
+                               detail={"problem": str(exc)})
+                prompts.say(f"denied {_show(path.name)}: {', '.join(decision.reasons)}; not quarantined: "
+                            f"{_show(exc)}")
+                denied = True
+                continue
             companion = sigstore.gsig_path(path)
             if sigstore.exists(companion):
                 companion.unlink()
@@ -436,8 +441,8 @@ def send_out(gate: Gate, paths: list[Path], *, to: Path | None = None, as_json: 
 
 
 def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decision, to: Path | None) -> bool:
-    import shutil
     from ..gate import _hash_file
+    from ..newfile import write_new
     where = path
     if to is not None:
         Path(to).mkdir(parents=True, exist_ok=True)
@@ -445,17 +450,14 @@ def _send_one(gate: Gate, key, path: Path, data: bytes | None, decision: Decisio
         if where.exists():
             raise UsageError(f"{_show(where)} already exists")
     try:
+        if to is not None:                     # a new file, never through a link, at any size: 0644 less the umask
+            write_new(where, 0o644, data=data, source=path if data is None else None, umask=True)
         if data is not None and to is not None:
-            fd = os.open(where, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            try:
-                os.write(fd, data)
-            finally:
-                os.close(fd)
             sha, size = sha256_hex(data), len(data)
         else:
-            if to is not None:
-                shutil.copyfile(path, where)
             sha, size = _hash_file(where)
+    except FileExistsError:                              # a file or a link, live or broken, holds the name
+        raise UsageError(f"{_show(where)} already exists") from None
     except OSError as exc:
         raise UsageError(f"cannot write {_show(where)}: {exc.strerror or exc}") from None
     if sha != decision.sha256:
