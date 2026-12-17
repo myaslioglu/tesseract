@@ -55,7 +55,10 @@ logic over it:
   reads nothing of any host.
 
 The body runs wherever Python and the crypto run. It persists in the feed and
-in every cell's copy; losing a cell loses no memory.
+in every cell's copy; losing a cell loses no memory. A specific threat gains the
+same durability through consensus (6.8): once a majority of the cells have met
+it independently, the surviving cells carry the block even after the cell that
+first raised it is gone.
 
 **A cell [our call].** A cell is one gate instance the owner has enrolled: a
 machine key certified by the root. A cell carries the body, grows sense organs
@@ -174,7 +177,10 @@ here lets the organism enrol, install or copy itself.
   keep itself alive by bouncing through the population (evolve-4's trap).
 - Automatic renewal of a body-wide countermeasure stops after 72 hours; past
   that it lives only if the owner confirms it with `gate sense confirm ID`,
-  which issues the core's by-hand block with the sign key.
+  which issues the core's by-hand block with the sign key. So a single cell
+  cannot keep a block alive on its own beyond 72 hours; durability past that
+  comes only from the owner's confirm, or from a consensus of a majority of
+  non-doubtful cells, each on its own fresh detection (6.8).
 
 **Limits.**
 
@@ -431,6 +437,35 @@ day. They bind code only, never the owner's signed code, act on sight only on
 code new to a cell, and lapse within 24 hours; the owner withdraws them with
 the passphrase, without the root.
 
+**Consensus promotion [user].** A threat several cells meet independently
+becomes durable fleet memory, without the owner. The body counts, per code
+object, the distinct **non-doubtful** cells whose **own fresh** detection
+published a `sense_block` for it — each signed by that cell's own service key,
+so a count of N means N distinct certified keys, which one stolen key can never
+reach. When that count passes **half of the live non-doubtful cells, and is at
+least two**, the digest is under a **consensus block**: in force for 30 days
+from the latest contributing detection, held as long as a majority keeps
+confirming it with their own fresh detections, lapsing when they fall below the
+majority for 30 days. (A single cell therefore reaches no durable tier on its
+own — 6.6's 72-hour ceiling binds it; only the owner or a majority does.) Three
+things keep this from reopening evolve-4's channel:
+
+- **Only an own fresh detection counts.** A cell acting *on sight* because it
+  was told — a received `sense_block` on code new to it — never publishes and
+  never counts; only a detection whose own score crossed the action threshold
+  does. So one cell's false alarm cannot become another cell's confirmation,
+  and the reinforcing loop never forms.
+- **Independence is cryptographic.** Each confirmation is a distinct certified
+  key's signature; a majority means compromising a majority of the owner's
+  machines, already near-total compromise — and even then the block is code
+  only, never stops the owner's signed code, and the owner withdraws it with
+  the passphrase or the root cancels it.
+- **It is emergent, not a new authority.** No cell signs a "promotion"; every
+  cell derives the consensus block the same way from the feed's record of
+  `sense_block`s, so there is no new signed action and nothing a single key can
+  forge. A `gate sense allow`, an owner withdrawal, or a root cancel suppresses
+  it like any block.
+
 ### 6.9 Embodiment on macOS: the launcher
 
 A sense organ needs its substrate's senses. On macOS, seeing and moving files
@@ -493,6 +528,13 @@ polling intervals tuned to that, measured on recorded streams.
   the self-brake; a doubtful issuer ignored; a memory cell through the
   receiver's own negative selection; the launcher's grant never reaching its
   child.
+- **Consensus:** independent own-fresh detections by a majority of distinct
+  non-doubtful cells promote a digest to a 30-day consensus block; a single
+  key's many blocks never promote; an on-sight action from a received block
+  never counts toward it; the block lapses after 30 days without a majority; a
+  dead confirmer's share is recomputed over the survivors; a `gate sense allow`,
+  an owner withdrawal and a root cancel each suppress it; a doubtful cell's
+  confirmation does not count.
 - **Reproduction:** nothing in sense enrols, installs or copies a cell; a cell
   joins the body only through `gate enroll` and a root certificate.
 - **Privacy:** no feed object holds a name, path, address or content; alerts and
@@ -515,3 +557,6 @@ polling intervals tuned to that, measured on recorded streams.
   tools.
 - The handle a running execution and an autostart entry carry across the port.
 - The format of action IDs, and how `gate sense confirm ID` is entered.
+- The data structures that count consensus confirmations over the feed's record
+  (the policy — a majority of live non-doubtful cells, floor two, a 30-day
+  window, own-fresh and non-doubtful only — is fixed in 6.8).
