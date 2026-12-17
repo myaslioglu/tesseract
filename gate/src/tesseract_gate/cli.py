@@ -14,6 +14,7 @@ import time
 from . import __version__, alerts, clock, enroll, prompts, selfcheck
 from .crypto import KeyFileError, passphrase_ok
 from .errors import OwnerNeeded, Unhealthy, UsageError
+from .feedfiles import FeedPathError
 from .home import ConfigError, Home
 from .keys import ROOT_KEY, ROOT_PUB, kid_in_file, read_wrapped, same_volume, write_new
 from .log import Log, LogError
@@ -405,15 +406,16 @@ def cmd_hook(args, home: Home) -> int:
 
 def _write_report(home: Home) -> None:
     """Today's report into the feed, at reports/<machine>/<YYYY-MM-DD>.md (spec §7.4), written to a temporary
-    file and renamed over the day's earlier report, so the report there is always whole."""
-    from .feedfiles import write_whole
+    file and renamed over the day's earlier report, so the report there is always whole. A folder on the way that
+    is a symbolic link is refused (FeedPathError), so the report never lands outside the feed."""
+    from .feedfiles import make_folders, write_whole
     from .gate import Gate
     from .report import daily_report
     g = Gate.open(home, clock.now())
     day = _date(g.now)
     folder = home.feed / "reports" / (g.machine or "machine")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write_whole(folder / f"{day}.md", daily_report(g, day).encode("utf-8"), replace=True)
+    make_folders(home.feed, folder, 0o700)
+    write_whole(home.feed, folder / f"{day}.md", daily_report(g, day).encode("utf-8"), replace=True)
 
 
 def cmd_feed(args, home: Home) -> int:
@@ -894,7 +896,7 @@ def main(argv: list[str] | None = None) -> int:
     except Unhealthy as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_UNHEALTHY
-    except LogError as exc:
+    except (LogError, FeedPathError) as exc:             # refused: a log it cannot append to, a feed folder link
         prompts.say(f"gate: {exc}")
         return EXIT_DENIED
     except (UsageError, KeyFileError, ConfigError, ParseError, FileExistsError, FileNotFoundError) as exc:

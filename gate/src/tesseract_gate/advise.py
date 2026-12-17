@@ -12,7 +12,7 @@ from pathlib import Path
 from . import prompts
 from .advisory import Advisory, bounds_problem, make_advisory
 from .errors import UsageError
-from .feedfiles import _parse, write_object
+from .feedfiles import _parse, real_folders, write_object
 from .schema import ParseError, object_id
 from .trust import classify
 
@@ -22,10 +22,11 @@ issued_this_run: list[str] = []
 
 def _own_chain(home, kid: str) -> list[dict]:
     """This machine's chain under kid, up to the first file that is unreadable: one that does not parse, is over
-    the size limit or is not a regular file (feedfiles._parse reads nothing else)."""
+    the size limit or is not a regular file (feedfiles._parse reads nothing else). Nothing is read from under a
+    folder that is a symbolic link, as read_objects reads nothing there either."""
     folder = home.feed / "advisories" / kid
     out = []
-    if folder.is_dir():
+    if real_folders(home.feed, folder):
         for path in sorted(folder.glob("[0-9]" * 8 + ".json")):
             obj = _parse(path)
             if isinstance(obj, ParseError):

@@ -194,13 +194,13 @@ class Feed:
 
     def publish_own(self) -> None:
         """Copy this machine's certificates into the feed, and the pin as root.pub.json (for reading only). Each copy
-        is written whole; one already there with other bytes is rewritten only if it does not parse, as a copy that
-        a crash cut short does not (feedfiles.write_copy)."""
+        is written whole, never through a folder that is a link; one already there with other bytes is rewritten
+        only if it does not parse, as a copy that a crash cut short does not (feedfiles.write_copy)."""
         for cert_file in sorted(self.home.certs.rglob("*.json")):
-            write_copy(self.dir / "certs" / cert_file.relative_to(self.home.certs), cert_file.read_bytes())
+            write_copy(self.dir, self.dir / "certs" / cert_file.relative_to(self.home.certs), cert_file.read_bytes())
         if self.home.pin_file.exists():
             read_pin(self.home.pin_file)                 # only a pin that reads as one is published
-            write_copy(self.dir / "root.pub.json", self.home.pin_file.read_bytes())
+            write_copy(self.dir, self.dir / "root.pub.json", self.home.pin_file.read_bytes())
 
     def _ok(self, *args: str) -> bool:
         env = _git_env()

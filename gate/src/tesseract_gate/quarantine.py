@@ -230,29 +230,34 @@ def _file(home: Home, copy: Path, record: dict, signature: object | None, year: 
         raise
 
 
+def _write_new(source: Path, target: Path, mode: int, times: tuple[int, int] | None = None) -> None:
+    """Copy source into a new file at target, never through a link: the name is created exclusively and without
+    following a link, so a file or a link already there, live or broken, raises FileExistsError. The mode, and the
+    times if given, are set through the descriptor. A copy that cannot be finished is removed."""
+    out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            with open(source, "rb") as fh:
+                while block := fh.read(CHUNK):
+                    _write_all(out, block)
+            os.fchmod(out, mode)
+            if times is not None and os.utime in os.supports_fd:
+                os.utime(out, ns=times)
+            os.fsync(out)
+        finally:
+            os.close(out)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
 def _put_back(copy: Path, path: Path, st: os.stat_result) -> bool:
     """Write the copy's bytes back at path, with the file's mode and times, unless another file has taken the name.
     True if the file is back."""
     try:
-        out = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        _write_new(copy, path, stat.S_IMODE(st.st_mode) & 0o777, (st.st_atime_ns, st.st_mtime_ns))
     except OSError:
         return False
-    try:
-        try:
-            with open(copy, "rb") as fh:
-                while block := fh.read(CHUNK):
-                    _write_all(out, block)
-            os.fchmod(out, stat.S_IMODE(st.st_mode) & 0o777)
-            if os.utime in os.supports_fd:
-                os.utime(out, ns=(st.st_atime_ns, st.st_mtime_ns))
-            os.fsync(out)
-        finally:
-            os.close(out)
-    except BaseException as exc:
-        path.unlink(missing_ok=True)
-        if isinstance(exc, OSError):
-            return False
-        raise
     copy.unlink(missing_ok=True)
     return True
 
@@ -393,31 +398,64 @@ def _confirm_digest(held: Held, verb: str) -> bool:
     return True
 
 
+def _occupant(path: Path) -> str | None:
+    """What holds the name at path, in a few words, or None if it is free. A symbolic link holds it, live or
+    broken: nothing is ever written through one."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"it cannot be checked: {_why(exc)}"
+    if stat.S_ISLNK(st.st_mode):
+        return "a symbolic link"
+    return "a folder" if stat.S_ISDIR(st.st_mode) else "a file"
+
+
 def release(gate, held: Held, *, to: Path | None) -> int:
+    """Give a held file back: at its original path if that name is free, else at --to DIR. The file is created
+    there exclusively and never through a link (_write_new): a name taken by a file, or by a link live or broken,
+    is refused and the file stays in quarantine. The local release is written only once the file is back."""
     if "root" in holders(gate, held):
         prompts.say("only the root can cancel this block: the file stays in quarantine")
         return EXIT_DENIED
     original = Path(held.meta.get("original_path", ""))
     name = held.meta.get("original_name") or held.sha256
-    target = original if (original.is_absolute() and not original.exists()) else None
-    if target is None:
+    there = _occupant(original) if original.is_absolute() else "not a full path"
+    target = original
+    if there is not None:
         if to is None:
-            raise UsageError(f"{original} is taken: give --to DIR to release the file elsewhere")
+            raise UsageError(f"{prompts.visible(original)} is taken ({there}): give --to DIR to release the file "
+                             "elsewhere")
         target = Path(to) / name
-        if target.exists():
-            raise UsageError(f"{target} already exists")
+        there = _occupant(target)
+        if there is not None:
+            raise UsageError(f"{prompts.visible(target)} is taken ({there}); the file stays in quarantine")
     if not prompts.interactive():
         raise OwnerNeeded("releasing needs the owner at a terminal")
     if not _confirm_digest(held, "release"):
         return EXIT_DENIED
     key = gate.sign_key()
     obj = sign_object(key, {"v": 1, "type": "local_release", "sha256": held.sha256, "created_at": gate.now})
-    releases = gate.home.local / "releases"
-    releases.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _write_private(releases / f"{held.sha256}.json", canonical(obj))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(held.payload, target)
-    os.chmod(target, 0o644)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise UsageError(f"cannot make {prompts.visible(target.parent)} ({_why(exc)}); the file stays in "
+                         "quarantine") from None
+    try:
+        _write_new(held.payload, target, 0o644)
+    except FileExistsError:
+        raise UsageError(f"{prompts.visible(target)} was taken meanwhile; the file stays in quarantine") from None
+    except OSError as exc:
+        raise UsageError(f"cannot write {prompts.visible(target)} ({_why(exc)}); the file stays in "
+                         "quarantine") from None
+    try:
+        releases = gate.home.local / "releases"
+        releases.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _write_private(releases / f"{held.sha256}.json", canonical(obj))
+    except BaseException:
+        target.unlink(missing_ok=True)                   # not released after all: the payload is still held
+        raise
     shutil.rmtree(held.folder)
     gate.log_event("quarantine_release", subject=name, sha256=held.sha256, size=held.meta.get("size"),
                    actor="owner", detail={"to": str(target)})

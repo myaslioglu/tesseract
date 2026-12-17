@@ -1,5 +1,6 @@
 """The three minors the review of the open items deferred (PR #32): m2, how quarantine takes a file; m3, what a
-failure after the take leaves; m6, feed files written whole and read within the size limit."""
+failure after the take leaves; m6, feed files written whole and read within the size limit. Then the two
+write-through follow-ups found on the way: a release, and a feed write, never land through a planted link."""
 
 import errno
 import json
@@ -11,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from conftest import ROOT_PASS
-from factory import T0, cert, file_sig, key
+from conftest import ROOT_PASS, SIGN_PASS
+from factory import T0, adv, cert, file_sig, key
 from tesseract_gate import quarantine
 from tesseract_gate.cli import EXIT_DENIED, EXIT_QUARANTINED, main
 from tesseract_gate.feed import Feed
-from tesseract_gate.feedfiles import object_path, write_object
+from tesseract_gate.feedfiles import object_path, read_objects, write_object, write_retire_list
 from tesseract_gate.keys import ROOT_KEY, read_wrapped
 from tesseract_gate.log import Log
 from tesseract_gate.quarantine import list_held
@@ -324,3 +325,138 @@ def test_m6_the_same_object_again_is_fine_and_other_bytes_are_refused(gate_home)
     path.write_bytes(path.read_bytes().replace(b'"other"', b'"OTHER"'))     # the same size, other bytes
     with pytest.raises(ValueError, match="different object"):
         write_object(gate_home.home.feed, obj)
+
+
+# --- follow-ups: nothing is written through a planted link -------------------------------------------------------
+
+def _held_exe(gate_home, tmp_path):
+    f = tmp_path / "invoice.pdf.exe"
+    f.write_bytes(EXE)
+    assert main(["in", str(f)]) == EXIT_QUARANTINED and not f.exists()
+    return f, sha256_hex(EXE)
+
+
+def _still_held(gate_home, sha):
+    return (len(list_held(gate_home.home)) == 1
+            and not (gate_home.home.local / "releases" / f"{sha}.json").exists())
+
+
+def test_release_never_writes_through_a_link_at_the_original_path(gate_home, tmp_path, capsys):
+    f, sha = _held_exe(gate_home, tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    f.symlink_to(elsewhere / "planted.exe")                         # broken: nothing is there yet
+    gate_home.scripted.answers = [sha, SIGN_PASS]
+    capsys.readouterr()
+    assert main(["quarantine", "release", sha[:12]]) == 2
+    assert "symbolic link" in capsys.readouterr().err
+    assert not (elsewhere / "planted.exe").exists() and f.is_symlink() and _still_held(gate_home, sha)
+
+
+def test_release_to_a_folder_never_writes_through_a_link_there(gate_home, tmp_path, capsys):
+    f, sha = _held_exe(gate_home, tmp_path)
+    f.write_bytes(b"a new file under the old name")
+    to, elsewhere = tmp_path / "released", tmp_path / "elsewhere"
+    to.mkdir()
+    elsewhere.mkdir()
+    (to / "invoice.pdf.exe").symlink_to(elsewhere / "planted.exe")
+    gate_home.scripted.answers = [sha, SIGN_PASS]
+    capsys.readouterr()
+    assert main(["quarantine", "release", sha[:12], "--to", str(to)]) == 2
+    assert "symbolic link" in capsys.readouterr().err
+    assert not (elsewhere / "planted.exe").exists() and _still_held(gate_home, sha)
+
+
+def test_release_refuses_a_link_planted_while_it_asks(gate_home, tmp_path, monkeypatch, capsys):
+    from tesseract_gate import prompts
+    f, sha = _held_exe(gate_home, tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+
+    def passphrase(prompt):
+        f.symlink_to(elsewhere / "planted.exe")                     # after the check, before the write
+        return SIGN_PASS
+
+    gate_home.scripted.answers = [sha]
+    monkeypatch.setattr(prompts, "ask_secret", passphrase)
+    capsys.readouterr()
+    assert main(["quarantine", "release", sha[:12]]) == 2
+    err = capsys.readouterr().err
+    assert "taken meanwhile" in err and "stays in quarantine" in err
+    assert not (elsewhere / "planted.exe").exists() and f.is_symlink() and _still_held(gate_home, sha)
+
+
+def _refused(call):
+    """The exception `call` raised: a FeedPathError is the refusal these tests want."""
+    with pytest.raises(Exception) as caught:
+        call()
+    return type(caught.value).__name__
+
+
+def test_feed_objects_are_not_written_through_a_symlinked_folder(gate_home, tmp_path):
+    feed = gate_home.home.feed
+    root = read_wrapped(gate_home.root_dir / ROOT_KEY, "root", ROOT_PASS)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    obj = cert(root, key(), machine="other")
+    folder = object_path(feed, obj).parent                         # certs/<kid>
+    folder.parent.mkdir(parents=True)
+    folder.symlink_to(outside, target_is_directory=True)
+    assert _refused(lambda: write_object(feed, obj)) == "FeedPathError" and list(outside.iterdir()) == []
+    (feed / "advisories").symlink_to(outside, target_is_directory=True)       # a whole top folder
+    advisory = adv(root, 1, "quarantine_name", {"name": "x.pdf"}, expires_at=None)
+    assert _refused(lambda: write_object(feed, advisory)) == "FeedPathError" and list(outside.iterdir()) == []
+    (feed / "retired").write_bytes(b"not a folder")
+    assert _refused(lambda: write_retire_list(feed, "ab" * 32, [])) == "FeedPathError"
+
+
+def test_publish_own_is_not_written_through_a_symlinked_folder(gate_home, tmp_path):
+    feed = Feed(gate_home.home, None)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (feed.dir / "certs").symlink_to(outside, target_is_directory=True)
+    assert _refused(feed.publish_own) == "FeedPathError" and list(outside.iterdir()) == []
+
+
+def test_the_daily_report_is_not_written_through_a_symlinked_folder(gate_home, tmp_path):
+    from tesseract_gate.cli import _write_report
+    home = gate_home.home
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (home.feed / "reports").mkdir()
+    (home.feed / "reports" / "laptop").symlink_to(outside, target_is_directory=True)
+    assert _refused(lambda: _write_report(home)) == "FeedPathError" and list(outside.iterdir()) == []
+
+
+def test_feed_push_report_refuses_a_symlinked_folder(fleet, tmp_path, capsys):
+    fleet.use(fleet.laptop.root)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    reports = fleet.laptop.feed / "reports"
+    reports.mkdir(exist_ok=True)
+    (reports / "laptop").symlink_to(outside, target_is_directory=True)
+    capsys.readouterr()
+    assert main(["feed", "push", "--report"]) == EXIT_DENIED
+    err = capsys.readouterr().err
+    assert "reports/laptop" in err and "symbolic link" in err and "Traceback" not in err
+    assert list(outside.iterdir()) == []
+
+
+def test_feed_readers_skip_what_writers_refuse(gate_home, tmp_path):
+    from tesseract_gate.advise import _own_chain
+    home = gate_home.home
+    root = read_wrapped(gate_home.root_dir / ROOT_KEY, "root", ROOT_PASS)
+    k = key()
+    c = cert(root, k, machine="other")
+    certs_elsewhere = tmp_path / "certs-elsewhere"
+    (certs_elsewhere / c["kid"]).mkdir(parents=True)
+    (certs_elsewhere / c["kid"] / f"{c['serial']}.json").write_bytes(canonical(c))
+    (home.feed / "certs").symlink_to(certs_elsewhere, target_is_directory=True)  # a whole top folder
+    assert read_objects(home.feed).certs == []
+    chain_elsewhere = tmp_path / "chain-elsewhere"
+    chain_elsewhere.mkdir()
+    (chain_elsewhere / "00000001.json").write_bytes(canonical(adv(k, 1, "quarantine_name", {"name": "x.pdf"})))
+    (home.feed / "advisories").mkdir()
+    (home.feed / "advisories" / k.public.kid).symlink_to(chain_elsewhere, target_is_directory=True)
+    assert read_objects(home.feed).advisories == {}                 # read_objects already skipped this one
+    assert _own_chain(home, k.public.kid) == []

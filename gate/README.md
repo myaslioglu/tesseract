@@ -217,7 +217,10 @@ it took. If filing it then fails (a full disk, say), the file is put back where
 it was; if it cannot go back (another file took its name meanwhile, say), it
 stays in `quarantine/.incoming/` with a note beside it. `gate quarantine list`
 shows such a file as `incoming (not filed)`, with its name and size, and
-`gate status` counts them. Move it out by hand.
+`gate status` counts them. Move it out by hand. `gate quarantine release`
+writes a file back only under a free name, at its original path or in
+`--to DIR`: a name held by a file, or by a symbolic link even a broken one, is
+refused and the file stays held, so a release never writes through a link.
 
 Exit codes: 0 done, 2 a usage error, 20 denied or refused, 21 quarantined, 22
 the owner is needed at a terminal, 23 the gate is unhealthy. An unhealthy gate
