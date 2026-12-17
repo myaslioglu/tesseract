@@ -26,6 +26,7 @@
 
 \newcommand{\doiOne}{10.5281/zenodo.23831807}
 \newcommand{\doiTwo}{10.5281/zenodo.23887768}
+\newcommand{\doiTwoOne}{10.5281/zenodo.23963156}
 \newcommand{\doiAll}{10.5281/zenodo.23831806}
 \newcommand{\doilink}[1]{\href{https://doi.org/#1}{doi:#1}}
 \newcommand{\repo}{\url{https://github.com/myaslioglu/tesseract-alife}}
@@ -35,7 +36,7 @@
 \author{Muhsin Murat Ya\c{s}l{\i}o\u{g}lu\\
 \small School of Business, Istanbul University, Istanbul, T\"urkiye\\
 \small \href{mailto:murat@yaslioglu.com}{murat@yaslioglu.com} \quad ORCID \href{https://orcid.org/0000-0003-2464-5439}{0000-0003-2464-5439}\\[2pt]
-\small Version 2, November 2026}
+\small Version 3, December 2026}
 \date{\vspace{-1.6em}}
 
 \begin{document}
@@ -47,7 +48,8 @@ file that carries its own genome: an arithmetic program in one world, a small
 transformer with its weights, architecture and replay memory in the other.
 Organisms earn energy on a habitat drawn from the Mandelbrot set, reproduce
 with mutation, and may prey on foreign neighbours. We report the system's
-development from its original code in three steps. The first repaired it
+development from its original code in three steps, and three studies made
+since. The first step repaired it
 (version~1): a kin rule had made predation impossible by construction, a
 function-preserving morph lets a brain grow a layer without forgetting, and
 on an induction task a single brain trained alone learned as fast as the whole
@@ -62,17 +64,34 @@ to two hops in 6 of 20 runs and populations under random survival in none
 spreading rare solvers rather than finding them, and populations that
 recovered had grown deeper. A single brain born with four layers, the depth
 the last era needs, recovered from that step in 20 of 20 runs, on an eleventh
-of the brain lives.
-Code, run records and both versions are archived.
+of the brain lives. Three studies followed, each with its plan committed
+before its first run (version~2.1). One brain that adds a layer whenever it
+stalls was not told apart from the evolving population (accuracy at the end
+of the two-hop era 0.46 against 0.44, $p=0.88$) by a test that sees only
+large differences; both stayed far below brains born deep, and a brain born
+with six layers, the most any arm may have, recovered from both steps in
+every run. Ranking survival on a more reliable score did not detectably
+change recovery from the first step ($p=0.50$), and a lottery among the
+brains above the energy floor lay between selection and random survival,
+with neither difference shown. In a one-hop world where a cracker of growing
+strength attacks a defence that each organism carries, populations that
+passed the defence sideways as well as to their children were breached less
+than populations that only inherited it (breach rate 0.515 against 0.791,
+$p=0.00003$), and the same channel left half of them wholly trapdoored by a
+forger.
+Code, run records and all versions are archived.
 \end{abstract}
 
-\begingroup\renewcommand{\thefootnote}{}\footnotetext{This is the second version of this paper.
+\begingroup\renewcommand{\thefootnote}{}\footnotetext{This is the third version of this paper.
 The first reported the results of Section~\ref{sec:v1} alone and went out with
-code release 1.0.0 (\doilink{\doiOne}). This version adds
-Sections~\ref{sec:deepens} and~\ref{sec:twenty}, the version history of
-Section~\ref{sec:history}, a discussion of both versions, and four corrections to the first version
-(end of Section~\ref{sec:history}); it describes the code of release 2.0.0
-(\doilink{\doiTwo}).}\endgroup
+code release 1.0.0 (\doilink{\doiOne}). The second added
+Sections~\ref{sec:deepens} and~\ref{sec:twenty} and went out with release
+2.0.1 (\doilink{\doiTwoOne}), whose code is that of release 2.0.0
+(\doilink{\doiTwo}). This version adds Sections~\ref{sec:single}
+to~\ref{sec:immune}, brings the other sections up to date, and corrects one
+statement of the second version (end of Section~\ref{sec:history}); it
+describes the code of release 2.1.0 (\doilink{\doiAll}, the DOI of all
+versions, which resolves to the newest).}\endgroup
 
 \section{Introduction}
 Tierra and Avida showed that self-replicating programs competing for resources
@@ -93,13 +112,19 @@ that tags each position with its predecessor and a second that reads the tag
 \cite{elhage,olsson}. Chaining such lookups gives $k$-hop induction, where in
 our setting each further hop needed one more layer.
 
-The question that runs through both versions is when selection adds anything
+The question that runs through the paper is when selection adds anything
 to learning that is already inherited. Version~1 answered it for one task:
 on induction, nothing measurable, because a single learner gets there as fast.
 Version~2 builds a task that a learner of too small a fixed depth cannot
 follow, a world
 that asks for one more hop every few generations, and tests selection against
-random survival and against single brains of fixed depth. In order, the paper
+random survival and against single brains of fixed depth. Version~2.1 adds
+three studies, each planned before its runs. Two take the comparisons of
+version~2 apart: one asks how far a single brain gets when it is not told the
+depth, the other how much of selection is the ranking. The third asks a
+question of the same kind about another thing a lineage passes on, a defence
+against a growing attacker: does passing it sideways, between organisms that
+are not kin, add anything to inheriting it? In order, the paper
 contributes:
 \begin{itemize}
 \item an audit of the original code: a kin rule that made predation
@@ -111,12 +136,23 @@ contributes:
   energy loses its best brains (version~2);
 \item a planned test at twenty seeds per arm, reported with its deviations,
   that separates selection from random survival but not from knowing the right
-  depth (version~2).
+  depth (version~2);
+\item a single-brain study: one brain that adds a layer whenever it stalls is
+  not told apart from the evolving population, and both stay far below a
+  brain born deep (version~2.1);
+\item a ranking study: a more reliable score does not detectably change
+  recovery, and the energy floor and the ranking are not taken apart
+  (version~2.1);
+\item evolve-4, an immune system: a defence passed sideways on top of
+  inheritance lowers the breach rate, and the forger who shares the channel
+  leaves half of those populations wholly trapdoored (version~2.1).
 \end{itemize}
 The contribution is less a success story than an audit: building the controls
-changed what we can claim, twice. Section~\ref{sec:system} describes the
+changed what we can claim, twice, and of the three later primary tests two
+did not separate their arms. Section~\ref{sec:system} describes the
 system as it is now, Section~\ref{sec:history} the steps that led to it,
-Sections~\ref{sec:v1} to~\ref{sec:twenty} the results of each step, and
+Sections~\ref{sec:v1} to~\ref{sec:twenty} the results of each step,
+Sections~\ref{sec:single} to~\ref{sec:immune} the three later studies, and
 Section~\ref{sec:discussion} what they imply.
 
 \section{System}\label{sec:system}
@@ -128,7 +164,7 @@ its expression on six integer lists (target: the sum of squares of the even
 entries) and, to reproduce, rewrites its own genome line with character-level
 mutations and writes the result to disk as a child. In the neural world the
 genome also holds an architecture (width $d$, MLP multiplier, layers $L$,
-learning rate), float32 weights and up to 32 replayed examples; there the
+learning rate), float64 weights and up to 32 replayed examples; there the
 world writes each child file. Each generation an organism trains for 800
 steps of clipped SGD on fresh batches plus its memory and is scored on 128
 sequences it has never seen. Backpropagation is hand-written in NumPy and
@@ -198,7 +234,14 @@ ranking by score (\flag{rank score}, Section~\ref{sec:twenty}), where energy
 only breaks ties and the floor still holds. Two controls replace survival.
 Under \emph{drift} the survivors are drawn by lottery from all organisms,
 ignoring the floor. Under \emph{train} a single brain lives every generation
-and has one child, without mutation.
+and has one child, without mutation. Version~2.1 adds three controls and
+two options, each off by default and described with the study that uses it:
+a single brain that grows (\emph{grow}), a single mutated lineage
+(\emph{line}) and a lottery among the organisms above the floor
+(\emph{floor}); the number of questions an organism is scored on
+(\flag{questions}) and ranking by the points before rounding
+(\flag{rank exact}). The immune system of Section~\ref{sec:immune}
+(\flag{immune}) is off by default as well.
 
 \textbf{Morph.} Architecture mutates in 2\% of births ($L\pm1$, MLP multiplier
 $\pm1$, or a new $d$), with at most 3 layers; in the world that deepens, in
@@ -235,12 +278,29 @@ default settings the current code reproduces the version-1 run of seed~7
 exactly. Version~1.0.0 is archived at Zenodo with this paper's first version
 and kept on the branch \texttt{archive/v1-paper}; version~2.0.0 is archived
 with the code and every run record of Sections~\ref{sec:deepens}
-and~\ref{sec:twenty}. A concept DOI (\doilink{\doiAll}) stands for all
-versions and resolves to the newest.
+and~\ref{sec:twenty}, and version~2.0.1 with the same code and this paper's
+second version. Version~2.1.0, released on 17 December 2026, holds the code
+and every run record of Sections~\ref{sec:single} to~\ref{sec:immune} and
+this paper, its third version. A concept DOI (\doilink{\doiAll}) stands for
+all versions and resolves to the newest.
+
+Each of the three studies of version~2.1 has one document in the repository
+(\texttt{docs/SINGLE\_BRAIN\_STUDY.md}, \texttt{docs/RANKING\_STUDY.md},
+\texttt{docs/EVOLVE4.md}): its plan, committed before the study's first run,
+stands unchanged above the results that were added below it. Between 2.0.1
+and 2.1.0 the code also gained a test suite, a settings file for each run
+that records the code behind it, and a stop on any flag a program does not
+know. One fault was repaired: two children of one generation could draw the
+same identifier, and the second file then replaced the first. In the archive
+that happened twice, in one run of evolve-3 under the energy rule and in the
+expression-world run of version~1; the archived records are left as they are.
+The repository now also holds \texttt{gate/}, a security tool built later
+from the structure of the immune system; it is a separate project and this
+paper does not cover it.
 
 \begin{table*}[t]
 \centering\small
-\caption{The steps from the original code to version 2.0.0. PR: pull request
+\caption{The steps from the original code to version 2.1.0. PR: pull request
 in the repository.}
 \label{tab:history}
 \begin{tabularx}{\textwidth}{@{}l X X l@{}}
@@ -259,6 +319,17 @@ layers; after its runs, a log of every organism & a world that deepens, 4 arms $
 evolve-3 & where each brain's energy came from is logged; survival can rank score
 (\flag{rank score}) & a diagnosis; a planned test, 5 arms $\times$ 20 seeds
 (Section~\ref{sec:twenty}) & PR 6; release 2.0.0, \doilink{\doiTwo}\\
+single-brain study & two controls: one brain that grows a layer when it
+stalls (\emph{grow}), one mutated lineage (\emph{line}) & 9 new arms
+$\times$ 20 seeds beside three arms of evolve-3 (Section~\ref{sec:single}) &
+PRs 17--18\\
+ranking study & \flag{questions}, \flag{rank exact}, and a lottery above the
+energy floor (\emph{floor}) & the first step, 4 arms $\times$ 40 seeds, 15
+generations (Section~\ref{sec:ranking}) & PR 20\\
+evolve-4 & an immune system (\flag{immune}): a cassette in each genome, a
+cracker, a channel between organisms that are not kin, a forger & one hop, 7
+arms $\times$ 20 seeds (Section~\ref{sec:immune}) & PRs 21--27; release
+2.1.0, \doilink{\doiAll}\\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -272,6 +343,9 @@ after $(g+1)\times800$ steps, and crossing 0.95 in generations 4 to 6 took
 for induction (1.00 against 0.14) used SGD with momentum 0.9, unlike the
 world's learner of version~1. And growth through the morph is exact only up
 to rounding when the width grows (within $10^{-12}$, not $10^{-15}$).
+
+\textbf{Correction to the second version.} It said that weights are stored
+as float32. They are, and were, float64 (Section~\ref{sec:system}).
 
 \section{Version 1: induction}\label{sec:v1}
 evolve-1 started as a code review that found several of the original ideas not
@@ -567,6 +641,521 @@ The following are descriptions, outside the plan, not tests of it.
   it hunts less (a median of 2 hunts per run against 12).
 \end{itemize}
 
+\section{One brain where a population evolves}\label{sec:single}
+\textbf{Question.} ``Knowing the depth beats evolving it'' rested on single
+brains of two depths: two layers, which cannot solve two hops, and four, the
+depth the last era needs. Three things were open: the other depths; a learner
+that is not told the depth; and mutation, which every birth in the population
+carries and the single brains never did.
+
+\textbf{Design.} Two controls were added. Under \emph{grow} one brain, never
+mutated, adds a layer with the morph when it stops getting better: after two
+lives in a row (its \emph{patience}) in which its accuracy neither reached
+0.9 nor beat the best of its era by more than 0.05. A new era starts the
+count afresh, and only the depth changes, up to six layers. Under
+\emph{line} one lineage lives: each life is a mutated child of the last, as a
+birth in the population would make it; nothing is culled and nobody hunts.
+Every arm runs the settings of evolve-3 on seeds 7 to 26. Three arms are
+evolve-3's runs, reused: the evolving population under ranking by score (C)
+and the single brains with two and four layers (L2, L4). Nine arms are new,
+180 runs: single brains with one, three, five and six layers (L1, L3, L5,
+L6); the brain that grows with patience 2 (G), 1 (G1) and 4 (G4); and a
+lineage born with four layers and mutated at every birth, without mutation
+of its architecture (M) and with it (Ma).
+
+The plan with its hypotheses, the analysis script, the script that starts the
+runs and the code were committed before any run of the study, and the plan
+and the scripts were reviewed independently before the first run. Pilot runs
+used seeds outside the study's; in them the brain that grows recovered from
+the step to two hops in none of 4 runs, which the plan records as speaking
+against it. The primary test: G against C, last-3 accuracy in the two-hop
+era, two-sided permutation test with 100{,}000 random splits, at the 0.05
+level. Five secondary tests were named, with Holm's correction
+(Table~\ref{tab:single2}); the measure of the fourth was changed after the
+pilot of M and before any run of the study. Everything else was declared
+descriptive. The plan also stated what the primary test can see: with 20
+runs per arm, a shift of 0.2 with probability about 0.46, of 0.3 with about
+0.79 and of 0.4 with about 0.96.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_single_brain.png}
+\caption{The single-brain study, twenty seeds per arm. Top: mean accuracy on
+each era's task for the evolving population and four of the single-brain
+arms. Bottom: mean number of layers of the three brains that grow. Dotted
+lines mark the steps to two and three hops.}
+\label{fig:single}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{The single-brain study, twenty seeds per arm; recovered and last 3
+as in Table~\ref{tab:evolve3}. C, L2 and L4 are evolve-3's runs.}
+\label{tab:single}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{recovered, of 20} & \multicolumn{2}{c}{last 3}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+arm & 2 hops & 3 hops & 2 hops & 3 hops\\
+\midrule
+C, the evolving population & 6 & 7 & 0.44 & 0.49\\
+L1, one brain, 1 layer & 0 & 0 & 0.18 & 0.19\\
+L2, one brain, 2 layers & 0 & 0 & 0.19 & 0.19\\
+L3, one brain, 3 layers & 4 & 0 & 0.45 & 0.28\\
+L4, one brain, 4 layers & 20 & 9 & 1.00 & 0.77\\
+L5, one brain, 5 layers & 20 & 19 & 1.00 & 0.98\\
+L6, one brain, 6 layers & 20 & 20 & 1.00 & 1.00\\
+G, one brain that grows & 8 & 3 & 0.46 & 0.48\\
+G1, the same, patience 1 & 6 & 2 & 0.46 & 0.41\\
+G4, the same, patience 4 & 3 & 2 & 0.29 & 0.36\\
+M, one lineage, 4 layers & 20 & 7 & 1.00 & 0.63\\
+Ma, architecture mutated too & 14 & 6 & 0.68 & 0.48\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{The five secondary tests of the single-brain study, two-sided, on
+last-3 accuracy except the fourth (generations from the step to recovery);
+Holm: $p$ after Holm's correction over the five. 0.00001 is the smallest $p$
+the test can give.}
+\label{tab:single2}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+comparison & result & $p$ & Holm\\
+\midrule
+G vs.\ C, three hops & 0.478 vs.\ 0.488 & 0.92 & 0.92\\
+G vs.\ L4, two hops & 0.457 vs.\ 1.000 & 0.00001 & 0.00005\\
+L3 vs.\ L4, two hops & 0.453 vs.\ 1.000 & 0.00001 & 0.00005\\
+M vs.\ L4, two hops & 4.90 vs.\ 4.35 & 0.17 & 0.34\\
+L6 vs.\ L4, three hops & 1.000 vs.\ 0.765 & 0.00006 & 0.00018\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Results.} Table~\ref{tab:single} and Figure~\ref{fig:single} give the
+outcome. \textbf{Primary test:} G against C, 0.457 against 0.442, $p=0.88$.
+The test does not separate the brain that grows from the population; the
+recovery counts beside it are 8 against 6 of 20. This is not a finding that
+the two do equally well, since the test could have seen only large
+differences. Three of the five secondary tests survive Holm's correction
+(Table~\ref{tab:single2}). Growing does worse than being born with four
+layers. Three layers, the smallest depth that can solve two hops, are seldom
+enough within an era (4 of 20 runs recover). And more depth than four layers
+helps at three hops (six layers recover in 20 of 20 runs, four in 9). The
+other two do not separate their arms: at three hops, too, the brain that
+grows is not told apart from the population, and no cost of a birth is
+detected at two hops, where the mutated lineage recovers in all 20 runs, 4.90
+generations after the step on average against 4.35.
+
+The planned descriptions, without tests:
+\begin{itemize}
+\item \emph{The ladder of depths.} One and two layers never recover; five
+  layers recover in 20 and 19 of 20 runs, six in 20 and 20. A brain born with
+  six layers is ahead of the population at three hops as well (20 against 7
+  of 20 runs).
+\item \emph{The brain that grows gets its depth late.} G first lives with
+  four layers in generation 8 in 16 of 20 runs and ends the two-hop era with
+  5.65 layers on average. Its eight recoveries come 6 to 11 generations after
+  the step (median 10), where a brain born with four layers takes 3 to 6.
+\item \emph{Lateness does not look like the whole cost.} G1 has four layers
+  or more from generation 8 at the latest in every run, and 6 of its 20 runs
+  recover. It has six layers through the whole three-hop era in every run,
+  and 2 of 20 recover where a brain born with six layers recovers in 20 of
+  20. This is a reading of descriptive numbers, not a test. A brain that
+  grows also meets each step with another past: its layers were added as
+  identity layers to a brain already trained shallow. No arm separates
+  these.
+\item \emph{The lineages.} At three hops M recovers in 7 of 20 runs against
+  9 for L4 (Fisher exact $p=0.75$, for orientation only), with last-3
+  accuracy 0.63 against 0.77; no test was planned there. With its
+  architecture mutated too, the lineage recovers in 14 and 6 of 20 runs.
+\item \emph{Brain lives.} A single brain lives 30 lives in a run, the
+  population 330 on average; weighted by layers that is 940 for the
+  population, 120 for L4 and 140 for G.
+\end{itemize}
+
+\textbf{Deviations.} None in the analysis: the script ran once, as
+committed. The machine restarted once during the batch. The four runs under
+way were made again from scratch with the same seed, and nine finished runs
+that had been committed but not yet pushed were compared with their run
+folders byte for byte, pushed and not run again, a case the plan did not
+cover. An independent reviewer recomputed the numbers of the write-up from
+the logs and found none that differed.
+
+\textbf{What this shows, and what it does not.} One brain that adds a layer
+when it stalls, never mutated, on an eleventh of the brain lives, was not
+told apart from the population at either step. ``The same'' is not shown: the
+tests see only large differences. Depth found is not depth given: both ways
+of not being told the depth, the population's and the rule's, stay far below
+a brain born with it (6 and 8 of 20 runs recover against 20 of 20 at two
+hops), and why the brain that grows falls short is not answered here. The
+four-layer brain was not the strongest single brain. Depth costs a brain
+nothing but computation in this world, so within the cap of six layers the
+deepest brain is the single brain to compare a population with; the cap was
+set by hand, and nothing deeper was run. A birth's mutation, architecture
+apart, did not keep a lineage born with four layers from recovering, but
+that lineage is not a member of a population: what mutation costs a
+population that has to find its depth is not tested. And one brain is
+compared with a population at an eleventh of its brain lives; an equal
+budget was not tried.
+
+\section{How much of selection is the ranking?}\label{sec:ranking}
+\textbf{Questions.} In evolve-3 ``selection'' was everything that separates
+the evolving arms from drift. Under selection a brain dies in one of two
+ways: its energy is below the floor, or it is ranked below the brains the
+world has room for. Drift removes both. This study asks two things at the
+first step. How much is the ranking? A lottery among the brains above the
+floor removes the ranking only. And is the ranking limited by what it sees?
+Survival ranks points, which are 24 times an accuracy measured on 128
+questions, rounded, plus retention. Each life is measured a second time on
+128 other questions, which nothing uses. In evolve-3's logs the two
+measurements correlated 0.50 among the brains of a generation in which none
+had solved the task, and 0.99 once solvers were a minority of a generation:
+a test of 128 questions tells brains apart only when they differ by more
+than its error.
+
+\textbf{Design.} Three options were added: \flag{questions} sets the number
+of held-out questions a life's accuracy is measured on; \flag{rank exact}
+ranks the points before they are rounded, with energy still breaking ties;
+and the control \emph{floor} is drift except that a brain below the floor
+starves, as it does under selection. Four arms run seeds 7 to 46, 40 per
+arm: survival ranks points, the rule of evolve-3's evolve arm (C); a
+reliable score, 1024 questions ranked exactly (R); 128 questions ranked
+exactly (X); and the lottery above the floor (F). evolve-3's drift arm, 20
+seeds, stands beside them as a reference (D) and is in no test. A run is the
+first fifteen generations of evolve-3's world, three that ask one hop and
+twelve that ask two. C's seeds 7 to 26 are the first fifteen generations of
+evolve-3's runs, reused; the other 140 runs are new. Accuracy is measured
+here on the questions survival does not see, in every arm, so C's numbers
+differ a little from evolve-3's for the same runs. A \emph{solver} is a brain
+at 0.95 or more on those questions.
+
+The plan was committed before any run of the study. Two pilot seeds of R,
+outside the study's, both recovered, which the plan records as speaking for
+an effect; because of it X was added, with two tests of its own, before any
+run, so that an effect of R could be taken apart. The primary test: R
+against C, last-3 accuracy at two hops, two-sided permutation test with
+100{,}000 random splits, at the 0.05 level. Four secondary tests were named,
+with Holm's correction (Table~\ref{tab:ranking2}). With 40 runs per arm the
+primary test detects a shift of 0.15 with probability about 0.5, of 0.2 with
+about 0.75 and of 0.25 with about 0.9. The independent review the plan
+called for was not completed before the runs, and the write-up has not been
+checked by an independent reviewer.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_ranking.png}
+\caption{The ranking study. Top: mean accuracy on each era's task, on the
+questions survival does not see. Bottom: share of runs in which a solver has
+appeared so far. Forty seeds per arm, twenty for the lottery of evolve-3.}
+\label{fig:ranking}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{The ranking study at two hops. Recovered and solver: runs, of 40
+(D: of 20). Last 3: mean accuracy over generations 12 to 14.}
+\label{tab:ranking}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+arm & recovered & last 3 & solver & died out\\
+\midrule
+C, survival ranks points & 13 & 0.47 & 19 & 0\\
+R, a reliable score, exact & 14 & 0.52 & 16 & 0\\
+X, 128 questions, exact & 13 & 0.46 & 16 & 1\\
+F, a lottery above the floor & 6 & 0.33 & 10 & 2\\
+D, a lottery (evolve-3) & 0 & 0.28 & 6 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{The four secondary tests of the ranking study, two-sided, on last-3
+accuracy except the second (generations from the step to the first solver, a
+run without one counting as twelve); Holm: $p$ after Holm's correction over
+the four.}
+\label{tab:ranking2}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+comparison & result & $p$ & Holm\\
+\midrule
+F vs.\ C & 0.326 vs.\ 0.470 & 0.033 & 0.13\\
+R vs.\ C, first solver & 9.400 vs.\ 8.825 & 0.51 & 1.00\\
+X vs.\ C & 0.462 vs.\ 0.470 & 0.91 & 1.00\\
+R vs.\ X & 0.520 vs.\ 0.462 & 0.44 & 1.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Results.} Table~\ref{tab:ranking} and Figure~\ref{fig:ranking} give
+the outcome. \textbf{Primary test:} R against C, 0.520 against 0.470,
+$p=0.50$. The test does not separate a reliable score from the points; the
+recovery counts beside it are 14 against 13 of 40. This is not a finding
+that the two do equally well: a shift of 0.15 would have been missed about
+half the time. None of the four secondary tests survives Holm's correction
+(Table~\ref{tab:ranking2}). The lottery above the floor ends lower than the
+points, 0.33 against 0.47, with $p=0.033$ before the correction and 0.13
+after it, which by the plan's rule is not a result. A reliable score did not
+bring the first solver sooner, and fewer of its runs had one (16 against 19
+of 40).
+
+The planned descriptions, without tests:
+\begin{itemize}
+\item \emph{The score was reliable.} Among the brains of a two-hop generation
+  without a solver, the reliability of the accuracy survival saw was 0.48 in
+  C, 0.93 in R and 0.44 in X, and the pairs of brains tied on what survival
+  ranked were 27.6\%, 1.9\% and 5.0\%.
+\item \emph{After a solver.} Runs in which a solver appeared and the
+  population did not recover were 6 of 19 in C, 2 of 16 in R, 3 of 16 in X,
+  4 of 10 in F and 6 of 6 in D.
+\item \emph{The lottery above the floor lies between.} F recovers in 6 of 40
+  runs, C in 13 of 40 and D in 0 of 20 (Fisher exact, for orientation only:
+  $p=0.11$ against C and $0.17$ against D). In the two-hop era 24.1\% of the
+  brains end below the floor in C, 31.4\% in F and 67.6\% in D.
+\item \emph{C's two halves.} The archived seeds 7 to 26 recover in 6 of 20
+  runs (last-3 accuracy 0.44), the new seeds 27 to 46 in 7 of 20 (0.50).
+\end{itemize}
+
+\textbf{Deviations.} None in the analysis: the script ran once, as
+committed. The plan said the study would run on processors with AVX-512, as
+the archive had. The 140 new runs were made on an Apple M4, where a seed
+gives another run of the same world. C's archived half and its new half were
+therefore made on different kinds of processor, while R, X and F were all
+made on the M4; twenty seeds a half see only large differences between the
+halves. Eight runs went at a time, not four.
+
+\textbf{What this shows, and what it does not.} A more reliable score did
+not detectably change recovery from the first step. A small effect is not
+excluded; what the planned power speaks against is an effect as large as the
+two pilot seeds suggested. Where a solver appeared, ranked populations mostly
+recovered, and under evolve-3's lottery none did. This agrees with the
+exploratory reading of Section~\ref{sec:twenty}, that selection's measurable
+effect at two hops is spreading solvers, not finding them; it is a
+description, and no test was planned on it. The floor and the ranking are
+not taken apart: F lies between C and D in every count, and neither
+difference is shown. The numbers are compatible with both the floor and the
+ranking contributing, and no test here shows either. The study covers one
+step, two hops, and the twelve generations after it.
+
+\section{An immune system that passes its countermeasure
+sideways}\label{sec:immune}
+\textbf{Question.} A child inherits its parent's trained weights and memory,
+and a hunt moves a whole brain. evolve-4 asks whether a population that
+passes a defence horizontally, to organisms that are not its kin, on top of
+passing it to its children, fares differently against a cracker whose budget
+keeps growing and a quantum era, when a forger can poison the same channel.
+No direction was assumed. The channel that spreads a defence that just held
+also carries the forger's, so help and harm are both possible and every test
+is two-sided.
+
+\textbf{What was added.} Everything is off unless \flag{immune} is given.
+Each genome carries a \emph{cassette}: a scheme (none, classical or hash), a
+length in bits (0 to 64 in steps of 4) and a tag. Founders carry classical
+at 12 bits; the cassette mutates at birth, and a life pays upkeep for it. A
+\emph{cracker} in the runner has a budget that grows from 8 to 17.67 bits
+over the run. Each generation, after predation and before any life, it makes
+three rounds; in each it attacks every organism with chance 0.9, and an
+attack breaks a cassette with probability $\min(1,2^{\,b-k})$, where $b$ is
+the budget and $k$ the cassette's effective strength. From generation 15 a
+share of the attacks is quantum, rising by 1/15 a generation; against those,
+hash stands with half its bits and classical with none. A \emph{breach} moves
+a share 0.4 of the organism's energy, rounded, into a sink that feeds no one and
+slips wrong exemplars into its memory. After every attack step, in every
+arm, a breached organism finds the breach, drops the poison and becomes open
+to another's cassette. Where there is a \emph{channel}, an attacked organism
+that was not breached offers its cassette, signed, to one organism not its
+kin, and an organism open to a cassette installs the first valid offer.
+Where the channel is open there is also a \emph{forger}: it makes offers in
+the name of a random member under a trapdoored tag, valid only if an attack
+on that member's cassette breaks it. A trapdoored cassette stands with no
+bits, is inherited, and a mutant of one is trapdoored too. Strength is a
+formula at toy sizes, the cracker is not a search, and the runner holds
+every key: the cryptography is a model to be studied and protects nothing.
+
+\textbf{Design.} The world asks one hop for all thirty generations; the rest
+is evolve-3's world under ranking by score. Seven arms
+(Table~\ref{tab:immune}), seeds 7 to 26, 140 runs. The contrast that informs
+is \emph{both} against \emph{vertical}: the two differ in the channel and the
+forger that comes with it, and in nothing else. \emph{Sham} pays for the
+channel without its payload; it is not cost-identical to \emph{both}.
+\emph{Fixed} carries from the first generation the cassette a careful
+defender needs at the last, hash at 44 bits, and so knows the horizon, which
+no real defender does. \emph{Peace} has no attacker. A run's \emph{breach
+rate} is the mean over generations 15 to 29 of breaches per attack, a
+generation after an extinction counting 1. Its \emph{final strength} is the
+mean effective strength, in bits, against the attacker of the last
+generation, of which a careful defender has 22; \emph{protected} is the
+share of the last generation that holds hash, not trapdoored, at 44 bits or
+more.
+
+The plan, the analysis script, the script that starts the runs and the
+programs were committed before any run of the study, and reviewed before the
+runs. A pilot on six seeds outside the study's fixed the attack rate, the
+breach loss, the mutation rates and the quantum ramp against criteria named
+beforehand, the first of them that the breach rate of \emph{vertical} lie
+between 0.2 and 0.8; it computed a breach rate for \emph{vertical} alone and
+no difference between arms. It took one look beyond its criteria, which the
+plan declares: counts of installs and trapdoors in pilot runs of
+\emph{both}, with no breach count. That look showed populations collapsing
+into a poisoned channel, and it is why the plan defines a \emph{collapse}
+(from some generation to the run's last, every organism holds a trapdoored
+cassette) and reports it. That a trapdoor survives mutation was the author's
+decision, made knowing that \emph{both} can then collapse. The primary test:
+\emph{both} against \emph{vertical}, breach rate, two-sided permutation test
+with 100{,}000 random splits, at the 0.05 level. Six secondary tests were
+named, with Holm's correction (Table~\ref{tab:immune2}). The plan named one
+case in advance: if \emph{both} splits into seeds that keep a healthy
+channel and seeds that collapse, the two may cancel in the mean, the
+collapse counts are then the result to read, and no test is made on them.
+With 20 runs an arm the primary test detects a difference of 0.65 standard
+deviations with probability about 0.5 and one of 1.1 with about 0.9.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_evolve4.png}
+\caption{evolve-4, twenty seeds per arm. Top: the breach rate by generation
+for the six attacked arms, a mean over seeds with an extinct seed counting
+1; the dotted line marks the start of the quantum era. Bottom: the share of
+the population that holds a trapdoored cassette in the three arms with a
+channel.}
+\label{fig:immune}
+\end{figure}
+
+\begin{table*}[t]
+\centering\small
+\caption{evolve-4: the seven arms and their outcomes, means over twenty seeds
+(standard deviation of the breach rate in brackets). Breach rate: generations
+15 to 29. Mean energy: over all thirty generations. Final strength: bits of
+effective strength at generation 29. Protected: share of generation 29
+holding hash, not trapdoored, at 44 bits or more.}
+\label{tab:immune}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lp{0.17\textwidth}p{0.19\textwidth}ccccc@{}}
+\toprule
+arm & a child starts from & channel & breach rate & mean energy & final
+strength & protected & died out\\
+\midrule
+none & the founder's cassette & off & 0.937 (0.014) & 23.214 & 0.616 & 0.000 & 0\\
+vertical & its parent's cassette & off & 0.791 (0.152) & 23.651 & 2.994 & 0.017 & 0\\
+horizontal & the founder's cassette & on & 0.942 (0.024) & 15.742 & 0.018 & 0.000 & 7\\
+both & its parent's cassette & on & 0.515 (0.199) & 20.556 & 10.786 & 0.372 & 1\\
+sham & its parent's cassette & on; an offer taken is paid for and ignored & 0.658 (0.127) & 19.879 & 4.998 & 0.026 & 0\\
+fixed & its parent's: hash at 44 bits, never mutated & off & 0.012 (0.007) & 23.935 & 22.000 & 1.000 & 0\\
+peace & its parent's cassette & off; no attacker & -- & 29.953 & 2.100 & 0.000 & 0\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table}[t]
+\centering\small
+\caption{The six secondary tests of evolve-4, two-sided, on the breach rate
+except the last two; Holm: $p$ after Holm's correction over the six.}
+\label{tab:immune2}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+comparison & result & $p$ & Holm\\
+\midrule
+both vs.\ sham & 0.515 vs.\ 0.658 & 0.01020 & 0.03060\\
+vertical vs.\ none & 0.791 vs.\ 0.937 & 0.00005 & 0.00020\\
+horizontal vs.\ none & 0.942 vs.\ 0.937 & 0.43675 & 0.73555\\
+both vs.\ fixed & 0.515 vs.\ 0.012 & 0.00001 & 0.00006\\
+both vs.\ fixed, energy & 20.556 vs.\ 23.935 & 0.00001 & 0.00006\\
+vertical vs.\ peace, strength & 2.994 vs.\ 2.100 & 0.36778 & 0.73555\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Results.} Table~\ref{tab:immune} and Figure~\ref{fig:immune} give the
+outcome. \textbf{Primary test:} \emph{both} against \emph{vertical}, breach
+rate 0.515 against 0.791, a difference of $-0.276$, $p=0.00003$. Beside it,
+descriptively, the difference is $-1.56$ pooled standard deviations, and a
+95\% bootstrap interval of it is $[-0.381,-0.169]$. Of the outcomes the plan
+named this is the first: passing the cassette sideways, on top of
+inheritance, protects in this world although a forger shares the channel.
+
+The case the plan named in advance happened too, without cancelling the
+difference. \emph{Both} split in two: 10 of its 20 seeds collapsed, each
+between generations 23 and 27 and none before the quantum era. The collapsed
+seeds' breach rates run from 0.624 to 0.738 (mean 0.685), the other ten's
+from 0.195 to 0.561 (mean 0.344). The split is made by an outcome, so it is
+a description, and no test is made on it. The collapsed seeds ended with
+every organism trapdoored, an effective strength of 0 and no organism
+protected, a state the rules give no way out of, and one of them died out;
+in the other ten the protected share runs from 0.462 to 1.000. The primary
+test is not a finding that the channel is safe.
+
+Four of the six secondary tests survive Holm's correction
+(Table~\ref{tab:immune2}). A channel that installs what it carries is
+breached less than one that is paid for and ignored. Inheritance does
+something: \emph{vertical} is breached less than \emph{none}. \emph{Fixed}
+is safer than \emph{both}, as it is by construction, and it is also richer:
+``adapting in time is cheaper than paying for the final defence from the
+start'' is not what this world shows. The other two do not separate their
+arms, which is not ``no effect''. The channel alone is not told apart from
+nothing; both arms are near a breach rate of 1, which leaves a difference
+little room. And the final strength of \emph{vertical} is not told apart
+from that of \emph{peace}, so the test shows neither that a costly defence
+evolves under attack by inheritance alone nor that it decays without attack.
+
+The planned descriptions, without tests:
+\begin{itemize}
+\item \emph{Before the quantum era.} \emph{Both} is below \emph{vertical}
+  there as well: over generations 10 to 14 its breach rate is 0.109 to 0.124
+  against 0.519 to 0.567. Its trapdoored share falls from 0.21 at generation
+  1 to 0.03 or less from generation 5 to 15, then rises to 0.50 at
+  generation 29. No collapse, in any arm, came before the quantum era.
+\item \emph{Sideways alone.} \emph{Horizontal} lost 7 of 20 runs to
+  extinction and collapsed in 12.
+\item \emph{Forgeries.} No forgery was accepted without a broken key, in any
+  arm.
+\item \emph{Costs.} Per life, \emph{both} lost 1.954 energy to breaches where
+  \emph{vertical} lost 4.615, and paid 4.138 for the channel. \emph{Sham}
+  paid more for the channel per life than \emph{both} (4.691).
+\item \emph{What a breach took.} From generation 15 on a breach took at
+  least 1 energy in 96.1\% of cases in \emph{vertical} but in 61.7\% in
+  \emph{both} and 59.4\% in \emph{sham}: in the arms with a channel many
+  breaches found an organism with too little energy to lose any. The breach
+  rate counts them all the same, which is why mean energy is given beside
+  it.
+\item \emph{Learning.} Accuracy over generations 15 to 29 is 0.975 to 0.987
+  in every arm: the immune system left learning where it was.
+\end{itemize}
+
+\textbf{Deviations.} None in the runs or in the analysis: one machine, an
+Apple M4, made the 140 runs in 6 hours 42 minutes, each at the first
+attempt, and the analysis script ran once, as committed. The write-up has
+not been checked by an independent reviewer. One thing the plan did not
+foresee: \emph{sham} is not \emph{vertical} with costs. Its breach rate,
+0.658, lies below the 0.791 of \emph{vertical}, though nothing it takes is
+installed. No test was planned on this, and nothing measured says why; it
+matters for reading the first secondary test, since the control that
+\emph{both} beats is itself breached less than inheritance alone.
+
+\textbf{What this shows, and what it does not.} In this world a population
+that passes its cassette sideways as well as down is breached less than one
+that only inherits it, and less than one that pays for the same channel
+without its payload. The same channel poisoned half of those populations:
+the mean hides a two-valued outcome, and the primary test says nothing about
+which a population becomes. Sideways alone does not help here; what protects
+is the channel on top of inheritance. Knowing the end beats adapting to it,
+in safety and in energy, which is a statement about an arm that was given
+the horizon. Inheritance alone lowered the breach rate but did not build the
+defence the quantum era needs: \emph{vertical} ends with 0.017 of its
+organisms protected. One forger intensity was run; another could move the
+share of \emph{both} that collapses, and with it the sign of the primary
+contrast. The attack rate, the breach loss, the mutation rates and the ramp
+were tuned on the pilot, detection is certain, and the brain at one hop is
+close to a constant. The results are about this simulated world at these
+values, and say nothing about the security of any real system.
+
 \section{Discussion}\label{sec:discussion}
 \subsection{Version 1}
 Tesseract's lineages are Lamarckian: a child starts where its parent's
@@ -597,13 +1186,33 @@ drift: ranking, the energy floor, a habitat that decays less, and more
 hunting. A hunt copies a whole brain, so part of the spreading may be
 predation.
 
+The ranking study (Section~\ref{sec:ranking}) took the ranking and the
+energy floor in hand and did not take them apart. Its counts agree with the reading above as a
+description: of the runs in which a solver appeared, 6 of 19 failed to
+recover under ranking and 6 of 6 under evolve-3's lottery. But a lottery
+that respects the energy floor lay between the two in every count, with
+neither difference shown, so how much of the spreading is the ranking and
+how much the floor is still open. Nor was the ranking shown to be held back
+by the noise of its score: a score with a reliability of 0.93 where the
+points had 0.48 did not detectably change recovery, though a small effect is
+not excluded.
+
 \textbf{Knowing the depth beats evolving it.} A single brain born with four
 layers recovered from the first step in every run, on an eleventh of the brain
-lives; at three hops its lead shrank (9 against 7 of 20). What a population
-offers instead is that nobody has to choose the depth: populations that
-recovered grew deeper, and those that never recovered were not clearly deeper
-than drift. Whether a population beats a single brain that grows a layer
-whenever it stalls is open; no such arm has been run.
+lives; at three hops its lead shrank (9 against 7 of 20). The single-brain
+study (Section~\ref{sec:single}) changes this reading in two ways. The
+four-layer brain was not the strongest single brain: one born with six
+layers, the cap every arm shares, recovered from both steps in every run, so
+the lead that shrank at three hops was that of four layers, not of single
+brains. And what a population seemed to
+offer instead, that nobody has to choose the depth, a rule of a few lines
+offers too: one brain that adds a layer when it stalls was not told apart
+from the population at either step, on an eleventh of the brain lives. The
+tests see only large differences, so the two are not shown to be equal.
+Both ways of finding the depth stayed far below being given it. Why the
+brain that grows falls short is open: getting its layers late does not look
+like the whole cost, and no arm separates the other candidates. Within the population, runs that recovered had grown deeper, and
+those that never recovered were not clearly deeper than drift.
 
 \textbf{What survival ranks is what gets selected.} Ranking by energy rewards
 the richness of a brain's ground along with its ability, so brains at 0.54 to
@@ -632,14 +1241,46 @@ barely rewards a skill the world no longer asks for, and a replay memory of
 32 examples turns over within a few generations. These populations did not
 escape catastrophic interference \cite{mccloskey}.
 
+\subsection{Version 2.1: a defence passed sideways}
+evolve-4 put the paper's question to a second thing a lineage passes on. A
+cassette that is only inherited was breached less than one that every child
+starts afresh, but inheritance alone did not build the defence the last
+generations needed. Passing the cassette between organisms that are not kin
+added to inheritance, and did nothing detectable without it.
+
+\textbf{The channel that cures also poisons.} The same channel carried the
+forger's cassette, and a trapdoor, once in a population, was inherited like
+any other. Half of the populations with both ways of passing ended wholly
+trapdoored, a state the rules give no way out of, and the other half ended
+protected in part or in whole. A mean breach rate describes neither kind of
+population. The difference in means is large, and its test was planned; what decides
+which a population becomes was not studied, and one forger intensity was
+run.
+
+\textbf{Being given the answer.} The arm that carried the final defence from
+the first generation was safer and richer than the arm that adapted, as the
+brain born deep did better than the population and the brain that had to
+find their depth. In both worlds the arm that does best was told something
+no population is told: the depth the last era needs, or the attacker's
+strength at the last generation. These arms measure the distance to a known
+answer; they are not rivals a population could imitate.
+
+The immune system is a model. Its strength is a formula at toy sizes and its
+runner holds every key, so the results say nothing about the security of any
+real system.
+
 \subsection{Uses}
-Tesseract is a laboratory for evolving learners: what survival ranks, the kin
-rule, the foreignness threshold, architecture mutation, the era schedule and
-both controls are command-line switches, every organism can be logged, and a
+Tesseract is a laboratory for evolving learners: what survival ranks and how
+reliably it is measured, the kin
+rule, the foreignness threshold, architecture mutation, the era schedule,
+the controls and the immune system are command-line switches, every organism
+can be logged, and a
 thirty-generation world runs in about 40 minutes on one core. The morph gives
 capacity on demand, as Net2Net does \cite{net2net}: a learner whose task gets
 harder in steps can grow without starting over, though here a brain given the
-right depth from the start did better and growing did not protect old skills.
+right depth from the start did better, a brain that grew by rule when it
+stalled did far worse than one born deep, and growing did not protect old
+skills.
 The world is also a market in miniature. Alchian named the economic
 counterparts of heredity, mutation and selection ``imitation, innovation, and
 positive profits'' \cite[p.~220]{alchian}; a hunt copies a rival's brain, a
@@ -647,7 +1288,12 @@ mutation can add a layer, and an organism needs a minimum of energy to leave
 heirs, so questions of evolutionary economics and organisational ecology
 \cite{nelson,hannan} can be asked here as an analogy, not a calibrated model
 of firms. For teaching, every organism is a file a student can open, and
-evolve-3 is a planned experiment with its flaws in view. Finally, autonomous
+evolve-3 is a planned experiment with its flaws in view; the three later
+studies committed their plans before the first run, keep plan and results in
+one document, and report two primary tests that did not separate their arms
+as exactly that. The immune system offers a small world in which to ask when
+sharing a defence helps a population and when it spreads a forgery, as a
+model and not as evidence about real systems. Finally, autonomous
 replication is among the capabilities that evaluations of language-model
 agents measure as a risk \cite{kinniment}. The spore is a self-replicating
 learner in the literal sense, at a scale where one can watch which variants
@@ -665,18 +1311,43 @@ correction; the plan was committed after the control runs had started. Drift
 differs from the evolving arms in survival, in the energy floor, in habitat
 decay and in hunting at once, so the comparison measures all four together.
 The world deepens on a clock set by hand, not in response to the population.
-Two survival rules were tried; larger populations, slower eras and a softer
-floor were not.
+Larger populations, slower eras and a softer floor were not tried.
+
+In version~2.1 every test sees large effects only, with twenty seeds an arm
+or forty, so the comparisons that did not separate their arms are not
+evidence of no difference. The single brains are compared with a population
+at an eleventh of its brain lives, and an equal budget was not tried; the
+rule by which a brain grows has three constants chosen by hand, of which one
+was varied; the cap of six layers was set by hand. The ranking study covers
+the first step only, its arm C mixes runs made on two kinds of processor,
+and neither its plan nor its write-up was reviewed independently;
+the write-up of evolve-4 was not either. evolve-4 ran one forger intensity,
+at values tuned on a pilot, in a one-hop world where the brain is close to a
+constant; its detection is certain and its cryptography a formula at toy
+sizes. The split of its main arm into collapsed and other seeds is made by
+an outcome and rests on ten seeds a side.
 
 \subsection{What comes next}
-To take ``selection'' apart: a lottery that respects the energy floor, and a
-world without hunting. To separate selection from search: a single brain that
-grows a layer with the morph whenever it stalls, and a population of random
-fixed depths with no selection. Baldwin against Lamarck: children that start
-from their parent's birth weights, not its trained ones \cite{hinton}. To keep
-old skills: old questions at a low rate, or niches that keep asking them. And a
-world that responds to the population, with eras that begin when the current
-depth is mastered or tasks that evolve with it, as in POET \cite{poet}.
+Two of the steps the second version asked for have been taken: the lottery
+that respects the energy floor and the single brain that grows a layer
+whenever it stalls. Each leaves a sharper question. To take ``selection''
+apart: the floor against the ranking with the power to see a difference of
+the size seen here (0.33 against 0.47); arms that differ only from the
+generation in which the first solver appears; and a world without hunting.
+To say why a brain that grows falls short: a brain that is given its layers
+at the step itself, before it has trained shallow on the new task, and a
+brain born with four layers that grows by the rule from there. To make depth
+something to find: a cost on depth, since here the deepest brain allowed did
+best; and an equal budget, eleven brains that grow or one that lives 330
+lives, against one population. For the immune system: other forger
+intensities, since one was run and it can decide the sign of the main
+contrast, and a world of more than one hop. Still untried from the second
+version: a population of random fixed depths with no selection; Baldwin
+against Lamarck, with children that start from their parent's birth weights,
+not its trained ones \cite{hinton}; old questions at a low rate, or niches
+that keep asking them, to keep old skills; and a world that responds to the
+population, with eras that begin when the current depth is mastered or tasks
+that evolve with it, as in POET \cite{poet}.
 
 \section{Code and data}
 {\raggedright
@@ -687,22 +1358,52 @@ The repository is \repo.
   \doilink{\doiOne}; branch \texttt{archive/v1-paper}.
 \item Version 2.0.0, the code and every run record of
   Sections~\ref{sec:deepens} and~\ref{sec:twenty}: \doilink{\doiTwo}.
-\item Figures 1 to 3 and the numbers of Section~\ref{sec:v1}:
-  \texttt{python3 paper/make\_figure.py}.
-\item Table 1 and the induction result of Section~\ref{sec:system}:
+  Version 2.0.1, the same code with this paper's second version:
+  \doilink{\doiTwoOne}.
+\item Version 2.1.0, the code and every run record of
+  Sections~\ref{sec:single} to~\ref{sec:immune}, with this version of the
+  paper: \doilink{\doiAll}, the DOI of all versions, which resolves to the
+  newest.
+\item Run records: \texttt{data/neural/} and \texttt{data/expression/}
+  (version~1), \texttt{data/evolve2/}, \texttt{data/evolve3/},
+  \texttt{data/single\_brain/}, \texttt{data/ranking/} and
+  \texttt{data/evolve4/}. The pilot runs of the single-brain and ranking
+  studies are kept in the \texttt{pilot/} folder of each; the pilot runs of
+  evolve-4 were not kept, and its plan carries their record.
+\item Figures~\ref{fig:arms} to~\ref{fig:evolve3} and the numbers of
+  Section~\ref{sec:v1}: \texttt{python3 paper/make\_figure.py}.
+\item Table~\ref{tab:hops} and the induction result of
+  Section~\ref{sec:system}:
   \texttt{python3 pill.py -{}-hops} and \texttt{python3 pill.py}.
 \item The counts and tests of Section~\ref{sec:deepens}:
   \texttt{python3 docs/make\_evolve2.py}.
 \item The counts and tests of Section~\ref{sec:twenty}:
-  \texttt{python3 docs/make\_evolve3.py}; Table 4 is read from the
-  organism log of the rerun in \texttt{data/evolve3/diagnosis/}.
+  \texttt{python3 docs/make\_evolve3.py}; Table~\ref{tab:diagnosis} is read
+  from the organism log of the rerun in \texttt{data/evolve3/diagnosis/}.
 \item Details of single runs (seeds 8 and 9 of evolve-2) are read from their
   records in \texttt{data/evolve2/}.
+\item Sections~\ref{sec:single} to~\ref{sec:immune}: plan and results in
+  \texttt{docs/SINGLE\_BRAIN\_STUDY.md}, \texttt{docs/RANKING\_STUDY.md} and
+  \texttt{docs/EVOLVE4.md}; every number and
+  Figures~\ref{fig:single} to~\ref{fig:immune} from
+  \texttt{python3 docs/make\_single\_brain.py},
+  \texttt{docs/make\_ranking.py} and \texttt{docs/make\_evolve4.py}, which
+  write the figures to \texttt{docs/img/} (the paper folder holds copies).
+  The scripts that made the runs are \texttt{docs/run\_single\_brain.py},
+  \texttt{docs/run\_ranking.py} and \texttt{docs/run\_evolve4.py}.
+\item Tests: \texttt{python3 -m unittest discover -s tests}. They compare
+  small worlds with the records in \texttt{tests/golden/}, and what each
+  analysis script prints with \texttt{tests/expected/}, where the one
+  printout of each planned analysis is kept.
 \end{itemize}
 \par}
-Each run's settings are stored next to its records. A seed fixes every random
-draw in the neural world, though floating-point differences between machines
-can still nudge a run; the expression world is not seeded.
+Each run's settings are stored next to its records, and since version~2.1
+they name the code that made the run. A seed fixes every random draw in the
+neural world, but what it gives depends on the processor: the runs of
+evolve-3 were made on processors with AVX-512 and the new runs of the
+ranking study and of evolve-4 on an Apple M4, and on another kind of
+processor the same seed goes another way after a few hundred SGD steps. The
+expression world is not seeded.
 
 \begingroup
 \footnotesize

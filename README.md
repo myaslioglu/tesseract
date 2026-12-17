@@ -21,7 +21,7 @@ carries its own genome: an arithmetic expression in one world, a small
 transformer with its weights, architecture and replay memory in the other.
 Organisms earn energy on a habitat drawn from the Mandelbrot set, reproduce
 with mutation, and may prey on foreign neighbours. After the original code
-(v0) the work went in three steps. **evolve-1** repaired it and reported what
+(v0) the work went in four steps. **evolve-1** repaired it and reported what
 the repairs showed: predation had been impossible by construction, a
 function-preserving morph lets a brain grow a layer without forgetting, and on
 the one-hop task a single brain trained alone learns as fast as the whole
@@ -32,7 +32,15 @@ its best brains, changed what survival ranks, and tested evolution against
 random survival and against single brains at twenty seeds per arm (version
 2.0.0). Evolving populations recovered from the step to two hops in 6 of 20
 runs, random survival in none (one-sided Fisher p = 0.010); a single brain
-born with the right depth did better still.
+born with the right depth did better still. Three studies planned before
+their runs followed (version 2.1.0). A single brain that adds a layer when it
+stalls was not told apart from the population, and ranking a more reliable
+score was not told apart from ranking the points. **evolve-4** gave the organisms an
+immune system against an attacker that keeps growing: populations that pass
+their countermeasure sideways as well as to their children were breached less
+than populations that only inherit it (breach rate 0.515 against 0.791,
+two-sided permutation p = 0.00003), though in 10 of those 20 runs a forger
+poisoned the channel and the defence collapsed.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -69,10 +77,17 @@ along an axis you cannot see from the inside.
 > own genome line, have no network access, and run under a 6 s timeout and a
 > 512 MB memory cap. See [Containment](#27-containment).
 
-> **Versions.** This page describes the current code, version 2.0.0, archived
-> at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
-> The [paper](paper/tesseract.pdf), now in its second version, covers both
-> versions; release 2.0.1 archives it with the same code
+> **Versions.** This page describes the current code, version 2.1.0. Its own
+> DOI is minted when Zenodo archives the release; until it is written here,
+> cite the concept DOI,
+> [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806), which
+> stands for every version and resolves to the newest. The
+> [paper](paper/tesseract.pdf), now in its third version, covers versions 1
+> and 2 and the three studies planned and run since: the single-brain study,
+> the ranking study and evolve-4. Version 2.0.0, the world that deepens, is
+> archived at Zenodo as
+> [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768); release
+> 2.0.1 archives the paper's second version with the same code
 > ([10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156)). Version 1.0.0, behind the paper's first version, is archived at
 > Zenodo as [10.5281/zenodo.23831807](https://doi.org/10.5281/zenodo.23831807)
 > (tag [`v1.0.0`](https://github.com/myaslioglu/tesseract-alife/tree/v1.0.0))
@@ -82,9 +97,13 @@ along an axis you cannot see from the inside.
 > its run exactly.
 
 How to read this page. Section 2 describes the system as it is now and marks
-what each step added. Section 3 reports the steps in the order they happened.
+what each step added; the options added since version 2.0.1 are described with
+the studies that use them (sections 3.4 and 4.2). Section 3 reports the steps in the order they happened.
 Section 4 discusses version 1 and version 2 separately, each with what it
-showed and what it left needed. Section 5 gives the commands.
+showed and what it left needed; the two studies that took up what version 2
+needed, the single-brain study and the ranking study, are reported there, in
+section 4.2, and evolve-4 with its limits in section 3.4. Section 5 gives the
+commands.
 
 ## 2. The system
 
@@ -217,7 +236,7 @@ separate tool (section 3.5).
 | evolve-1 | repairs, control arms, the five-seed study of the paper's first version | [#1](https://github.com/myaslioglu/tesseract-alife/pull/1) to [#4](https://github.com/myaslioglu/tesseract-alife/pull/4) | 1.0.0 (paper, first version) |
 | evolve-2 | a world that deepens, five seeds per arm | [#5](https://github.com/myaslioglu/tesseract-alife/pull/5) | 2.0.0 |
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract-alife/pull/6) | 2.0.0 |
-| evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract-alife/pull/21) to [#27](https://github.com/myaslioglu/tesseract-alife/pull/27) | none: after 2.0.1, not yet released |
+| evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract-alife/pull/21) to [#27](https://github.com/myaslioglu/tesseract-alife/pull/27) | 2.1.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -243,7 +262,7 @@ rule or clamping a gene ([pull request #1](https://github.com/myaslioglu/tessera
 - `fractal.py` now renders on any system, inside the repository.
 
 The first version of the paper was built on this version (pull requests #2
-to #4); the current [paper](paper/tesseract.pdf) reports all three steps. Neural world: 12 generations, K = 12, 800 SGD steps
+to #4); the current [paper](paper/tesseract.pdf) reports the later steps too. Neural world: 12 generations, K = 12, 800 SGD steps
 per life, seeds 7 to 11, three arms (evolve, drift, train). Expression world:
 one 80-generation run with K = 60. It reports three findings.
 
@@ -656,6 +675,40 @@ evolving arms from random survival: ranking, the energy floor, a habitat that
 decays less, and more hunting; a hunt copies a whole brain, so part of the
 spreading may be predation.
 
+*Since version 2.0.0 two parts of that bundle, the ranking and the energy
+floor, have been studied at the first step*, in a study planned before its
+runs ([docs/RANKING_STUDY.md](docs/RANKING_STUDY.md),
+[pull request #20](https://github.com/myaslioglu/tesseract-alife/pull/20); the first fifteen generations of evolve-3's world,
+forty seeds an arm, 140 new runs). It asked two things. First, is the ranking
+limited by the reliability of its score? Survival ranks points made from an
+accuracy measured on 128 questions and rounded; a new arm ranked, unrounded,
+an accuracy measured on 1024. Among the brains of a two-hop generation
+without a solver that score had a reliability of 0.93 where the points had
+0.48, and it left 1.9% of the pairs of brains tied against 27.6%. The
+primary test did not separate the two: last-3 accuracy at two hops 0.520
+against 0.470 (two-sided permutation p = 0.50), with recovery in 14 against
+13 of 40 runs. This is not a finding that the two do equally well: forty
+seeds would have seen a difference of 0.2 with probability about 0.75, and a
+shift of 0.15 would have been missed about half the time. Ranking 128
+questions exactly, a third arm, was not told apart from the points either
+(0.462 against 0.470, p = 0.91). Second, how much of selection is the
+ranking? A lottery among the brains above the energy floor lies between the
+ranked population and evolve-3's lottery, which ignores the floor: it
+recovered in 6 of 40 runs, against 13 of 40 and 0 of 20, with last-3 accuracy
+0.33 against 0.47 and 0.28. The one planned test on it, against the ranked
+population, gave p = 0.033 before Holm's correction over the four secondary
+tests and 0.13 after it, which by the plan's rule is not a result; none of
+the four survives the correction, and no test was planned against evolve-3's
+lottery. The floor and the ranking are therefore not taken apart: the numbers
+are compatible with both contributing, and no test shows either. Described,
+not tested: the runs in which a solver appeared and the population did not
+recover were 6 of 19 under the points, 2 of 16 under the reliable score, 4 of
+10 under the lottery above the floor and 6 of 6 under evolve-3's lottery,
+which agrees with the reading above that selection's measurable effect at
+two hops is spreading solvers, not finding them. The 140 new runs were made
+on a processor of another kind than the archive's (section 5.3); the ranked
+arm's archived and new halves recovered in 6 and 7 of 20 runs.
+
 **Knowing the depth beats evolving it.** A single brain born with four layers
 recovered from the step to two hops in all 20 runs, on an eleventh of the
 brain lives; at three hops its lead shrank (9 against 7 of 20 for ranking by
@@ -740,8 +793,10 @@ populations did not escape catastrophic interference (McCloskey and Cohen
 
 **What version 2 needs.**
 
-- To take "selection" apart: a lottery that respects the energy floor, and a
-  world without hunting.
+- To take "selection" apart: a lottery that respects the energy floor (run
+  since, without separating the floor from the ranking:
+  [docs/RANKING_STUDY.md](docs/RANKING_STUDY.md)), and a world without
+  hunting.
 - To separate selection from search: a single brain that grows a layer with
   `morph()` whenever it stalls (run since:
   [docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)), and a population
@@ -790,9 +845,9 @@ instead of performance, when a resource floor removes capable newcomers, how
 fast imitation spreads a capability. The mapping is an analogy, not a
 calibrated model of firms.
 
-**Teaching.** The five programs are about 2,000 lines of Python that need only
-NumPy and Pillow (the analysis scripts add Matplotlib), and the spore needs
-neither. Every organism is a file a student can open. A course can show
+**Teaching.** The five programs are about 2,300 lines of Python, and the two
+of the immune system (evolve-4) about 1,000 more; they need only NumPy and
+Pillow (the analysis scripts add Matplotlib), and the spore needs neither. Every organism is a file a student can open. A course can show
 backpropagation written by hand and checked against finite differences, why
 induction needs a second attention layer, drift against selection, and why a
 kin rule longer than the coalescence time makes everyone kin. A methods course
@@ -836,7 +891,7 @@ python3 fractal.py                                  # draw the colony into outpu
 `--help` lists every flag of `world_net.py`, `world.py` and `pill.py`. In these
 three, a flag the program does not know, or one given twice, stops the run.
 
-### 5.2 Reproduce version 2.0.0
+### 5.2 Reproduce version 2.0.0 and the studies since
 
 ```bash
 python3 docs/make_evolve3.py      # every number and figure of evolve-3, from data/evolve3/
@@ -872,6 +927,53 @@ python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
 [data/single_brain/README.md](data/single_brain/README.md) has the flags of
 every arm. `docs/run_single_brain.py` made the 180 runs, four at a time (12.5
 core-hours); it skips a run whose logs are already in `data/single_brain/`.
+
+The ranking study ([docs/RANKING_STUDY.md](docs/RANKING_STUDY.md)) has its
+140 new runs in [data/ranking/](data/ranking/); its arm of ranked points also
+reuses the first fifteen generations of twenty runs in `data/evolve3/`:
+
+```bash
+python3 docs/make_ranking.py         # its numbers and figure, from data/
+python3 world_net.py --gens 15 --K 12 --steps 800 --seed 7 --eras 3,12,15 \
+  --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank exact --questions 1024 \
+  --out runs/exact-s7                # one of its runs again: the reliable score, seed 7
+```
+
+[data/ranking/README.md](data/ranking/README.md) has the flags of every arm.
+`docs/run_ranking.py --backup` made the 140 runs (22.1 core-hours), eight at
+a time with `RANKING_WORKERS=8`; its default is four. It refuses to start
+unless the plan, the analysis script, itself and the two programs are
+committed as they stand, and it skips a run whose generation log is already
+in `data/ranking/`. The figure needs matplotlib; the study's analysis ran
+with matplotlib 3.11.2 in a virtual environment. The new runs were made on an
+Apple M4, not on the archive's kind of processor, and what a seed gives
+depends on the processor (section 5.3).
+
+evolve-4 ([docs/EVOLVE4.md](docs/EVOLVE4.md), section 3.4) has its 140 runs
+in `data/evolve4/`:
+
+```bash
+python3 docs/make_evolve4.py         # its numbers and figure, from data/evolve4/ (needs matplotlib)
+python3 world_net.py --gens 30 --K 12 --steps 800 --seed 7 --eras 30 \
+  --momentum 0.9 --arch-mu 0.3 --max-layers 6 --rank score \
+  --attack-rate 0.9 --breach-loss 0.4 --bits-mu 0.5 --scheme-mu 0.2 \
+  --quantum-ramp 15 --immune-upkeep 0.0494792 \
+  --immune both --out runs/evolve4/both-s7
+                                     # one of its runs again: the arm `both`, seed 7
+```
+
+The other arms are `none`, `vertical`, `horizontal`, `sham`, `fixed` and
+`peace`, each with the same flags. The analysis script imports matplotlib
+before it reads a record and stops without it; the study ran it with
+`~/.venvs/tesseract-analysis/bin/python`, a virtual environment with Python
+3.15.2, numpy 2.5.4 and matplotlib 3.11.2. `docs/run_evolve4.py --backup`
+made the 140 runs on an Apple M4, eight at a time (`EVOLVE4_WORKERS` sets
+another number), in 6 hours 42 minutes, 52.9 hours summed over the runs. It
+refuses to start unless the four programs, the plan, the analysis script and
+itself are committed and unchanged, skips a run whose generation log is
+already in `data/evolve4/`, and deletes a kept run's population folders
+(about 108 MB a run); `python3 docs/run_evolve4.py --verify` compares every
+kept file with the file in its run folder, byte for byte.
 
 ### 5.3 Reproduce version 1.0.0
 
@@ -915,21 +1017,34 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
 The first command checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
-timeout) and the neural world's rules and flags. It runs thirteen small neural
-worlds and compares every organism with the records in `tests/golden/`: nine
-made with the code of version 2.0.0, two for the single-brain controls
-`grow` and `line` and two for `--rank exact` with `--questions` and for
-`--control floor`, each made when those were added. It reruns the three analysis
-scripts, the single-brain study's analysis and the script behind two counts
-that its plan cites, against the numbers kept in `tests/expected/`. The second command
+timeout), the neural world's rules and flags, and the immune system of
+evolve-4: its signatures, seal and signed offers (`immune.py`), and the
+births, attacks, channel and forger of its world (`immune_world.py`). It runs
+twenty small neural worlds and compares every organism with the records in
+`tests/golden/`: nine made with the code of version 2.0.0, two for the
+single-brain controls `grow` and `line`, two for `--rank exact` with
+`--questions` and for `--control floor`, and seven for the arms of
+`--immune`, each made when those were added. It reruns eight scripts against
+the numbers kept in `tests/expected/`: the three analysis scripts of versions
+1 and 2 (`docs/make_evolve2.py`, `docs/make_evolve3.py`,
+`paper/make_figure.py`), the planned analyses of the single-brain study, the
+ranking study and evolve-4, and the two scripts behind the counts that the
+single-brain and ranking plans cite. evolve-4's analysis prints nothing
+without matplotlib and is compared only where it is installed. evolve-4's
+runner, its analysis and its pilot script also have tests of their own, in
+which no world runs. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. A processor without AVX-512 cannot reproduce the
 archive (section 5.3): there the nine runs are made on a path every processor
 can take and compared with `tests/portable/`, the records this code produced
 on that path, and the test says which comparison it made. Both commands run
-on every pull request (`.github/workflows/tests.yml`). Records are compared exactly, except that a
+on every pull request and every push to master
+(`.github/workflows/tests.yml`). Records are compared exactly, except that a
 float may differ by one part in a billion: the last bits of a learning rate
-differ between processors.
+differ between processors. The gatekeeper (section 3.5) is not covered by
+these commands: its tests are in `gate/tests` and run under pytest in a
+workflow of their own (`.github/workflows/gate.yml`), when something under
+`gate/` changes.
 
 ## 6. Versions and citation
 
@@ -942,7 +1057,7 @@ differ between processors.
   keeps it as it stood when the paper's first version went out: the same code, with the DOI
   written into the README, the paper and CITATION.cff and the name in LICENSE
   corrected.
-- **`v2.0.0`** (tag and release; this page): the world that deepens, archived
+- **`v2.0.0`** (tag and release): the world that deepens, archived
   at Zenodo as [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
   It comes from [pull request #5](https://github.com/myaslioglu/tesseract-alife/pull/5)
   (evolve-2) and [pull request #6](https://github.com/myaslioglu/tesseract-alife/pull/6)
@@ -952,32 +1067,60 @@ differ between processors.
   [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156). It was
   cut by the release workflow (`.github/workflows/release.yml`), which tags a
   branch and publishes a release on manual dispatch.
-- **After 2.0.1** (not yet released): the tests of section 5.4, `--out`,
-  `--help`, and a config file that records the code behind each run. A flag a
-  program does not know now stops the run; before, a mistyped flag was passed
-  over and the run went ahead in the default world. So does a flag given
-  twice; before, the first was taken. This page said weights were stored as
-  float32; they are and were float64. One fault is repaired:
-  two children of one generation could draw the same 16-bit id, and the second
-  file replaced the first. In the 3,558 generation changes of the archive that
-  happened twice: in evolve-3, energy rule, seed 24 (13 born in generation 5,
-  12 alive in generation 6) and in the expression-world run (59 born in
-  generation 57, 58 alive in generation 58). A child now draws again, so
-  that one neural run goes a different way from generation 6 on; the code of
-  version 2.0.0 still reproduces it as archived. What a seed produces is
-  otherwise unchanged; the tests hold the code to that. Two single-brain
-  controls are new, `--control grow` and `--control line`, and so is the study
-  run with them ([docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md)).
-  Three more options, each off by default: `--questions N`, the number of
-  held-out questions a life's accuracy is measured on (128); `--rank exact`,
-  survival by this life's points before they are rounded; and `--control
-  floor`, random survival among the brains above the energy floor. A fourth,
-  `--immune ARM`, also off by default, adds the immune system of evolve-4 (two
-  new programs, `immune.py` and `immune_world.py`), and so is the study run
-  with it ([docs/EVOLVE4.md](docs/EVOLVE4.md), section 3.4). The gatekeeper
-  in `gate/` (section 3.5) is a separate project: its releases are never
-  Tesseract releases.
-
+- **`v2.1.0`** (tag and release, 2026-12-17; this page): three studies
+  planned before their runs, the code and tests they needed, and the paper's
+  third version, which covers them. It is what master gained since 2.0.1,
+  from pull requests
+  [#17](https://github.com/myaslioglu/tesseract-alife/pull/17) and
+  [#20](https://github.com/myaslioglu/tesseract-alife/pull/20) to
+  [#31](https://github.com/myaslioglu/tesseract-alife/pull/31). Zenodo mints
+  its DOI when the release is archived; until then cite the concept DOI
+  below.
+  - **Tests and stricter programs**
+    ([#17](https://github.com/myaslioglu/tesseract-alife/pull/17)): the tests
+    of section 5.4, `--out`, `--help`, and a config file that records the
+    code behind each run. A flag a program does not know now stops the run; before, a mistyped
+    flag was passed over and the run went ahead in the default world. So does
+    a flag given twice; before, the first was taken. This page said weights
+    were stored as float32; they are and were float64.
+  - **One fault repaired**
+    ([#17](https://github.com/myaslioglu/tesseract-alife/pull/17)): two
+    children of one generation could draw the same 16-bit id, and the second
+    file replaced the first. In the 3,558
+    generation changes of the archive that happened twice: in evolve-3,
+    energy rule, seed 24 (13 born in generation 5, 12 alive in generation 6)
+    and in the expression-world run (59 born in generation 57, 58 alive in
+    generation 58). A child now draws again, so that one neural run goes a
+    different way from generation 6 on; the code of version 2.0.0 still
+    reproduces it as archived. What a seed produces is otherwise unchanged;
+    the tests hold the code to that.
+  - **The single-brain study**
+    ([#17](https://github.com/myaslioglu/tesseract-alife/pull/17);
+    [docs/SINGLE_BRAIN_STUDY.md](docs/SINGLE_BRAIN_STUDY.md), section 4.2):
+    two single-brain controls, `--control grow` (with `--patience`) and
+    `--control line`, and the 180 runs made with them.
+  - **The ranking study**
+    ([#20](https://github.com/myaslioglu/tesseract-alife/pull/20);
+    [docs/RANKING_STUDY.md](docs/RANKING_STUDY.md), section 4.2): three
+    options, each off by default, and the 140 runs made with them:
+    `--questions N`, the number of held-out questions a life's accuracy is
+    measured on (128); `--rank exact`, survival by this life's points before
+    they are rounded; and `--control floor`, random survival among the brains
+    above the energy floor.
+  - **evolve-4**
+    ([#21](https://github.com/myaslioglu/tesseract-alife/pull/21) to
+    [#27](https://github.com/myaslioglu/tesseract-alife/pull/27), and
+    [#31](https://github.com/myaslioglu/tesseract-alife/pull/31) for section
+    3.4; [docs/EVOLVE4.md](docs/EVOLVE4.md)): `--immune ARM`, also off by default,
+    adds the immune system (two new programs, `immune.py` and
+    `immune_world.py`), and with it the study's 140 runs.
+  - **The paper's third version** ([paper/](paper/)), which adds the three
+    studies to what the second version reported.
+  - **`gate/`**
+    ([#28](https://github.com/myaslioglu/tesseract-alife/pull/28) to
+    [#30](https://github.com/myaslioglu/tesseract-alife/pull/30), section 3.5)
+    is in this tree but is a separate tool, not part of this version's
+    research: its releases are never Tesseract releases.
 
 If you use this code, please cite the software. Zenodo gives each version its
 own DOI, and a concept DOI,
@@ -990,9 +1133,11 @@ stands for every version and resolves to the newest.
   [10.5281/zenodo.23887768](https://doi.org/10.5281/zenodo.23887768).
 - The paper's second version: version 2.0.1,
   [10.5281/zenodo.23963156](https://doi.org/10.5281/zenodo.23963156).
+- The three studies since and the paper's third version: version 2.1.0. Its
+  own DOI is not minted yet; cite the concept DOI and name the version.
 
 GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff),
-which names version 2.0.1.
+which names version 2.1.0.
 
 ```bibtex
 @software{yaslioglu_tesseract_2026,
@@ -1022,10 +1167,22 @@ which names version 2.0.1.
   url     = {https://github.com/myaslioglu/tesseract-alife},
   note    = {Includes the second version of the paper}
 }
+
+@software{yaslioglu_tesseract_v210_2026,
+  author  = {Ya{\c{s}}l{\i}o{\u{g}}lu, Muhsin Murat},
+  title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
+  year    = {2026},
+  version = {2.1.0},
+  doi     = {10.5281/zenodo.23831806},
+  url     = {https://github.com/myaslioglu/tesseract-alife},
+  note    = {Includes the third version of the paper. The DOI is the concept DOI, which resolves to the newest version}
+}
 ```
 
-The paper is in [paper/](paper/) ([PDF](paper/tesseract.pdf)). Its second
-version (November 2026) reports all three steps; its first version is on
+The paper is in [paper/](paper/) ([PDF](paper/tesseract.pdf)). Its third
+version (December 2026) adds the single-brain study, the ranking study and
+evolve-4; its second version (November 2026), which reports the first three
+steps, is archived with release 2.0.1; its first version is on
 [`archive/v1-paper`](https://github.com/myaslioglu/tesseract-alife/tree/archive/v1-paper).
 MIT licensed.
 
