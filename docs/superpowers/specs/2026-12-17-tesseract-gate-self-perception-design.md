@@ -1,6 +1,6 @@
 # tesseract-gate: self-perception (öz algı), stage 1 at user level
 
-Status: design, for the owner's approval. Date: 2026-12-17. Builds on the core
+Status: approved by the owner on 2026-12-17. Builds on the core
 (`2026-12-16-tesseract-gate-core-design.md`, "the core spec"). It does not
 need the agent-boundary design (`2026-12-17-tesseract-gate-agent-boundary-design.md`,
 on branch `agent-design`, not yet approved). Stage 1 sees AI agents as
@@ -241,10 +241,13 @@ Python:
 - `gate sense install` builds it on the machine with the Command Line Tools'
   `swiftc` (installed on the development Mac) and points the LaunchAgent at
   it;
-- it starts only the gate's own code, checked against its code digest, as its
-  child, so the grant covers the gate and what the gate itself runs, and no
-  other program;
-- Python upgrades leave the grant alone. A release that changes the
+- it starts the gate as its child without passing the grant on, and does
+  itself the few file operations that need the grant: scanning a protected
+  folder, measuring a file (digest, entropy, kind, signer), taking a code
+  file into quarantine and putting one back. No file content leaves it, so
+  the grant never reaches Python, whose interpreter and standard library the
+  owner's account can change [user, after the plan's builder check];
+- Python and gate upgrades leave the grant alone. A release that changes the
   launcher's source needs the grant once more, and the installer says so.
 
 Granting it to the Python interpreter was rejected. Every Python upgrade would
@@ -508,7 +511,8 @@ tests on recorded event streams.
   - an issuer in dev mode or unhealthy is ignored;
   - a memory cell goes through the receiver's own negative selection, turns
     watch-only when its source lapses, and is removed when it is withdrawn;
-  - the launcher starts only the checked gate.
+  - the launcher's grant never reaches its child, and the launcher does
+    nothing but its four file operations.
 - **Privacy.** No feed object holds a name, path, address or content.
   Alerts and reports follow the core's rules and `redact_names`.
 - **No raise.** Never-raise properties hold for every sensor parser and for
@@ -525,8 +529,7 @@ tests on recorded event streams.
 - Polling intervals and resource budgets per platform.
 - The platform details of each sensor, and what is readable without root.
 - The exact never-stop list per platform.
-- How the launcher checks the gate's code digest, and how it keeps the grant
-  to the gate and nothing else.
+- The launcher's protocol, and how it keeps the grant from its child.
 - The lineage features, and which tools count as package managers and build
   tools.
 - The format of action IDs.

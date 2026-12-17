@@ -115,7 +115,7 @@ Each is a ruling where the spec is silent or leaves the choice to the builder, w
    - A change in the gate's home made outside the gate alerts only.
    - Cost if wrong: a ransomware run with several helpers only alerts. Stage 2's Endpoint Security closes it.
 10. **A running program is paused; a program file that is not running is quarantined.** These are never both, except when a paused program is resumed by something other than undo: it is then ended and its file quarantined.
-11. **The launcher is a file broker, and Python never holds the grant (spec 5.1, §7 "how it keeps the grant to the gate and nothing else").**
+11. **The launcher is a file broker, and Python never holds the grant.** The owner approved this on 2026-12-17 ("Dar aracı"), and the spec's 5.1 now says so.
     - The Python interpreter and its standard library are writable by the owner's account, so a check of the gate package's digest could not stop a changed interpreter from using an inherited grant.
     - So the launcher starts the observer with responsibility disclaimed, and the child does not inherit Full Disk Access.
     - Its own few operations use the grant: scan a protected folder, measure a file (digest, entropy, kind, signer), take a code file into quarantine, and put one back. No file content ever leaves it.
