@@ -1,0 +1,60 @@
+import pytest
+
+from tesseract_gate import sense
+from tesseract_gate.sense.model import CLASSES, EVENT_KINDS, Event, ExecKey, Identity, ScriptRef
+
+
+def test_constants():
+    assert (sense.RETAIN_DAYS, sense.WINDOW, sense.BASELINE_DAYS, sense.BUDGET) == (30, 86_400, 3, 0.02)
+    assert sense.INTERVALS == {"executions": 2, "connections": 15, "startup": 60, "self": 300, "signins": 600}
+
+
+def test_exec_key_text():
+    assert str(ExecKey(7, 1_700_000_000_000_000, 3)) == "7.1700000000000000.3"
+
+
+def test_identity_subjects():
+    k = ExecKey(7, 1_700_000_000_000_000, 3)
+    assert Identity("platform", "platform", "com.apple.ls", "aa").subject(k) == "program:platform:com.apple.ls"
+    assert Identity("team", "ABCDE12345", "com.x.app", "bb").subject(k) == "program:team:ABCDE12345:com.x.app"
+    assert Identity("local", None, "com.apple.zsh", "cc").subject(k) == "program:code:cc"       # a borrowed identifier names nothing
+    assert Identity("unsigned", None, None, None).subject(k) == "program:exec:7.1700000000000000.3"
+    assert Identity.unknown().subject(k) == "program:exec:7.1700000000000000.3"
+
+
+def test_identity_falls_back_to_narrower_names():
+    k = ExecKey(1, 2, 3)
+    assert Identity("unsigned", None, "x", "dd").subject(k) == "program:code:dd"
+    assert Identity("local", None, "x", None).subject(k) == "program:exec:1.2.3"
+    assert Identity("unknown", None, "com.apple.ls", "ee").subject(k) == "program:exec:1.2.3"
+    assert Identity.unknown().cls == "unknown" and "unknown" in CLASSES
+    with pytest.raises(ValueError):
+        Identity("trusted", None, None, None)
+
+
+def test_script_subjects():
+    assert ScriptRef("/a/b.py", "ab" * 32, "name").subject() == "script:sha256:" + "ab" * 32
+    assert ScriptRef("/a/b.py", None, "identifier").subject() == "script:path:/a/b.py"
+    with pytest.raises(ValueError):
+        ScriptRef("/a/b.py", None, "guess")
+
+
+def test_event_attrs_reject_nested_and_bytes():
+    for bad in ({"a": {"b": 1}}, {"a": b"x"}, {"a": 1.5}, {"a": ["x", 1]}, {"a": ("x",)}, {1: "x"}):
+        with pytest.raises(ValueError):
+            Event(1, "exec_start", "program:code:aa", bad)
+    with pytest.raises(ValueError):
+        Event(1, "exec_begin", "program:code:aa", {})
+    e = Event(1, "exec_start", "program:code:aa", {"s": "x", "n": 2, "b": True, "z": None, "l": ["a", "b"]})
+    assert dict(e.attrs) == {"s": "x", "n": 2, "b": True, "z": None, "l": ["a", "b"]}
+    assert "organ_failure" in EVENT_KINDS
+
+
+def test_event_attrs_are_a_copy():
+    source = {"l": ["a"]}
+    e = Event(1, "gap", "self", source)
+    source["l"].append("b")
+    source["x"] = "y"
+    assert dict(e.attrs) == {"l": ["a"]}
+    with pytest.raises(TypeError):
+        e.attrs["x"] = "y"
