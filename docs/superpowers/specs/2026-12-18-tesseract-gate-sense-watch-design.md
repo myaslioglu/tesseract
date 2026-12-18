@@ -185,7 +185,8 @@ execution.
 - The script path is resolved against the working directory of the process
   that runs it.
 - The script gets a content hash only where the file may be opened (5.4);
-  elsewhere it is known by its path.
+  elsewhere it is known by its path. A script whose path lies in a guarded
+  folder is taken at the process's word and not touched.
 - The record keeps how each script was recognised, so the data shows what the
   rule misses.
 
@@ -234,7 +235,9 @@ outside a short list of roots [our call]:
 - the startup-item folders;
 - for script hashes, locations the system does not guard.
 
-So "no guarded read" holds by construction. This matters because a test run
+So "no guarded read" holds by construction. The function decides from the path's
+text before it touches the file system, so not even a file's metadata is asked
+for inside a guarded folder. This matters because a test run
 from a terminal cannot show a violation: where the terminal itself holds Full
 Disk Access, everything started from it inherits that access [observed]. A
 LaunchAgent does not, and one guarded read by the cell's Python would put a

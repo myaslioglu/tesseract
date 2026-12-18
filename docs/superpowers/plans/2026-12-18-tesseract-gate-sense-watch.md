@@ -32,7 +32,7 @@
 
 **Privacy**
 - Arguments are never stored: not in an event, a log line, an exception text or a test fixture taken from a real machine.
-- No guarded read: `safety.open_allowed` refuses any path that resolves outside its roots.
+- No guarded touch: nothing inside a folder the system guards is opened, listed or asked for its metadata. `safety.resolve` decides from the path's text before each file-system call.
 - Stored events hold paths, names and addresses as hints. Nothing in this stage leaves the machine.
 
 **Safe side (spec rule 5)**
@@ -95,6 +95,8 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 - `lsof` field output gives, per process, `p<pid>`, `c<command>`, and per socket `P<protocol>`, `n<name>`, `T<key>=<value>` lines; listening sockets appear with `TST=LISTEN`; a connected socket's name is `local->remote`; IPv6 addresses are bracketed.
 - `last` prints in the caller's locale and without a year. Run it with `LC_ALL=C`.
 - An interpreter's executable name is not its command name: every Python on macOS reports `Python`.
+
+**Not tested, on purpose:** whether asking for a file's metadata inside a guarded folder shows a privacy prompt. The cell never does it.
 
 **A terminal that holds Full Disk Access passes it to everything started from it.** A test run from such a terminal cannot show a guarded read. Only the opener's own refusal, tested directly, proves the rule.
 
@@ -186,8 +188,10 @@ Tests: `gate/tests/test_sense_*.py`; helpers in `gate/tests/sense_helpers.py`; r
 - `model.Event(ts: int, kind: str, subject: str, attrs: Mapping[str, object])`, frozen. `attrs` holds only `str`, `int`, `bool`, `None` and lists of `str`.
 - `safety.cell_folder(home: Home) -> Path`: `<home>/sense`, created 0700 (and the home 0700) if missing.
 - `safety.GUARDED`: the folders under the user's home that the system guards: `Desktop`, `Documents`, `Downloads`, `Library/Mail`, `Library/Messages`, `Library/Safari`, `Library/Mobile Documents`, `Library/CloudStorage`, `Library/Containers`, `Library/Group Containers`, `Library/Application Support/AddressBook`, `Library/Calendars`, `Pictures`, `Movies`, `Music`; and anything under `/Volumes`.
-- `safety.is_guarded(path: Path, home_dir: Path) -> bool`: true when the resolved path is one of `GUARDED` or below it.
-- `safety.open_allowed(path: Path, roots: Sequence[Path], home_dir: Path) -> BinaryIO`: resolves the path (`os.path.realpath`), raises `safety.Refused` unless it lies under a resolved root and is not guarded; opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, requires a regular file of at most 1 MiB (`MAX_READ`), then clears non-blocking.
+- `safety.lexically_guarded(path: str, home_dir: Path) -> bool`: decided from the path's text alone (through `canonical_hint`, ignoring case): true when it is one of `GUARDED` or below it. It makes no file-system call.
+- `safety.resolve(path: Path, home_dir: Path) -> Path`: follows symbolic links one component at a time, at most 40 hops. Before every file-system call it checks the prefix it is about to touch with `lexically_guarded`, and raises `safety.Refused` when that prefix is guarded. So nothing inside a guarded folder is ever touched, not even for its metadata. It never calls `os.path.realpath`.
+- `safety.is_guarded(path: Path, home_dir: Path) -> bool`: true when `lexically_guarded` says so or `resolve` refuses.
+- `safety.open_allowed(path: Path, roots: Sequence[Path], home_dir: Path) -> BinaryIO`: resolves the path with `resolve`, raises `safety.Refused` unless the result lies under a root (each root resolved the same way); opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, requires a regular file of at most 1 MiB (`MAX_READ`), then clears non-blocking.
 - `safety.location_class(path: str | None, home_dir: Path) -> str`, one of `LOCATIONS`, for a kernel-reported path:
   - `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/Library/Apple` → `system`;
   - `/Applications`, `~/Applications` → `applications`;
@@ -210,6 +214,10 @@ def test_open_allowed_refuses_a_link_into_a_guarded_folder(tmp_path):
     (home / "Downloads" / "secret.plist").write_bytes(b"x"); (root / "a.plist").symlink_to(home / "Downloads" / "secret.plist")
     with pytest.raises(safety.Refused): safety.open_allowed(root / "a.plist", [root], home)
 def test_open_allowed_refuses_fifo_folder_and_oversize(tmp_path): ...   # a FIFO does not block; each raises Refused
+def test_nothing_inside_a_guarded_folder_is_touched(tmp_path, monkeypatch):
+    # os.lstat, os.stat, os.readlink, os.open and os.scandir are wrapped to record every path they are given; then is_guarded,
+    # resolve and open_allowed are called on a guarded path, on a link into a guarded folder, and on a chain of two links:
+    # no recorded path lies in a guarded folder
 @pytest.mark.parametrize("rel", ["Desktop/x", "Documents/a/b", "Downloads/x", "Library/Mail/x", "Library/Mobile Documents/x"])
 def test_is_guarded(rel, tmp_path): assert safety.is_guarded(tmp_path / rel, tmp_path)
 def test_is_guarded_false_for_ordinary_places(tmp_path): ...       # ~/src, ~/.local/bin, ~/Library/LaunchAgents
@@ -357,14 +365,16 @@ def test_every_call_is_safe_off_macos(monkeypatch): ...      # sys.platform patc
   - `executions.interpreter_family(name: str) -> str | None`: lower-cased, a trailing version (`3`, `3.12`, `-3.12`) removed; returns one of `python`, `node`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `tcsh`, `fish`, `perl`, `ruby`, `osascript`, `php`, `lua`, `deno`, `bun`, or `None`.
   - `executions.OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]]`: per family, the options that take a separate value (`python`: `-W`, `-X`, `-Q`; `bash`, `sh`, `zsh`, `dash`, `ksh`: `-o`, `-O`; `perl`: `-I`, `-M`, `-m`, `-x`; `ruby`: `-I`, `-r`, `-C`; `node`: `-r`, `--require`, `--import`, `--loader`).
   - `executions.STOP_OPTIONS: frozenset[str] = {"-c", "-e", "-m", "-p", "--eval", "--print", "-"}`: inline code or a module; no script.
-  - `executions.recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str, home_dir: Path, opener) -> ScriptRef | None`:
+  - `executions.script_argument(family: str, argv: Sequence[str]) -> str | None`: walks `argv[1:]`, skipping options and the values of `OPTIONS_WITH_VALUE[family]`; a `STOP_OPTIONS` member ends the search with `None`; returns the first other argument. It makes no file-system call.
+  - `executions.recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str, home_dir: Path, opener) -> tuple[ScriptRef, bool] | None`, the script and whether its file was checked:
     - the family comes from `INTERPRETER_IDS` when `identity.cls` is `platform` or `team` (`how="identifier"`), else from `interpreter_family` of the executable's name (`how="name"`);
-    - it walks `argv[1:]`, skipping options and the values of `OPTIONS_WITH_VALUE`; a `STOP_OPTIONS` member ends the search with `None`;
-    - the first other argument, joined to `cwd` when relative, is the script if `os.path.isfile` says so;
+    - the candidate comes from `script_argument`; a relative one is joined to `cwd` and normalised as text;
+    - a candidate that is `lexically_guarded` is taken at the process's word, with no file-system call (checked: false);
+    - any other candidate is the script only if `os.path.isfile` says so (checked: true);
     - it is hashed through `opener` only when its name ends in one of `SCRIPT_EXTS` (`.py`, `.sh`, `.bash`, `.zsh`, `.command`, `.js`, `.mjs`, `.cjs`, `.ts`, `.rb`, `.pl`, `.php`, `.lua`) and the opener allows it (`script:sha256:…`). Otherwise it is known by path and never opened: the path is the process's own claim, and a claim must not make the cell read an arbitrary file.
   - `executions.ExecutionOrgan(kernel, home_dir: Path, my_uid: int, opener, known: Mapping[str, str])`, where `known` maps `str(ExecKey)` to the subject, loaded from the store's `executions` snapshot.
   - `ExecutionOrgan.poll(now: int) -> list[Event]`:
-    - `exec_start` for each key not known, with `subject = identity.subject(key)` and `attrs`: `exec`, `cls`, `location`, `path`, `ppid`, `parent` (the parent's subject or `None`), `own` (uid equals `my_uid`), `launchd_child` (ppid is 1), `responsible` (subject or `None`), `script` (subject or `None`), `script_how`, `script_location`;
+    - `exec_start` for each key not known, with `subject = identity.subject(key)` and `attrs`: `exec`, `cls`, `location`, `path`, `ppid`, `parent` (the parent's subject or `None`), `own` (uid equals `my_uid`), `launchd_child` (ppid is 1), `responsible` (subject or `None`), `script` (subject or `None`), `script_how`, `script_location`, `script_checked`;
     - `exec_end` for each known key no longer present, with `attrs`: `exec`, and `while_down` true when it was known from the snapshot and never seen by this instance;
     - arguments are read once, used, and not kept in any attribute or field.
   - `ExecutionOrgan.snapshot() -> dict[str, str]`: the open executions, for the store.
@@ -387,7 +397,7 @@ def test_a_real_python_child_is_recognised_with_its_script(tmp_path):
     assert start.attrs["script"].startswith("script:sha256:") and start.attrs["script_how"] == "identifier"
 def test_a_relative_script_is_resolved_against_the_childs_directory(tmp_path): ...   # cwd=tmp_path, argv ["bash", "run.sh"]
 def test_an_option_with_a_value_is_skipped(tmp_path): ...    # ["bash", "-o", "errexit", script]
-def test_a_script_in_a_guarded_folder_is_known_by_path(tmp_path): ...   # opener raises Refused -> "script:path:…"
+def test_a_script_in_a_guarded_folder_is_taken_unchecked_and_untouched(tmp_path, monkeypatch): ...   # "script:path:…", script_checked False; no stat, open or opener call on it
 def test_a_claimed_script_without_a_script_extension_is_never_opened(tmp_path): ...   # ["bash", "~/.ssh/id_rsa"-like path]: opener not called
 def test_exec_inside_one_process_is_two_executions():
     child = subprocess.Popen(["/bin/sh", "-c", "sleep 1; exec /bin/sleep 30"])
@@ -452,11 +462,11 @@ def test_parse_lsof_never_raises(text): connections.parse_lsof(text)
 - Test: `tests/test_sense_startup.py`
 
 **Interfaces:**
-- **Consumes:** `safety.open_allowed`, `safety.location_class`, `executions.recognise_script`, `model`.
+- **Consumes:** `safety.open_allowed`, `safety.location_class`, `safety.canonical_hint`, `executions.interpreter_family`, `executions.script_argument`, `model`.
 - **Produces:**
   - `startup.FOLDERS(home_dir: Path) -> list[tuple[Path, str]]`: `~/Library/LaunchAgents` (`user-agent`), `/Library/LaunchAgents` (`system-agent`), `/Library/LaunchDaemons` (`daemon`).
   - `startup.Item(path: str, scope: str, sha256: str, label: str, program: str | None, script: str | None)`.
-  - `startup.read_item(path: Path, scope: str, roots, home_dir: Path) -> Item | None`: reads through `open_allowed`; `program` is `Program` when present, else `ProgramArguments[0]`, stored through `safety.canonical_hint`; when the program's name is an interpreter family, `script` is the first non-option argument (no file is opened for it); a file that is refused, not a plist or not a dictionary gives `None`.
+  - `startup.read_item(path: Path, scope: str, roots, home_dir: Path) -> Item | None`: reads through `open_allowed`; `program` is `Program` when present, else `ProgramArguments[0]`, stored through `safety.canonical_hint`; when the program's name is an interpreter family, `script` is `script_argument(family, ProgramArguments)`, which touches no file; a file that is refused, not a plist or not a dictionary gives `None`.
   - `startup.StartupOrgan(home_dir: Path, previous: Mapping[str, str])`, where `previous` maps a plist path to its `sha256`, from the store.
   - `StartupOrgan.poll(now: int) -> list[Event]`: a `startup_item` event with `subject = "startup:<path>"` for each new, changed or removed item; `attrs`: `change` (`"new"`, `"changed"`, `"removed"`), `scope`, `label`, `program`, `program_location`, `script`.
   - `StartupOrgan.snapshot() -> dict[str, str]`; `StartupOrgan.programs() -> dict[str, str]`: program path to startup subject, for Decision 6.
@@ -749,7 +759,8 @@ def test_plist_runs_with_the_agent_flag(tmp_path): ...
   11. `Program` is read after `ProgramArguments` (`test_sense_startup.py`);
   12. `last` is run without `LC_ALL=C` (`test_sense_signins.py`);
   13. arguments are added to the event attributes (`test_sense_executions.py`);
-  14. a known execution from the snapshot is announced again (`test_sense_executions.py`).
+  14. a known execution from the snapshot is announced again (`test_sense_executions.py`);
+  15. `resolve` falls back to `os.path.realpath` (`test_sense_safety.py`).
 
 - [ ] **Step 1: Write the failing tests**
 
