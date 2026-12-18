@@ -1,6 +1,8 @@
 # tesseract-gate self-perception (öz algı), stage 1 — organism-first: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **SUPERSEDED — do not execute this plan.** An independent review on 2026-12-18 found serious errors in this plan and in its design: tasks that cannot work as written against the real code, rules that an attacker or plain bad luck defeats, and tests that pass with the logic broken. The code written from Tasks 1–10 was discarded and never merged. This file stays as a record until a corrected design and plan replace it.
+
+> ~~**For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task.~~ Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Give tesseract-gate a distributed-organism self-perception: a substrate-free **body** (detection, decision, immune memory) that runs as a cell on any machine the owner enrols, with the host isolated behind two ports — **sense organs** (observations in) and **effectors** (actions out). A cell learns its machine's normal for 14 days, then notices departures with an innate and an adaptive layer, acts on code by itself (isolate, halt, disable), and shares short-lived signed countermeasures that a majority of cells can promote to durable consensus memory.
 
