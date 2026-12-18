@@ -1,0 +1,788 @@
+# tesseract-gate: the watching cell (self-perception, stage 1) — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Build `gate sense`, a user-level cell that watches one Mac and reports what is new, and changes nothing on it: running code with its kernel identity, outbound connections, startup items, sign-ins and the gate's own files, recorded locally, joined per subject, draft-scored by a rule set that can be replayed over the record.
+
+**Architecture:**
+- **Organs** (macOS only) read the host: the kernel's process and code-signing interfaces through `ctypes`, `lsof` and `last` through one guarded runner, plist files through one guarded opener.
+- **The body** is platform-neutral: an event record in SQLite, an engine that turns events into facts on subjects and draft verdicts, and reports. The same engine runs live and in replay, so `gate sense eval` reproduces what the observer saw.
+- **Nothing acts and nothing is sent.** There are no effectors, alerts, log entries or network calls. The code is written new; nothing is taken from the discarded `sense-a` branch.
+
+**Tech Stack:** Python ≥ 3.11, standard library only (`ctypes`, `sqlite3`, `plistlib`, `subprocess`, `fcntl`, `resource`, `json`, `hashlib`); pytest and hypothesis; the gate's existing `cli.py`, `home.py`, `prompts.py`.
+
+**Spec:** `docs/superpowers/specs/2026-12-18-tesseract-gate-sense-watch-design.md` (approved 2026-12-18).
+
+## Global Constraints
+
+**Dependencies and platforms**
+- Python `>=3.11`; runtime dependencies stay exactly `cryptography` and `argon2-cffi`. Sense imports only the standard library and `tesseract_gate.home`, `tesseract_gate.prompts`, `tesseract_gate.release`.
+- Organs run on macOS only. Every body module (`model`, `safety`, `store`, `evidence`, `rules`, `evaluate`, `reports`) must import and pass its tests on Linux. Off macOS, `gate sense run` and `gate sense install` exit 2 with `gate sense watches macOS only for now`.
+
+**Nothing changes the machine (spec anti-goals)**
+- No signal is ever sent: no `os.kill`, `os.killpg` or `signal.pthread_kill` anywhere in `sense/`.
+- Commands start only through `safety.run_tool`, which knows three tools by absolute path: `/usr/sbin/lsof`, `/usr/bin/last`, `/bin/launchctl`. `subprocess` is imported in `safety.py` only.
+- Files are opened for reading only through `safety.open_allowed`. Files are written only inside the cell's folder, plus the one LaunchAgent plist that `install` writes and `uninstall` removes.
+- Sense never imports `tesseract_gate.alerts`, `tesseract_gate.log`, `tesseract_gate.quarantine`, `tesseract_gate.feed` or `tesseract_gate.advise`, and opens no network connection.
+
+**Identity (spec 5.2)**
+- A program's class and identity come only from the kernel's answers for the running process. No file is hashed and no `codesign` is run to identify a program.
+- Classes: `platform`, `team`, `local`, `unsigned`, `unknown`. For `local` and `unsigned` code the signing identifier is a hint; the code hash is the identity.
+- An execution is `(pid, start time in microseconds, exec generation)`.
+
+**Privacy**
+- Arguments are never stored: not in an event, a log line, an exception text or a test fixture taken from a real machine.
+- No guarded read: `safety.open_allowed` refuses any path that resolves outside its roots.
+- Stored events hold paths, names and addresses as hints. Nothing in this stage leaves the machine.
+
+**Safe side (spec rule 5)**
+- An organ call that fails returns `None` or an empty list and is recorded as an `organ_failure` event; it never raises into the loop.
+- A missing or unreadable value never selects a permissive branch. An unknown class is `unknown`, never `platform`.
+
+**The record (spec 5.4)**
+- Store file `sense.db` in `<gate home>/sense/`, mode 0600 in a 0700 folder.
+- Busy or locked is waited for (up to 30 s) and is never treated as broken. Only "not a database", "malformed" or "schema newer than the code" raise `StoreBroken`.
+- Events and verdicts are kept 30 days (`RETAIN_DAYS = 30`); entities are kept.
+
+**Draft rules (spec 5.6)**
+- Evidence window `WINDOW = 86_400` seconds. Baseline days `BASELINE_DAYS = 3`: the first three days of a record are shown as baseline and not counted against the bar.
+- The bar: at most one "would act" a week and three "would alert" a day on the owner's record.
+
+**Polling (spec 5.9)**
+- `INTERVALS = {"executions": 2, "connections": 15, "startup": 60, "self": 300, "signins": 600}` seconds.
+- Budget: 2% of one core for the process and its children together.
+
+**Conventions**
+- Commit messages and the PR carry no attribution lines of any kind.
+- Tests are flat in `gate/tests/` as `test_sense_*.py`. Tests that need macOS carry `@pytest.mark.skipif(sys.platform != "darwin", reason="macOS organ")`. Run from `gate/` with `.venv/bin/python -m pytest -q`; the full suite is green at the end of every task.
+- Tests may run `cc`, `codesign` and real child processes. Product code may not.
+
+## Verified platform facts
+
+Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. Use them as given; where an implementation disagrees with one, stop and report.
+
+**The process list and each process** (`libproc`):
+- `proc_listallpids(NULL, 0)` returns a count of processes. With a buffer of `n` C ints and a size in **bytes**, it returns the **count** written, not bytes.
+- `proc_pidinfo(pid, 3, 0, buf, 136)` (`PROC_PIDTBSDINFO`) returns 136 for every process, other users' included. Little-endian fields: `pid` at offset 12, `ppid` at 16, `uid` at 20 (each `uint32`); start time seconds at 120 and microseconds at 128 (each `uint64`).
+- `proc_pidinfo(pid, 17, 0, buf, 56)` (`PROC_PIDUNIQIDENTIFIERINFO`) returns 56 for every process. The exec generation is the `int32` at offset 32. When a process execs, its pid and start time stay the same and this value changes.
+- `proc_pidpath(pid, buf, 4096)` works for every process.
+
+**Code signing** (`csops(pid, op, buf, size)` in libc; returns 0 on success):
+- op 0: status flags, `uint32`. `0x1` valid, `0x4000000` platform binary, `0x20000000` signed.
+- op 5: the code hash, 20 bytes.
+- op 11: the signing identifier; op 14: the team identifier. Both return a blob: 8 bytes of big-endian header (type, total length), then a NUL-terminated string. Op 14 fails with `ENOENT` when there is no team.
+- op 17: the validation category, `uint32`: 1 platform; 2–6 developer-team kinds (6 is Developer ID); 7 local signing; 8 Rosetta; 10 none.
+- All ops work for every process, other users' included.
+- A valid, signed process with no team reports category 10. The "ad hoc" status bit is not set for running processes.
+- A binary ad hoc signed with another vendor's team identifier is killed at launch. A borrowed signing identifier alone runs, with category 10.
+
+**The owner's processes only** (each fails for another user's process):
+- arguments: `sysctl({1, 49, pid})` (`KERN_PROCARGS2`); layout `int32 argc`, the executable path, NUL padding, then `argc` NUL-terminated arguments;
+- working directory: `proc_pidinfo(pid, 9, 0, buf, 2352)` (`PROC_PIDVNODEPATHINFO`), the path starts at offset 152;
+- responsible process: `responsibility_get_pid_responsible_for_pid(pid)` in libc, returns −1 for others.
+
+**Arguments and working directory are the process's own word.** A process can rewrite them after it starts.
+
+**A launchd-started process without Full Disk Access**, tested with a throwaway LaunchAgent:
+- starts with working directory `/`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, no `LANG`;
+- is its own responsible process;
+- can call everything above for every process;
+- can run `/usr/sbin/lsof -nP -i -F pcnPTt` (0.05 s) and `/usr/bin/last` (0.02 s);
+- can read `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`;
+- can write under the home folder.
+
+**Tools:**
+- `lsof` field output gives, per process, `p<pid>`, `c<command>`, and per socket `P<protocol>`, `n<name>`, `T<key>=<value>` lines; listening sockets appear with `TST=LISTEN`; a connected socket's name is `local->remote`; IPv6 addresses are bracketed.
+- `last` prints in the caller's locale and without a year. Run it with `LC_ALL=C`.
+- An interpreter's executable name is not its command name: every Python on macOS reports `Python`.
+
+**A terminal that holds Full Disk Access passes it to everything started from it.** A test run from such a terminal cannot show a guarded read. Only the opener's own refusal, tested directly, proves the rule.
+
+## Decisions this plan makes
+
+1. **One event record, one engine.** Organs emit `Event`s; the store appends them; `evidence.Engine` consumes them in time order and yields verdicts. The observer and `gate sense eval` both use the engine, so replay equals live by construction. Cost if wrong: a second code path to keep in step.
+2. **Class from the kernel**, in this order: `csops` status fails → `unknown`; category 1 or the platform flag → `platform`; a team identifier present → `team`; the valid flag set → `local`; otherwise `unsigned`.
+3. **Subject keys** (strings):
+   - `program:platform:<identifier>`
+   - `program:team:<team>:<identifier>`
+   - `program:code:<cdhash>` for `local`, and for `unsigned` when a code hash exists
+   - `program:exec:<pid>.<start_us>.<gen>` when nothing else names it
+   - `script:sha256:<hex>` or `script:path:<path>`
+   - `startup:<plist path>`
+   - `signin:<user>@<source>`
+   - `gatefile:<relative path>`
+4. **Scripts are looked for only in the owner's processes**, where arguments are readable. An interpreter is recognised by signing identifier for `platform` and `team` code, and by normalised name otherwise.
+5. **A connection is outbound** unless its local port is one the same process listens on (inbound) or its remote address is loopback. Only outbound connections become facts.
+6. **A startup item joins its program** when an execution has launchd (pid 1) as parent and its kernel path equals the item's program path.
+7. **Snapshots persist.** The startup items, the gate file hashes, the sign-in lines already seen and the open executions are kept in the store, so a change made while the observer was down is seen at the next start.
+8. **Scheduling uses the monotonic clock; timestamps use the wall clock.** A wall clock that moves backward is recorded and sensing goes on.
+9. **`gate sense` needs no enrolled gate.** It creates `<gate home>/sense/` (and the home, 0700) if missing and reads no key.
+10. **The first days are baseline.** Verdicts are computed from the first event, and reports and `eval` label the first `BASELINE_DAYS` days.
+
+## Review Focus
+
+1. **A process that execs.** A wrapper that becomes another program keeps its pid and start time.
+   - Expected: two executions, the second with the new identity.
+   - Test: Task 4 `test_exec_inside_one_process_is_two_executions`.
+2. **A link from an allowed root into a guarded folder.**
+   - Expected: `open_allowed` resolves first and refuses.
+   - Test: Task 1 `test_open_allowed_refuses_a_link_into_a_guarded_folder`.
+3. **Two processes creating the store, a busy store, a malformed store.**
+   - Expected: both creators succeed; busy is waited for; only malformed is moved aside, with its side files, and reported.
+   - Test: Task 2.
+4. **A secret in an argument.**
+   - Expected: after a real child is observed, its argument text is nowhere in the store's files.
+   - Test: Task 9 `test_arguments_never_reach_the_store`.
+5. **Restart.**
+   - Expected: executions that ended while the observer was down are closed, a gap is recorded, and executions still running are not announced again.
+   - Test: Task 9 `test_restart_closes_what_ended_and_keeps_what_runs`.
+
+---
+
+## File map
+
+New package `gate/src/tesseract_gate/sense/`:
+
+| file | responsibility |
+|---|---|
+| `__init__.py` | constants from Global Constraints |
+| `model.py` | `Identity`, `ExecKey`, `ScriptRef`, `Event`, the closed name sets |
+| `safety.py` | `open_allowed`, `is_guarded`, `location_class`, `run_tool`, `cell_folder` |
+| `store.py` | the SQLite record: creation, waiting, migrations, recovery, the run lock |
+| `organs/kernel.py` | `ctypes` calls: process list, process row, exec generation, path, identity, arguments, responsible process |
+| `organs/executions.py` | execution start and end events; script recognition |
+| `organs/connections.py` | `lsof` parsing; direction; connection events |
+| `organs/startup.py` | startup item reading and change events |
+| `organs/signins.py` | `last` parsing and sign-in events |
+| `organs/selfwatch.py` | the gate's file hashes and change events |
+| `evidence.py` | facts from events, the window, scores, verdicts, the engine |
+| `rules.py`, `rules.json` | the rule set: parsing, the default, the local override |
+| `observer.py` | the loop: scheduling, recording, gaps, cost |
+| `evaluate.py` | replay of the record under a rule set; summaries |
+| `reports.py` | text for `status` and `report` |
+| `install.py` | the LaunchAgent: checks, write, load, unload |
+
+Modified: `gate/src/tesseract_gate/cli.py` (the `sense` command group), `gate/README.md`.
+
+Tests: `gate/tests/test_sense_*.py`; helpers in `gate/tests/sense_helpers.py`; recorded fixtures in `gate/tests/sense_fixtures/`; `gate/tests/planted_defects.py`.
+
+---
+
+### Task 1: Package, model and the safety layer
+
+**Files:**
+- Create: `sense/__init__.py`, `sense/model.py`, `sense/safety.py`, `sense/organs/__init__.py`
+- Test: `tests/test_sense_safety.py`, `tests/test_sense_model.py`
+
+**Interfaces — Produces:**
+- `sense.RETAIN_DAYS = 30`, `WINDOW = 86_400`, `BASELINE_DAYS = 3`, `INTERVALS` (as in Global Constraints), `BUDGET = 0.02`.
+- `model.CLASSES = ("platform", "team", "local", "unsigned", "unknown")`
+- `model.LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "other")`
+- `model.EVENT_KINDS = ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure", "gap", "clock_back")`
+- `model.FACTS = ("new_identity", "new_code", "user_writable_start", "new_destination", "startup_new", "startup_changed", "started_by_startup", "new_signin_source", "gate_file_changed")`
+- `model.ExecKey(pid: int, start_us: int, gen: int)`, frozen; `str(key)` is `"<pid>.<start_us>.<gen>"`.
+- `model.Identity(cls: str, signer: str | None, identifier: str | None, cdhash: str | None)`, frozen; `subject(exec_key: ExecKey) -> str` per Decision 3. `Identity.unknown()` returns the `unknown` identity.
+- `model.ScriptRef(path: str, sha256: str | None, how: str)`, frozen, `how` in `("identifier", "name")`; `subject() -> str`.
+- `model.Event(ts: int, kind: str, subject: str, attrs: Mapping[str, object])`, frozen. `attrs` holds only `str`, `int`, `bool`, `None` and lists of `str`.
+- `safety.cell_folder(home: Home) -> Path`: `<home>/sense`, created 0700 (and the home 0700) if missing.
+- `safety.GUARDED`: the folders under the user's home that the system guards: `Desktop`, `Documents`, `Downloads`, `Library/Mail`, `Library/Messages`, `Library/Safari`, `Library/Mobile Documents`, `Library/CloudStorage`, `Library/Containers`, `Library/Group Containers`, `Library/Application Support/AddressBook`, `Library/Calendars`, `Pictures`, `Movies`, `Music`; and anything under `/Volumes`.
+- `safety.is_guarded(path: Path, home_dir: Path) -> bool`: true when the resolved path is one of `GUARDED` or below it.
+- `safety.open_allowed(path: Path, roots: Sequence[Path], home_dir: Path) -> BinaryIO`: resolves the path (`os.path.realpath`), raises `safety.Refused` unless it lies under a resolved root and is not guarded; opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, requires a regular file of at most 1 MiB (`MAX_READ`), then clears non-blocking.
+- `safety.location_class(path: str | None, home_dir: Path) -> str`, one of `LOCATIONS`, for a kernel-reported path:
+  - `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/Library/Apple` → `system`;
+  - `/Applications`, `~/Applications` → `applications`;
+  - `/opt/homebrew`, `/usr/local`, `/nix` → `package_store`;
+  - `~/Downloads` → `downloads`;
+  - `/private/tmp`, `/tmp`, `/private/var/folders`, `/var/folders`, `/private/var/tmp` → `temporary`;
+  - anywhere else under the home, or under `/Users/Shared` → `user_writable`;
+  - everything else, and `None` → `other`.
+  A leading `/System/Volumes/Data` is removed first, and comparison ignores case.
+- `safety.canonical_hint(path: str) -> str`: a claimed path made comparable with a kernel-reported one, without touching the file: a leading `/System/Volumes/Data` removed; `/tmp`, `/var` and `/etc` mapped to `/private/tmp`, `/private/var`, `/private/etc`; `.` and `..` segments folded.
+- `safety.run_tool(name: str, args: Sequence[str], *, env: Mapping[str, str] | None = None, timeout: int = 20) -> tuple[int, bytes]`: `name` must be `"lsof"`, `"last"` or `"launchctl"`; otherwise `safety.Refused`. It runs the tool's absolute path with `check=False`, no shell, and returns `(returncode, stdout)`; a timeout or start failure returns `(-1, b"")`. For `launchctl` the first argument must be `bootstrap`, `bootout` or `print`, and the second must start with `gui/`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_open_allowed_reads_inside_a_root(tmp_path): ...            # returns the bytes
+def test_open_allowed_refuses_outside_roots(tmp_path): ...          # Refused
+def test_open_allowed_refuses_a_link_into_a_guarded_folder(tmp_path):
+    home = tmp_path / "home"; (home / "Downloads").mkdir(parents=True); root = home / "Library" / "LaunchAgents"; root.mkdir(parents=True)
+    (home / "Downloads" / "secret.plist").write_bytes(b"x"); (root / "a.plist").symlink_to(home / "Downloads" / "secret.plist")
+    with pytest.raises(safety.Refused): safety.open_allowed(root / "a.plist", [root], home)
+def test_open_allowed_refuses_fifo_folder_and_oversize(tmp_path): ...   # a FIFO does not block; each raises Refused
+@pytest.mark.parametrize("rel", ["Desktop/x", "Documents/a/b", "Downloads/x", "Library/Mail/x", "Library/Mobile Documents/x"])
+def test_is_guarded(rel, tmp_path): assert safety.is_guarded(tmp_path / rel, tmp_path)
+def test_is_guarded_false_for_ordinary_places(tmp_path): ...       # ~/src, ~/.local/bin, ~/Library/LaunchAgents
+@pytest.mark.parametrize("path,cls", [("/usr/bin/python3", "system"), ("/usr/local/bin/x", "package_store"),
+    ("/opt/homebrew/bin/git", "package_store"), ("/Applications/X.app/Contents/MacOS/X", "applications"),
+    ("/private/tmp/x", "temporary"), ("/System/Volumes/Data/private/tmp/x", "temporary"), ("/TMP/x", "temporary"),
+    ("/private/var/folders/ab/cd/T/x", "temporary"), ("HOME/Downloads/x", "downloads"), ("HOME/downloads/x", "downloads"),
+    ("HOME/src/x", "user_writable"), ("/Users/Shared/x", "user_writable"), ("/Library/Foo/x", "other"), (None, "other")])
+def test_location_class(path, cls, tmp_path): ...                  # "HOME" stands for the test home
+def test_canonical_hint():
+    assert safety.canonical_hint("/tmp/a/../x") == "/private/tmp/x" and safety.canonical_hint("/System/Volumes/Data/Users/a/x") == "/Users/a/x"
+def test_run_tool_refuses_unknown_tools_and_launchctl_verbs():
+    for bad in (("sudo", ["x"]), ("launchctl", ["kickstart", "gui/501/x"]), ("launchctl", ["bootout", "system/x"])):
+        with pytest.raises(safety.Refused): safety.run_tool(*bad)
+def test_run_tool_reports_a_timeout_as_failure(monkeypatch): ...   # (-1, b"")
+def test_identity_subjects():
+    k = ExecKey(7, 1_700_000_000_000_000, 3)
+    assert Identity("platform", "platform", "com.apple.ls", "aa").subject(k) == "program:platform:com.apple.ls"
+    assert Identity("team", "ABCDE12345", "com.x.app", "bb").subject(k) == "program:team:ABCDE12345:com.x.app"
+    assert Identity("local", None, "com.apple.zsh", "cc").subject(k) == "program:code:cc"       # a borrowed identifier names nothing
+    assert Identity("unsigned", None, None, None).subject(k) == "program:exec:7.1700000000000000.3"
+    assert Identity.unknown().subject(k) == "program:exec:7.1700000000000000.3"
+def test_event_attrs_reject_nested_and_bytes(): ...                # ValueError for a dict, bytes or float in attrs
+```
+
+- [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/test_sense_safety.py tests/test_sense_model.py -q`. Expected: FAIL with `ModuleNotFoundError: No module named 'tesseract_gate.sense'`.
+- [ ] **Step 3: Implement** the four files.
+- [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense package, model and the safety layer`
+
+### Task 2: The record
+
+**Files:**
+- Create: `sense/store.py`
+- Test: `tests/test_sense_store.py`
+
+**Interfaces:**
+- **Consumes:** `model.Event`, `sense.RETAIN_DAYS`.
+- **Produces:**
+  - `store.StoreBroken(Exception)`: raised only for "file is not a database", "database disk image is malformed", or a `user_version` above `SCHEMA`.
+  - `store.SCHEMA = 1` and `store.MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]]`, where `MIGRATIONS[n]` upgrades version `n-1` to `n`. Opening runs every missing step inside one transaction.
+  - `Store.open(folder: Path, *, wait: float = 30.0) -> Store`: takes `folder/create.lock` (`fcntl.flock`, exclusive) while it creates or migrates; sets `PRAGMA busy_timeout` to `wait` seconds; retries "database is locked" until `wait` has passed, then raises `sqlite3.OperationalError`.
+  - `Store.open_readonly(folder: Path) -> Store | None`: opens an existing store with `mode=ro`; never creates, migrates or locks; `None` when there is no store.
+  - `Store.close()`.
+  - `Store.add_event(event: Event) -> int`; `Store.events(since: int | None = None, until: int | None = None, kinds: Sequence[str] | None = None) -> Iterator[Event]`, in `(ts, id)` order.
+  - `Store.touch(key: str, kind: str, ts: int) -> bool`: true when the key was not seen before; keeps `first_seen`, `last_seen`, `days_seen` (distinct UTC days, never decreased by a clock moving back).
+  - `Store.first_seen(key: str) -> int | None`; `Store.entities_before(ts: int) -> dict[str, int]`.
+  - `Store.add_verdict(ts: int, subject: str, score: int, verdict: str, facts: Sequence[str], rules_id: str) -> None`; `Store.verdicts(since: int, until: int) -> list[sqlite3.Row]`.
+  - `Store.snapshot_get(organ: str) -> dict[str, str]`; `Store.snapshot_set(organ: str, values: Mapping[str, str]) -> None` (replaces that organ's rows in one transaction).
+  - `Store.meta_get(key: str) -> str | None`; `Store.meta_set(key: str, value: str) -> None`.
+  - `Store.prune(now: int) -> int`: deletes events and verdicts older than `RETAIN_DAYS`; returns the number removed.
+  - `store.move_aside(folder: Path, now: int) -> Path`: renames `sense.db`, `sense.db-wal` and `sense.db-shm` to `sense.db.broken-<now>` (and `-wal`, `-shm`), returns the new main path.
+  - `store.run_lock(folder: Path) -> int | None`: takes `folder/run.lock` exclusively without waiting; returns the descriptor, or `None` when another process holds it.
+
+Tables: `meta(key, value)`, `events(id, ts, kind, subject, attrs)`, `entities(key, kind, first_seen, last_seen, days_seen, last_day)`, `verdicts(id, ts, subject, score, verdict, facts, rules_id)`, `snapshots(organ, key, value)`. `attrs` and `facts` are JSON text.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_store_is_private(tmp_path): ...                 # folder 0700, file 0600
+def test_two_processes_create_together(tmp_path):        # 8 rounds: 4 real subprocesses call Store.open at once; all exit 0
+def test_busy_is_waited_for_not_broken(tmp_path):        # another connection holds BEGIN EXCLUSIVE for 1 s; open(wait=5) succeeds
+def test_busy_past_the_wait_is_operational_error_not_broken(tmp_path): ...
+def test_garbage_file_is_store_broken(tmp_path): ...     # b"not a database" -> StoreBroken
+def test_newer_schema_is_store_broken(tmp_path): ...     # user_version = SCHEMA + 1 -> StoreBroken
+def test_migration_keeps_the_data(tmp_path, monkeypatch):# add MIGRATIONS[2] adding a table; reopen; events still there, table exists
+def test_move_aside_takes_the_side_files(tmp_path): ...  # -wal and -shm renamed with the main file, none deleted
+def test_events_round_trip_in_order(tmp_path): ...
+def test_touch_counts_distinct_days_and_ignores_a_clock_moving_back(tmp_path): ...
+def test_snapshot_replaces_one_organ_only(tmp_path): ...
+def test_prune_removes_old_events_and_keeps_entities(tmp_path): ...
+def test_run_lock_is_exclusive(tmp_path): ...            # second call returns None while the first descriptor is open
+def test_open_readonly_never_creates_or_writes(tmp_path): ...   # no folder made; an existing store's bytes unchanged; add_event raises
+def test_a_link_or_fifo_in_the_stores_place_is_refused(tmp_path): ...   # StoreBroken, nothing followed, no hang
+```
+
+- [ ] **Step 2: Run** the tests. Expected: FAIL (module missing).
+- [ ] **Step 3: Implement** `store.py`. Create the file with `os.open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600)` under the creation lock; `lstat` the folder and the file before connecting and require a real folder and a regular file.
+- [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): the sense record: creation, waiting, migration, recovery`
+
+### Task 3: The kernel organ
+
+**Files:**
+- Create: `sense/organs/kernel.py`
+- Test: `tests/test_sense_kernel.py`, `tests/sense_helpers.py`
+
+**Interfaces:**
+- **Consumes:** `model.Identity`, `model.ExecKey`; the calls in "Verified platform facts".
+- **Produces** (each returns `None` or `[]` on any failure and off macOS, and never raises):
+  - `kernel.list_pids() -> list[int]`
+  - `kernel.ProcRow(pid: int, ppid: int, uid: int, start_us: int)`; `kernel.proc(pid: int) -> ProcRow | None`
+  - `kernel.exec_gen(pid: int) -> int | None`
+  - `kernel.key(pid: int) -> ExecKey | None` (reads `proc` and `exec_gen`)
+  - `kernel.path(pid: int) -> str | None`
+  - `kernel.identity(pid: int) -> Identity` (Decision 2; `Identity.unknown()` on failure)
+  - `kernel.args_cwd(pid: int) -> tuple[tuple[str, ...], str] | None`
+  - `kernel.responsible(pid: int) -> int | None` (`None` for −1)
+- `sense_helpers.compile_c(tmp_path, name, source="int main(){sleep(30);return 0;}") -> Path` builds with `cc`; `sense_helpers.wait_for(predicate, timeout=5.0)`.
+
+- [ ] **Step 1: Write the failing tests** (all macOS-only)
+
+```python
+def test_list_pids_matches_ps():
+    ours = set(kernel.list_pids()); ps = {int(x) for x in subprocess.run(["/bin/ps", "-A", "-o", "pid="], capture_output=True, text=True).stdout.split()}
+    assert len(ours ^ ps) <= 25 and len(ours) > 100          # churn only
+def test_this_process_and_its_ancestors_are_listed(): ...    # walk ppid from os.getpid() to 1; every pid is in list_pids() and proc() works
+def test_proc_row_of_a_child(): ...                          # ppid == os.getpid(), uid == os.getuid(), start_us within 5 s of now
+def test_platform_tool_identity():
+    child = subprocess.Popen(["/bin/sleep", "30"]); ident = kernel.identity(child.pid)
+    assert (ident.cls, ident.signer, ident.identifier) == ("platform", "platform", "com.apple.sleep") and len(ident.cdhash) == 40
+def test_compiled_binary_is_local_named_by_code_hash(tmp_path): ...     # cls "local", signer None, subject starts "program:code:"
+def test_borrowed_identifier_is_still_local(tmp_path):
+    exe = compile_c(tmp_path, "fake"); subprocess.run(["/usr/bin/codesign", "-s", "-", "-f", "-i", "com.apple.zsh", exe], check=True)
+    child = subprocess.Popen([exe]); ident = kernel.identity(child.pid)
+    assert ident.cls == "local" and ident.subject(kernel.key(child.pid)).startswith("program:code:")
+def test_exec_generation_changes_on_exec():
+    child = subprocess.Popen(["/bin/sh", "-c", "sleep 1; exec /bin/sleep 30"]); before = kernel.key(child.pid)
+    wait_for(lambda: kernel.path(child.pid) == "/bin/sleep"); after = kernel.key(child.pid)
+    assert (before.pid, before.start_us) == (after.pid, after.start_us) and before.gen != after.gen
+def test_args_and_cwd_of_an_own_child(tmp_path): ...         # argv ends with the marker argument; cwd == realpath(tmp_path)
+def test_args_of_another_users_process_are_none(): assert kernel.args_cwd(1) is None
+def test_identity_of_another_users_process(): assert kernel.identity(1).cls == "platform"
+def test_responsible_of_a_child_is_a_pid(): ...
+@given(st.integers(min_value=-5, max_value=2**31 - 1))
+def test_calls_never_raise(pid): kernel.proc(pid); kernel.exec_gen(pid); kernel.path(pid); kernel.identity(pid); kernel.args_cwd(pid); kernel.responsible(pid)
+def test_every_call_is_safe_off_macos(monkeypatch): ...      # sys.platform patched: [] / None / Identity.unknown()
+```
+
+- [ ] **Step 2: Run** the tests. Expected: FAIL (module missing).
+- [ ] **Step 3: Implement** with `ctypes`. Size the pid buffer from the count, with slack, and pass its size in bytes; iterate over the count returned. Read the argument buffer through a sized copy, not `.raw` of the whole maximum.
+- [ ] **Step 4: Run** the task's tests on macOS, then the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): the sense kernel organ: process list and code identity`
+
+### Task 4: Executions and scripts
+
+**Files:**
+- Create: `sense/organs/executions.py`
+- Test: `tests/test_sense_executions.py`
+
+**Interfaces:**
+- **Consumes:** `kernel` (Task 3), `safety.open_allowed`, `safety.location_class`, `model`.
+- **Produces:**
+  - `executions.INTERPRETER_IDS: frozenset[str]`: signing identifiers of `platform` and `team` interpreters, starting with `com.apple.python3`, `com.apple.python2`, `com.apple.bash`, `com.apple.zsh`, `com.apple.sh`, `com.apple.dash`, `com.apple.ksh`, `com.apple.tcsh`, `com.apple.perl`, `com.apple.ruby`, `com.apple.osascript`, `node`.
+  - `executions.interpreter_family(name: str) -> str | None`: lower-cased, a trailing version (`3`, `3.12`, `-3.12`) removed; returns one of `python`, `node`, `bash`, `sh`, `zsh`, `dash`, `ksh`, `tcsh`, `fish`, `perl`, `ruby`, `osascript`, `php`, `lua`, `deno`, `bun`, or `None`.
+  - `executions.OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]]`: per family, the options that take a separate value (`python`: `-W`, `-X`, `-Q`; `bash`, `sh`, `zsh`, `dash`, `ksh`: `-o`, `-O`; `perl`: `-I`, `-M`, `-m`, `-x`; `ruby`: `-I`, `-r`, `-C`; `node`: `-r`, `--require`, `--import`, `--loader`).
+  - `executions.STOP_OPTIONS: frozenset[str] = {"-c", "-e", "-m", "-p", "--eval", "--print", "-"}`: inline code or a module; no script.
+  - `executions.recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str, home_dir: Path, opener) -> ScriptRef | None`:
+    - the family comes from `INTERPRETER_IDS` when `identity.cls` is `platform` or `team` (`how="identifier"`), else from `interpreter_family` of the executable's name (`how="name"`);
+    - it walks `argv[1:]`, skipping options and the values of `OPTIONS_WITH_VALUE`; a `STOP_OPTIONS` member ends the search with `None`;
+    - the first other argument, joined to `cwd` when relative, is the script if `os.path.isfile` says so;
+    - it is hashed through `opener` only when its name ends in one of `SCRIPT_EXTS` (`.py`, `.sh`, `.bash`, `.zsh`, `.command`, `.js`, `.mjs`, `.cjs`, `.ts`, `.rb`, `.pl`, `.php`, `.lua`) and the opener allows it (`script:sha256:…`). Otherwise it is known by path and never opened: the path is the process's own claim, and a claim must not make the cell read an arbitrary file.
+  - `executions.ExecutionOrgan(kernel, home_dir: Path, my_uid: int, opener, known: Mapping[str, str])`, where `known` maps `str(ExecKey)` to the subject, loaded from the store's `executions` snapshot.
+  - `ExecutionOrgan.poll(now: int) -> list[Event]`:
+    - `exec_start` for each key not known, with `subject = identity.subject(key)` and `attrs`: `exec`, `cls`, `location`, `path`, `ppid`, `parent` (the parent's subject or `None`), `own` (uid equals `my_uid`), `launchd_child` (ppid is 1), `responsible` (subject or `None`), `script` (subject or `None`), `script_how`, `script_location`;
+    - `exec_end` for each known key no longer present, with `attrs`: `exec`, and `while_down` true when it was known from the snapshot and never seen by this instance;
+    - arguments are read once, used, and not kept in any attribute or field.
+  - `ExecutionOrgan.snapshot() -> dict[str, str]`: the open executions, for the store.
+  - `ExecutionOrgan.subject_of(pid: int) -> str | None`: for the connection organ.
+
+- [ ] **Step 1: Write the failing tests** (macOS-only unless marked body)
+
+```python
+def test_interpreter_family():                               # body
+    for name, fam in [("Python", "python"), ("python3.12", "python"), ("node", "node"), ("bash", "bash"), ("ruby3.3", "ruby"), ("ls", None)]:
+        assert executions.interpreter_family(name) == fam
+def test_recognise_script_table(tmp_path):                   # body, with a fake opener
+    # ["python3", "/abs/x.py"] -> x.py; ["python3", "x.py"] with cwd -> cwd/x.py; ["bash", "-o", "errexit", "/abs/x.sh"] -> x.sh
+    # ["perl", "-I", "/tmp", "/abs/x.pl"] -> x.pl; ["python3", "-c", "print(1)"] -> None; ["python3", "-m", "http.server"] -> None
+    # ["python3"] -> None; a non-interpreter -> None; a first argument that is not a file -> None
+def test_a_real_python_child_is_recognised_with_its_script(tmp_path):
+    script = tmp_path / "work.py"; script.write_text("import time; time.sleep(30)")
+    child = subprocess.Popen(["/usr/bin/python3", str(script)]); events = poll_until_seen(organ, child.pid)
+    start = [e for e in events if e.kind == "exec_start" and e.attrs["path"].endswith("Python")][-1]
+    assert start.attrs["script"].startswith("script:sha256:") and start.attrs["script_how"] == "identifier"
+def test_a_relative_script_is_resolved_against_the_childs_directory(tmp_path): ...   # cwd=tmp_path, argv ["bash", "run.sh"]
+def test_an_option_with_a_value_is_skipped(tmp_path): ...    # ["bash", "-o", "errexit", script]
+def test_a_script_in_a_guarded_folder_is_known_by_path(tmp_path): ...   # opener raises Refused -> "script:path:…"
+def test_a_claimed_script_without_a_script_extension_is_never_opened(tmp_path): ...   # ["bash", "~/.ssh/id_rsa"-like path]: opener not called
+def test_exec_inside_one_process_is_two_executions():
+    child = subprocess.Popen(["/bin/sh", "-c", "sleep 1; exec /bin/sleep 30"])
+    events = poll_for(organ, 3.0); mine = [e for e in events if e.attrs.get("exec", "").startswith(f"{child.pid}.")]
+    kinds = [(e.kind, e.subject) for e in mine]
+    assert ("exec_start", "program:platform:com.apple.sleep") in kinds and len({e.attrs["exec"] for e in mine if e.kind == "exec_start"}) == 2
+def test_an_execution_is_announced_once_and_closed_once(): ...   # 5 polls while a child runs, then it exits: 1 start, 1 end
+def test_known_executions_from_the_snapshot_are_not_announced_again(): ...
+def test_a_snapshot_execution_that_is_gone_ends_while_down(): ...
+def test_no_argument_text_in_any_event(tmp_path):
+    child = subprocess.Popen(["/bin/sleep", "30", "--token=SECRETMARKER"])
+    assert all("SECRETMARKER" not in json.dumps(dict(e.attrs)) for e in poll_until_seen(organ, child.pid))
+def test_another_users_process_has_no_script_and_no_responsible(): ...   # pid 1's exec_start: own False, script None, responsible None
+```
+
+- [ ] **Step 2: Run** the tests. Expected: FAIL.
+- [ ] **Step 3: Implement.** One `kernel.key` call per pid per poll; `identity`, `path`, `args_cwd` and `responsible` only for a key not yet known. Parents are resolved after all new executions of a poll are identified.
+- [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense executions and scripts`
+
+### Task 5: Connections
+
+**Files:**
+- Create: `sense/organs/connections.py`, `tests/sense_fixtures/lsof_sample.txt`
+- Test: `tests/test_sense_connections.py`
+
+**Interfaces:**
+- **Consumes:** `safety.run_tool`, `model.Event`.
+- **Produces:**
+  - `connections.Socket(pid: int, proto: str, local_port: int | None, remote: tuple[str, int] | None, listening: bool)`.
+  - `connections.parse_lsof(text: str) -> list[Socket]`: one per `n` line; TCP connected sockets only with `TST=ESTABLISHED`; `TST=LISTEN` gives `listening=True`; UDP only when the name has a remote end; never raises.
+  - `connections.direction(sock: Socket, listening_ports: frozenset[int]) -> str`: `"loopback"` when the remote address is in `127.0.0.0/8` or `::1`; else `"in"` when `local_port` is in `listening_ports`; else `"out"`.
+  - `connections.ConnectionOrgan(subject_of: Callable[[int], str | None])`; `poll(now: int) -> list[Event]`: runs `run_tool("lsof", ["-nP", "-i", "-F", "pcnPTt"])`; emits one `connection` event per `(pid, remote, direction)` not already emitted for that pid, with `subject = subject_of(pid)` and `attrs`: `remote` (`"addr:port"`), `proto`, `direction`. A pid with no known subject is skipped. A non-zero return code is an `organ_failure` event. `ConnectionOrgan.snapshot() -> dict[str, str]` returns `{}`: it keeps nothing across restarts.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_parse_lsof_fixture():                               # body; the fixture holds IPv4, IPv6, UDP, LISTEN and garbage lines
+def test_direction():                                        # body
+    listen = frozenset({8080})
+    assert direction(Socket(1, "TCP", 51000, ("93.184.216.34", 443), False), listen) == "out"
+    assert direction(Socket(1, "TCP", 8080, ("203.0.113.9", 51000), False), listen) == "in"
+    assert direction(Socket(1, "TCP", 51000, ("127.0.0.1", 8080), False), listen) == "loopback"
+    assert direction(Socket(1, "TCP", 51000, ("::1", 8080), False), listen) == "loopback"
+def test_a_real_client_and_server(tmp_path):                 # macOS: two children over a non-loopback interface address
+    # the client's event has direction "out"; the server's accepted socket has direction "in"; skip when the host has no such address
+def test_a_long_lived_connection_is_reported_once(): ...     # body, with a fake run_tool returning the same text three times
+def test_lsof_failure_is_an_organ_failure_event(): ...       # body
+@given(st.text(max_size=2000))
+def test_parse_lsof_never_raises(text): connections.parse_lsof(text)
+```
+
+- [ ] **Step 2: Run** the tests. Expected: FAIL.
+- [ ] **Step 3: Implement.** Write the fixture by hand in the format in "Verified platform facts", with documentation addresses only.
+- [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense connections with direction`
+
+### Task 6: Startup items
+
+**Files:**
+- Create: `sense/organs/startup.py`
+- Test: `tests/test_sense_startup.py`
+
+**Interfaces:**
+- **Consumes:** `safety.open_allowed`, `safety.location_class`, `executions.recognise_script`, `model`.
+- **Produces:**
+  - `startup.FOLDERS(home_dir: Path) -> list[tuple[Path, str]]`: `~/Library/LaunchAgents` (`user-agent`), `/Library/LaunchAgents` (`system-agent`), `/Library/LaunchDaemons` (`daemon`).
+  - `startup.Item(path: str, scope: str, sha256: str, label: str, program: str | None, script: str | None)`.
+  - `startup.read_item(path: Path, scope: str, roots, home_dir: Path) -> Item | None`: reads through `open_allowed`; `program` is `Program` when present, else `ProgramArguments[0]`, stored through `safety.canonical_hint`; when the program's name is an interpreter family, `script` is the first non-option argument (no file is opened for it); a file that is refused, not a plist or not a dictionary gives `None`.
+  - `startup.StartupOrgan(home_dir: Path, previous: Mapping[str, str])`, where `previous` maps a plist path to its `sha256`, from the store.
+  - `StartupOrgan.poll(now: int) -> list[Event]`: a `startup_item` event with `subject = "startup:<path>"` for each new, changed or removed item; `attrs`: `change` (`"new"`, `"changed"`, `"removed"`), `scope`, `label`, `program`, `program_location`, `script`.
+  - `StartupOrgan.snapshot() -> dict[str, str]`; `StartupOrgan.programs() -> dict[str, str]`: program path to startup subject, for Decision 6.
+
+- [ ] **Step 1: Write the failing tests** (body; they use a temporary folder as the home and patch `FOLDERS`)
+
+```python
+def test_program_wins_over_program_arguments(tmp_path): ...  # Program="/private/tmp/.h/implant", ProgramArguments=["/usr/bin/true"] -> program is the implant
+def test_interpreter_target_reports_its_script(tmp_path): ...# ["/bin/sh", "/tmp/evil.sh"] -> program "/bin/sh", script "/tmp/evil.sh"
+def test_new_changed_and_removed(tmp_path): ...              # three polls: new, changed (bytes differ), removed
+def test_a_change_while_down_is_seen_at_start(tmp_path): ... # previous holds the old sha256 -> first poll emits "changed"
+def test_first_ever_poll_reports_existing_items_as_new(tmp_path): ...
+def test_broken_plist_fifo_and_link_are_skipped_without_hanging(tmp_path): ...
+def test_programs_maps_program_path_to_subject(tmp_path): ...
+@given(st.binary(max_size=4096))
+def test_read_item_never_raises(data): ...
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense startup items`
+
+### Task 7: Sign-ins and the gate's own files
+
+**Files:**
+- Create: `sense/organs/signins.py`, `sense/organs/selfwatch.py`, `tests/sense_fixtures/last_c_locale.txt`
+- Test: `tests/test_sense_signins.py`, `tests/test_sense_selfwatch.py`
+
+**Interfaces:**
+- **Consumes:** `safety.run_tool`, `safety.open_allowed`, `tesseract_gate.release.installed_files`, `model.Event`.
+- **Produces:**
+  - `signins.SignIn(user: str, tty: str, source: str, when: str)`; `source` is the host column, or `"local"` when it is empty.
+  - `signins.parse_last(text: str) -> list[SignIn]`: lines of the C locale; `reboot`, `shutdown` and the trailing `wtmp begins` line are skipped; never raises.
+  - `signins.SigninOrgan(previous: Mapping[str, str])`, keyed by the SHA-256 of each line already reported.
+  - `SigninOrgan.poll(now: int) -> list[Event]`: runs `run_tool("last", ["-n", "50"], env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"})`; a `signin` event per line not reported before, `subject = "signin:<user>@<source>"`, `attrs`: `tty`, `when`. `SigninOrgan.snapshot() -> dict[str, str]`.
+  - `selfwatch.watched(home: Home) -> dict[str, Path]`: relative name to path for `config.toml`, every file under `keys/`, `trust/root.json`, every file under `trust/certs/`; empty when the home has no `trust/` folder.
+  - The installed package is one more entry, named `package`, whose value is `release.code_digest(release.installed_files())`. An upgrade is then one change, not one per file.
+  - `selfwatch.SelfOrgan(home: Home, previous: Mapping[str, str])`; `poll(now: int) -> list[Event]`: hashes each watched file through `open_allowed` and adds the `package` entry; a `gate_file` event with `subject = "gatefile:<name>"` and `attrs["change"]` in `("new", "changed", "removed")` for each difference from `previous`. The first poll with an empty `previous` records the snapshot and emits nothing. `SelfOrgan.snapshot() -> dict[str, str]`.
+
+- [ ] **Step 1: Write the failing tests** (body)
+
+```python
+def test_parse_last_c_locale_fixture(): ...                  # remote host, local console, "still logged in", reboot and wtmp lines
+def test_a_line_is_reported_once(): ...                      # two polls with the same output: events only from the first
+def test_a_line_seen_before_a_restart_is_not_reported_again(): ...
+def test_last_runs_in_the_c_locale(monkeypatch): ...         # the env passed to run_tool has LC_ALL=C
+def test_real_last_is_the_same_under_a_day_first_locale(monkeypatch): ...   # macOS: with LANG and LC_ALL set to tr_TR.UTF-8 in os.environ, poll() yields the same records as under C
+def test_last_failure_is_an_organ_failure_event(): ...
+@given(st.text(max_size=2000))
+def test_parse_last_never_raises(text): signins.parse_last(text)
+def test_no_gate_home_means_no_events(tmp_path): ...
+def test_first_poll_is_a_baseline(gate_home): ...            # no events, snapshot filled
+def test_changed_new_and_removed_gate_files(gate_home): ...  # append to a cert, add a file under keys/, remove one
+def test_a_package_change_is_one_event(gate_home, monkeypatch): ...   # installed_files patched to differ -> exactly one gate_file event, subject "gatefile:package"
+def test_a_change_while_down_is_seen_at_start(gate_home): ...
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense sign-ins and the gate's own files`
+
+### Task 8: Evidence and rules
+
+**Files:**
+- Create: `sense/evidence.py`, `sense/rules.py`, `sense/rules.json`
+- Test: `tests/test_sense_evidence.py`, `tests/test_sense_rules.py`
+
+**Interfaces:**
+- **Consumes:** `model.Event`, `model.FACTS`, `sense.WINDOW`.
+- **Produces:**
+  - `rules.Rules(id: str, weights: Mapping[str, int], alert_at: int, act_at: int)`, frozen; `id` is the SHA-256 of the canonical JSON.
+  - `rules.parse(data: bytes) -> Rules`: raises only `ValueError`, for: not a JSON object; a duplicate key; a key other than `v`, `weights`, `alert_at`, `act_at`; `v != 1`; a weight name outside `model.FACTS`; a missing fact; a weight that is not an int from 0 to 1000; `not 0 < alert_at < act_at`.
+  - `rules.load(folder: Path | None) -> Rules`: `folder/rules.json` when it exists, else the packaged file.
+  - `rules.json`, the first cut:
+
+    ```json
+    {"v": 1, "alert_at": 60, "act_at": 100,
+     "weights": {"new_identity": 10, "new_code": 20, "user_writable_start": 30, "new_destination": 30,
+                 "startup_new": 40, "startup_changed": 40, "started_by_startup": 30,
+                 "new_signin_source": 60, "gate_file_changed": 60}}
+    ```
+  - `evidence.Verdict(ts: int, subject: str, score: int, verdict: str, facts: tuple[str, ...])`; `verdict` in `("would_alert", "would_act")`.
+  - `evidence.score(facts: frozenset[str], rules: Rules) -> int`: the sum of the weights.
+  - `evidence.Engine(rules: Rules, seen: Mapping[str, int] | None = None, programs: Mapping[str, str] | None = None)`: `seen` maps a key to the time it was first seen; `programs` maps a startup item's program path to the startup subject.
+  - `evidence.Applied(verdicts: tuple[Verdict, ...], keys: tuple[tuple[str, str], ...])`: `keys` are the `(key, kind)` pairs the event touched: its subject, a script subject, a destination key (`kind` `"dest"`).
+  - `Engine.apply(event: Event) -> Applied`: derives facts, adds them to the subject's window, and returns a verdict for each subject whose level rose (nothing → would_alert, would_alert → would_act). A level is reported once until the subject's evidence has dropped below it.
+
+Facts, each attached to the named subject. "New" means the key is not in `seen` and has not been applied before:
+
+| event | condition | subject | fact |
+|---|---|---|---|
+| `exec_start` | `cls` is `platform` or `team`, and the subject is new | the program | `new_identity` |
+| `exec_start` | `cls` is `local` or `unsigned`, and the subject is new | the program | `new_code` |
+| `exec_start` | `cls` is `local`, `unsigned` or `unknown`, and `location` is `downloads`, `temporary` or `user_writable` | the program | `user_writable_start` |
+| `exec_start` | `script` is set and new | the script | `new_code` |
+| `exec_start` | `script` is set and `script_location` is `downloads`, `temporary` or `user_writable` | the script | `user_writable_start` |
+| `exec_start` | `launchd_child` is true and `path` (a kernel path, compared as it is) is a key of `programs` | the program | `started_by_startup` |
+| `connection` | `direction` is `out`, and the key `dest:<subject>:<remote>` is new | the program | `new_destination` |
+| `startup_item` | `change` is `new` | the startup item | `startup_new` |
+| `startup_item` | `change` is `changed` | the startup item | `startup_changed` |
+| `signin` | the subject is new | the sign-in source | `new_signin_source` |
+| `gate_file` | any | the gate file | `gate_file_changed` |
+
+A `startup_item` event with `change` `new` or `changed` also adds its `program` to `programs`; `removed` takes it out. A fact leaves a subject's window `WINDOW` seconds after it joined.
+
+- [ ] **Step 1: Write the failing tests** (body)
+
+```python
+def test_rules_shipped_default(): ...                        # parses; id is 64 hex; alert_at 60, act_at 100
+@pytest.mark.parametrize("change", ["duplicate_key", "unknown_fact", "missing_fact", "alert_not_below_act", "negative_weight", "extra_key", "v2"])
+def test_rules_parse_rejects(change): ...
+def test_local_rules_override_the_default(tmp_path): ...
+@given(st.binary(max_size=4096))
+def test_rules_parse_raises_only_value_error(data): ...
+def test_two_observations_of_one_program_reach_what_neither_reaches_alone():
+    eng = Engine(R); a = eng.apply(start(cls="local", location="downloads", subject="program:code:aa"))   # 20 + 30 = 50
+    b = eng.apply(conn(subject="program:code:aa", remote="203.0.113.9:443", direction="out"))             # + 30 = 80
+    assert a.verdicts == () and [(v.verdict, v.score) for v in b.verdicts] == [("would_alert", 80)]
+    assert ("program:code:aa", "program") in a.keys and ("dest:program:code:aa:203.0.113.9:443", "dest") in b.keys
+def test_exactly_the_threshold_alerts_and_acts(): ...        # a score equal to alert_at alerts; equal to act_at acts
+def test_one_below_the_threshold_does_nothing(): ...
+def test_inbound_and_loopback_connections_add_nothing(): ...
+def test_a_known_destination_adds_nothing(): ...
+def test_a_startup_item_joins_its_program_only_through_launchd(): ...   # same path, launchd_child False -> no fact; True -> started_by_startup
+def test_a_removed_startup_item_no_longer_joins(): ...
+def test_signin_and_gate_file_facts_stay_on_their_own_subjects(): ...   # a program's score is unchanged by them
+def test_a_fact_leaves_the_window_after_24_hours(): ...
+def test_a_level_is_reported_once_until_it_drops(): ...
+def test_seen_keys_are_not_new(): ...                        # seen={"program:code:aa": 1} -> no new_code
+def test_a_new_team_app_alone_stays_quiet(): ...             # new_identity only: 10
+@given(events())                                             # a strategy over well-formed and malformed events
+def test_engine_never_raises_and_scores_are_sums(evs): ...   # every verdict's score == score(its facts) and >= alert_at
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): sense evidence on subjects and the draft rules`
+
+### Task 9: The observer
+
+**Files:**
+- Create: `sense/observer.py`
+- Test: `tests/test_sense_observer.py`
+
+**Interfaces:**
+- **Consumes:** Tasks 1–8.
+- **Produces:**
+  - `observer.Organs`: a mapping from organ name (the keys of `INTERVALS`) to an object with `poll(now: int) -> list[Event]` and `snapshot() -> dict[str, str]`. `observer.live_organs(home: Home, store: Store) -> Organs` builds the five real organs from the store's snapshots.
+  - `observer.Clock(wall: Callable[[], float], mono: Callable[[], float])`.
+  - `observer.Observer(folder: Path, store: Store, organs: Organs, rules: Rules, clock: Clock)`.
+  - `Observer.tick() -> None`:
+    1. runs each organ whose interval (times the stretch factor) has passed on the monotonic clock, in the order `executions`, `connections`, `startup`, `self`, `signins`;
+    2. an organ that raises is recorded as one `organ_failure` event per organ per hour, and the tick goes on;
+    3. each event is stored and applied to the engine; every key in `Applied.keys` is touched in the entities; each verdict is stored;
+    4. after an organ ran, its snapshot is saved;
+    5. meta `last_tick` (wall), `last_count` (processes seen) and `stretch` are updated.
+  - Gaps: at construction and in each tick, when the wall time since `last_tick` is more than 120 s, a `gap` event with `attrs` `from` and `to` is stored.
+  - Clock: when the wall clock is behind `last_tick`, a `clock_back` event is stored once per occurrence, and the tick still runs every due organ.
+  - Cost: every 600 s it takes `resource.getrusage` for self and children; above `BUDGET` of the wall time, the stretch factor doubles (at most 4); below half of `BUDGET` for 1800 s, it halves (at least 1).
+  - Pruning: once per UTC day, `store.prune`.
+  - `observer.run(home: Home, *, once: bool = False, agent: bool = False, stop: Callable[[], bool] | None = None) -> int`:
+    - off macOS: prints the message from Global Constraints, returns 2;
+    - takes `store.run_lock` first; when held: prints `another gate sense run is running` and returns 20, or 0 when `agent` is true, so that launchd does not start it again;
+    - opens the store; on `StoreBroken` it calls `store.move_aside`, opens a new store and sets meta `reset_at`; when that fails too, returns 23;
+    - seeds the engine from `store.entities_before(now)` and the startup organ's `programs()`;
+    - with `once`, runs one tick and returns 0; otherwise loops with a 1 s sleep until `stop()` is true or `SIGTERM` arrives, then saves the snapshots and returns 0;
+    - ten consecutive ticks that raise end the loop with 23.
+
+- [ ] **Step 1: Write the failing tests** (body unless marked; scripted organs replay prepared events)
+
+```python
+def test_events_are_stored_touched_and_scored(tmp_path): ... # one tick with two scripted events -> 2 events, entities, 1 verdict
+def test_an_organ_runs_only_when_its_interval_has_passed(tmp_path): ...
+def test_a_raising_organ_is_recorded_and_the_others_still_run(tmp_path): ...
+def test_organ_failure_is_recorded_once_an_hour(tmp_path): ...
+def test_a_gap_is_recorded_after_downtime(tmp_path): ...     # last_tick 10 minutes ago -> one gap event with from/to
+def test_a_clock_moving_back_is_recorded_and_sensing_goes_on(tmp_path): ...
+def test_over_budget_stretches_and_under_budget_relaxes(tmp_path, monkeypatch): ...
+def test_a_second_run_exits_20_and_0_as_an_agent(tmp_path): ...   # a real subprocess holds the lock
+def test_a_malformed_store_is_moved_aside_and_reported(tmp_path): ...   # run(once=True) -> 0; sense.db.broken-* exists; meta reset_at set
+def test_a_busy_store_is_not_moved_aside(tmp_path): ...      # another connection holds it for 1 s; nothing renamed
+def test_ten_failing_ticks_end_the_loop_with_23(tmp_path, monkeypatch): ...
+def test_live_equals_replay(tmp_path): ...                   # the stored verdicts equal Engine over store.events() with the same seeds
+def test_arguments_never_reach_the_store(tmp_path):          # macOS, real organs
+    child = subprocess.Popen(["/bin/sleep", "30", "--token=SECRETMARKER-7f3a"]); observer.run(home, once=True)
+    blob = b"".join(p.read_bytes() for p in (home.root / "sense").iterdir() if p.is_file())
+    assert b"SECRETMARKER-7f3a" not in blob
+def test_restart_closes_what_ended_and_keeps_what_runs(tmp_path):   # macOS, real organs
+    # two children; run once; kill one; run once again: exactly one exec_end (while_down true) and no second exec_start for the survivor
+def test_a_real_tick_sees_most_processes(tmp_path): ...      # macOS: meta last_count within 25 of len(kernel.list_pids())
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): the sense observer`
+
+### Task 10: Evaluation, reports and the commands
+
+**Files:**
+- Create: `sense/evaluate.py`, `sense/reports.py`
+- Modify: `gate/src/tesseract_gate/cli.py`
+- Test: `tests/test_sense_reports.py`, `tests/test_sense_cli.py`
+
+**Interfaces:**
+- **Consumes:** `Store`, `Engine`, `rules`, `observer.run`, `kernel.list_pids`, `prompts.visible`.
+- **Produces:**
+  - `evaluate.replay(store: Store, rules: Rules, since: int | None = None) -> list[Verdict]`: an engine seeded with `store.entities_before(since)` when `since` is given, else with nothing, applied to `store.events(since)`; it returns every verdict in order. Startup programs are rebuilt from the events themselves.
+  - `evaluate.summary(verdicts: Sequence[Verdict], first_ts: int) -> list[DaySummary]`, where `DaySummary(day: str, baseline: bool, alerts: Mapping[str, int], acts: Mapping[str, int])` counts distinct subjects per subject kind per UTC day; `baseline` is true for the first `BASELINE_DAYS` days from `first_ts`.
+  - `evaluate.meets_bar(days: Sequence[DaySummary]) -> tuple[bool, str]`: over the non-baseline days, at most 3 alerting subjects on every day and at most 1 acting subject in every 7 consecutive days; the string says which day broke it.
+  - `reports.status(folder: Path, now: int) -> str` and `reports.report(folder: Path, day: str) -> str`, with the content in spec 5.7. Every name, path and address goes through `prompts.visible`. Both use `Store.open_readonly` and say so plainly when there is no store yet.
+  - Commands, added as a `sense` group in `cli.py`; each calls into `sense/` and none needs an enrolled gate:
+    - `gate sense run [--once] [--agent]` → `observer.run`;
+    - `gate sense status`;
+    - `gate sense report [--day YYYY-MM-DD]` (default: today, UTC);
+    - `gate sense eval --rules FILE [--days N]` (replay from `N` days ago; default: the whole record): prints the day table, the subjects behind each count, and the `meets_bar` line. Exit 0 when the bar is met, 1 when not, 2 for a rule file that does not parse.
+
+- [ ] **Step 1: Write the failing tests** (body)
+
+```python
+def test_replay_with_the_default_rules_equals_the_stored_verdicts(tmp_path): ...
+def test_replay_is_deterministic(tmp_path): ...              # twice, same list
+def test_replay_from_a_date_treats_earlier_entities_as_known(tmp_path): ...
+def test_a_stricter_rule_file_changes_the_counts(tmp_path): ...
+def test_summary_marks_the_first_three_days_as_baseline(): ...
+def test_meets_bar():                                        # 3 alerts a day passes; 4 fails and names the day; 2 acts in one week fails
+def test_status_without_a_store_says_so(tmp_path): ...
+def test_status_shows_tick_count_gaps_reset_and_stretch(tmp_path): ...
+def test_report_lists_each_section(tmp_path): ...            # identities, local code by location, scripts, destinations, startup items, sign-ins, verdicts
+def test_names_are_escaped(tmp_path): ...                    # a path with "\x1b[31m" appears escaped in status and report
+def test_reports_do_not_write(tmp_path): ...                 # the store's bytes are unchanged after status and report
+def test_cli_eval_exit_codes(tmp_path): ...                  # 0, 1 and 2
+def test_cli_sense_needs_no_enrolled_gate(tmp_path, monkeypatch): ...   # GATE_HOME points at an empty folder; status exits 0
+def test_cli_run_off_macos_exits_2(monkeypatch): ...
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): gate sense status, report and eval`
+
+### Task 11: Installing and removing
+
+**Files:**
+- Create: `sense/install.py`
+- Modify: `gate/src/tesseract_gate/cli.py`
+- Test: `tests/test_sense_install.py`
+
+**Interfaces:**
+- **Consumes:** `safety.is_guarded`, `safety.run_tool`, `prompts.interactive`, `prompts.say`.
+- **Produces:**
+  - `install.LABEL = "local.tesseract-gate.sense"`; `install.plist_path(home_dir: Path) -> Path`: `~/Library/LaunchAgents/local.tesseract-gate.sense.plist`.
+  - `install.guarded_problem(home_dir: Path, python: Path, package: Path, gate_home: Path) -> str | None`: names the first of the three that resolves into a guarded folder, with the sentence `<path> is in a folder the system guards; install the gate outside it (for example with uv tool install) and try again`.
+  - `install.plist(python: Path, gate_home: Path) -> bytes`: `Label`; `ProgramArguments` `[python, "-I", "-m", "tesseract_gate.cli", "sense", "run", "--agent"]`; `EnvironmentVariables` `{"GATE_HOME": gate_home}`; `RunAtLoad` true; `KeepAlive` `{"SuccessfulExit": false}`; `ProcessType` `"Background"`; `LowPriorityIO` true; `Nice` 10; `ThrottleInterval` 30; `StandardErrorPath` `<gate home>/sense/agent.err`.
+  - `install.install(home: Home, home_dir: Path, python: Path, package: Path) -> int`: at a terminal only (else exit 22 with the core's `OwnerNeeded`); macOS only (exit 2); refuses on `guarded_problem` (exit 20); writes the plist with an exclusive, non-following create after removing an older one of its own; `run_tool("launchctl", ["bootout", f"gui/{uid}/{LABEL}"])` (failure ignored), then `["bootstrap", f"gui/{uid}", plist]`; exit 0 when bootstrap returned 0, else 20 with the plist removed again.
+  - `install.uninstall(home_dir: Path) -> int`: at a terminal only; `bootout`, then removes the plist; exit 0 also when nothing was installed.
+  - Commands `gate sense install` and `gate sense uninstall`.
+  - `KeepAlive` restarts the agent after a non-zero exit, at most every `ThrottleInterval` seconds. The `--agent` flag (Task 9) makes a second observer exit 0.
+
+- [ ] **Step 1: Write the failing tests** (body, with `run_tool` replaced by a recorder)
+
+```python
+def test_plist_contents(tmp_path): ...                       # parses with plistlib; the fields above; no launcher, no extra keys
+def test_install_refuses_a_package_in_a_guarded_folder(tmp_path): ...   # package under ~/Desktop -> exit 20, nothing written, nothing run
+def test_install_refuses_a_guarded_interpreter_and_home(tmp_path): ...
+def test_install_writes_and_loads(tmp_path): ...             # recorder saw bootout then bootstrap gui/<uid> <plist>; exit 0
+def test_failed_bootstrap_removes_the_plist(tmp_path): ...
+def test_install_needs_a_terminal(tmp_path, monkeypatch): ...# exit 22
+def test_uninstall_unloads_and_removes(tmp_path): ...
+def test_uninstall_when_nothing_is_installed_is_ok(tmp_path): ...
+def test_install_never_writes_through_a_link(tmp_path): ...  # a link planted at the plist path is replaced, its target untouched
+def test_plist_runs_with_the_agent_flag(tmp_path): ...
+```
+
+- [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(gate): gate sense install and uninstall`
+
+### Task 12: The rules as tests, planted defects, and the README
+
+**Files:**
+- Create: `tests/test_sense_rules_hold.py`, `tests/planted_defects.py`, `tests/test_sense_end_to_end.py`, `tests/sense_fixtures/stream.json`
+- Modify: `gate/README.md`
+
+**Interfaces — Produces:**
+- `planted_defects.DEFECTS`: a list of `(name, file, old, new, test, macos)`: a source substitution, the test file that must fail with it, and whether that test needs macOS. `python tests/planted_defects.py` copies `src/` to a temporary folder, applies one defect at a time, runs the named test with `PYTHONPATH` set to the copy, and exits 1 if any defect survives or any substitution no longer matches the source. Off macOS it skips the defects marked `macos` and says how many it skipped.
+- The first defects, one for each rule the discarded code's tests let through:
+  1. the process list loop uses the returned count divided by 4 (`test_sense_kernel.py`);
+  2. the exec generation is left out of the execution key (`test_sense_executions.py`);
+  3. `local` code is named by its signing identifier (`test_sense_kernel.py`);
+  4. a failed `csops` status gives `platform` (`test_sense_kernel.py`);
+  5. `open_allowed` checks the path before resolving it (`test_sense_safety.py`);
+  6. `StoreBroken` is raised for "database is locked" (`test_sense_store.py`);
+  7. `move_aside` deletes the side files (`test_sense_store.py`);
+  8. the alert threshold compares with `>` (`test_sense_evidence.py`);
+  9. inbound connections count as outbound (`test_sense_evidence.py`);
+  10. a startup item joins by path without launchd as the parent (`test_sense_evidence.py`);
+  11. `Program` is read after `ProgramArguments` (`test_sense_startup.py`);
+  12. `last` is run without `LC_ALL=C` (`test_sense_signins.py`);
+  13. arguments are added to the event attributes (`test_sense_executions.py`);
+  14. a known execution from the snapshot is announced again (`test_sense_executions.py`).
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+def test_sense_sends_no_signal():                            # no "os.kill", "killpg", "pthread_kill", "signal.SIG" used as a call target in sense/*.py
+def test_subprocess_is_imported_only_in_safety(): ...
+def test_sense_imports_nothing_that_acts_or_sends():         # no alerts, log, quarantine, feed, advise, socket, urllib, http imports
+def test_files_are_written_only_in_the_cell_folder_or_the_plist(): ...   # open(..., "w"/"a"/"x"), os.open with O_WRONLY/O_RDWR, write_bytes/write_text, rename, replace, unlink, remove appear only in store.py, safety.py and install.py
+def test_no_stored_event_holds_arguments_or_content():       # hypothesis over ExecutionOrgan with a fake kernel whose argv holds a marker
+def test_body_modules_import_off_macos(monkeypatch): ...     # model, safety, store, evidence, rules, evaluate, reports under sys.platform "linux" and "win32"
+def test_recorded_stream_end_to_end(tmp_path):
+    # stream.json: 10 days of events (hand-written, documentation addresses): daily tools, package installs, one team app,
+    # and on day 6 new local code from downloads that connects out and becomes a startup target.
+    # Replaying gives exactly one would_act (that subject, day 6), meets_bar is True, and the report for day 6 names it.
+def test_planted_defects_all_fail():                         # runs planted_defects.py as a subprocess; exit 0. This is how CI runs it, on every job
+```
+
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement** the tests, the fixture stream, and the defect list. A defect whose substitution does not match is fixed by adjusting its `old` text, never by removing the defect.
+- [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
+- [ ] **Step 5: README.** Add "Self-perception: the watching cell (`gate sense`)":
+  - what it watches and what it never does;
+  - that identity comes from the kernel;
+  - the commands;
+  - how to tune rules with `gate sense eval`;
+  - what it cannot see (spec 5.10);
+  - installing from a wheel outside guarded folders.
+- [ ] **Step 6: Commit** `test(gate): the sense rules as tests, planted defects; README`
+
+---
+
+## After the last task
+
+- Run the whole-branch review before the PR, on the most capable model.
+- On the owner's machine, with the owner at the terminal: build the wheel, `uv tool install` it, `gate sense install`, then check `gate sense status` after ten minutes: process count close to the system's, cost under 2%, no organ failures. This is the spec's cost test and the first real record.
+- After about a week of record: run `gate sense eval` with the default rules, tune a local rule file until the bar is met, and bring the record's lessons to the design of the next stage.
