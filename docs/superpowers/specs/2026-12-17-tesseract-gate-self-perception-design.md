@@ -1,7 +1,15 @@
 # tesseract-gate: self-perception as a distributed organism, stage 1
 
-Status: design, for the owner's approval. Date: 2026-12-17 (organism-first
-revision of the approved self-perception design). Builds on the core
+> **SUPERSEDED — do not build from this document.** An independent review on
+> 2026-12-18 found serious errors in this design and in the plan made from it:
+> the fleet mechanisms above all (consensus, what counts as a cell's own
+> confirmation, withdrawal, the rails that rest on signer-declared times), and
+> also the name-based never-act list, the scoring model and the port boundary.
+> No code built from it was merged. It stays here as a record until a corrected
+> design replaces it.
+
+Status: superseded on 2026-12-18 (written 2026-12-17 as the organism-first
+revision of the self-perception design). Builds on the core
 (`2026-12-16-tesseract-gate-core-design.md`, "the core spec").
 
 Decisions are marked by who made them: **[user]** the owner's answers,
