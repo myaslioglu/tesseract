@@ -1,6 +1,6 @@
 # tesseract-gate: the watching cell (self-perception, stage 1)
 
-Status: design, for the owner's approval. Date: 2026-12-18. It replaces the
+Status: approved by the owner on 2026-12-18. It replaces the
 superseded `2026-12-17-tesseract-gate-self-perception-design.md`. It builds on
 the core (`2026-12-16-tesseract-gate-core-design.md`).
 
@@ -200,7 +200,7 @@ The record marks them as claimed.
 | executions | the kernel's process list and code-signing interface | each execution's start and end, identity and class, path hint, parent execution; for the owner's processes also the responsible application and the script |
 | connections | `lsof` in field-output mode, listening sockets included | which subject connected out to which address and port; inbound and loopback connections marked as such |
 | startup items | LaunchAgents of the user and the system, and LaunchDaemons | each item, and the program it really starts (`Program` before `ProgramArguments`), with the script if that program is an interpreter |
-| sign-ins | `last` in the C locale; the unified log, info-level messages included, from the SSH server's processes | sign-ins and their sources, since the last poll |
+| sign-ins | `last` in the C locale | the sign-ins the system's login records hold, and their sources, since the last poll |
 | self | the observer's own ticks; the gate's files when a gate home exists | observation gaps; changes to the gate's files, recorded as they are |
 
 Rules for all organs:
@@ -218,8 +218,12 @@ Rules for all organs:
 - **Failure is recorded.** An organ that fails returns nothing for that poll
   and records the failure; it never ends the loop.
 
-The login-items store is left out of this stage: whether a process without
-Full Disk Access may read it is unproven.
+Two sources are left out of this stage:
+
+- the login-items store: whether a process without Full Disk Access may read
+  it is unproven;
+- the SSH server's own log [user]. The system's login records are the only
+  sign-in source for now.
 
 ### 5.4 Opening files
 
@@ -323,11 +327,12 @@ store was reset, is shown by `status` and at the top of every `report`.
   is no launcher and no Full Disk Access.
 - `gate sense uninstall`, at a terminal, unloads and removes it.
 
-**A first experiment [our call; the owner confirms].** Before the organs are
+**A first experiment [user].** Before the organs are
 built, a throwaway LaunchAgent is loaded on the owner's machine for about a
 minute and then removed. Nothing else can show what a launchd-started process
-without Full Disk Access may run and read: `lsof`, `last`, the unified log,
-and a start with no prompt. Its findings are recorded with the plan.
+without Full Disk Access may run and read: `lsof`, `last`, the kernel's
+interfaces, and a start with no prompt. Its findings are recorded with the
+plan.
 
 ### 5.9 Cost
 
@@ -352,10 +357,9 @@ observer stretches its intervals and says so in `status`.
 - other users' network connections;
 - file changes, and the content of anything in a guarded location: a script
   in Downloads is recorded by its path, with no hash;
-- sign-ins through anything but SSH and the system's login records. Screen
-  sharing and remote-desktop tools do not write there;
-- SSH sign-ins made while the observer was down for more than about half an
-  hour: the system keeps those log lines only briefly [observed];
+- sign-ins the system's login records do not hold: SSH commands and file
+  copies that open no terminal session, and screen sharing and remote-desktop
+  tools;
 - its own removal. Code running as the owner can stop or edit the observer.
   This stage is evidence, not a guard; the report shows observation gaps.
 
@@ -378,8 +382,7 @@ observer stretches its intervals and says so in `status`.
   loopback connection is not an outbound one;
 - a startup item with a decoy `ProgramArguments` reports the `Program` it
   starts;
-- `last` output is parsed the same under a day-first locale;
-- SSH sign-in lines are parsed from a sample captured on a real machine.
+- `last` output is parsed the same under a day-first locale.
 
 **For the body (also on the Linux CI job, on recorded fixtures):**
 
@@ -419,6 +422,7 @@ and the review's findings, which the owner keeps:
 - the adaptive layer;
 - the launcher and the file organ;
 - alerts and the gate's daily report;
+- sign-ins from the SSH server's log;
 - the fleet, when there is a second machine;
 - organs for other systems.
 
