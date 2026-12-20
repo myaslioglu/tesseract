@@ -7,6 +7,7 @@ import errno
 import fcntl
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -18,17 +19,22 @@ from tesseract_gate.sense import RETAIN_DAYS
 from tesseract_gate.sense.model import Event
 
 DB_NAME = "sense.db"
-SIDE_SUFFIXES = ("-wal", "-shm")
+SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
 CREATE_LOCK = "create.lock"
 RUN_LOCK = "run.lock"
+APPLICATION_ID = 0x54475345                  # "TGSE": the cell's record, set when the file is set up
 DAY = 86_400
 WAIT = 30.0
 _POLL = 0.05
-_SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_CORRUPT, _SQLITE_NOTADB = 5, 6, 11, 26
+_INT_MIN, _INT_MAX = -2 ** 63, 2 ** 63 - 1
+_SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_READONLY, _SQLITE_CORRUPT, _SQLITE_NOTADB = 5, 6, 8, 11, 26
+_ASIDE = re.compile(r"sense\.db\.broken-([0-9]+)(?:\.[0-9]+)?(?:-wal|-shm|-journal)?", re.ASCII)
 
 
 class StoreBroken(Exception):
-    """The file is not a database, is malformed, or was written by a newer schema. Never raised for busy or locked."""
+    """The file is not a database, is malformed, is not the cell's record, or has a schema this code cannot read.
+
+    Never raised for busy or locked."""
 
 
 def _create_tables(conn: sqlite3.Connection) -> None:
@@ -70,6 +76,29 @@ def _broken_is_store_broken() -> Iterator[None]:
         raise
 
 
+def _int(value: object, what: str) -> int:
+    if not isinstance(value, int) or not _INT_MIN <= value <= _INT_MAX:
+        raise ValueError(f"{what} must be an integer that fits in 64 bits")
+    return value
+
+
+def _text(value: object, what: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{what} must be text")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} is not UTF-8 text") from None
+    return value
+
+
+def _narrow(path: Path, st: os.stat_result) -> None:
+    """Clear the group and other bits; never add one. chmod opens nothing, so no lock SQLite holds is dropped."""
+    bits = stat.S_IMODE(st.st_mode)
+    if bits & 0o077:
+        os.chmod(path, bits & ~0o077)
+
+
 def _folder_is_real(folder: Path) -> os.stat_result:
     """A real folder by lstat: a link or a file in its place is refused, nothing is followed."""
     st = os.lstat(folder)
@@ -79,18 +108,12 @@ def _folder_is_real(folder: Path) -> os.stat_result:
 
 
 def _make_folder(folder: Path) -> None:
-    """Create the folder (one level, 0700) when missing; narrow an existing one to 0700."""
+    """Create the folder (one level, 0700) when missing; narrow an existing one."""
     try:
         os.mkdir(folder, 0o700)
     except FileExistsError:
         pass
-    st = _folder_is_real(folder)
-    if stat.S_IMODE(st.st_mode) != 0o700:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try:
-            os.fchmod(fd, 0o700)
-        finally:
-            os.close(fd)
+    _narrow(folder, _folder_is_real(folder))
 
 
 def _lock_file(path: Path) -> int:
@@ -100,8 +123,9 @@ def _lock_file(path: Path) -> int:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise OSError(errno.EINVAL, "the lock is not a regular file", str(path))
-        if stat.S_IMODE(st.st_mode) != 0o600:
-            os.fchmod(fd, 0o600)
+        bits = stat.S_IMODE(st.st_mode)
+        if bits & 0o077:
+            os.fchmod(fd, bits & ~0o077)
     except BaseException:
         os.close(fd)
         raise
@@ -121,9 +145,12 @@ def _take(fd: int, deadline: float) -> None:
 
 
 def _file_is_regular(path: Path) -> os.stat_result | None:
-    """lstat the record's file and its side files: None when the file is missing; StoreBroken for a link, a FIFO
-    or a folder in any of their places. Nothing is followed and nothing is opened: SQLite would block on a FIFO."""
-    found = None
+    """lstat the record's file and its side files. None when none of them exists.
+
+    StoreBroken for a link, a FIFO or a folder in any of their places (nothing is followed and nothing is opened:
+    SQLite would block on a FIFO), and for side files without the main file: an old log is never replaced silently.
+    """
+    found, sides = None, False
     for suffix in ("", *SIDE_SUFFIXES):
         try:
             st = os.lstat(f"{path}{suffix}")
@@ -131,51 +158,68 @@ def _file_is_regular(path: Path) -> os.stat_result | None:
             continue
         if not stat.S_ISREG(st.st_mode):
             raise StoreBroken(f"{path.name}{suffix} is not a regular file")
-        if not suffix:
+        if suffix:
+            sides = True
+        else:
             found = st
+    if found is None and sides:
+        raise StoreBroken(f"side files of {path.name} are there without it")
     return found
 
 
-def _prepare_file(path: Path) -> None:
-    """Under the creation lock: create the file 0600, or narrow an existing regular file to 0600."""
+def _prepare_file(path: Path) -> bool:
+    """Under the creation lock: create the file 0600 (True), or narrow an existing regular file (False)."""
     st = _file_is_regular(path)
     if st is None:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
-    elif stat.S_IMODE(st.st_mode) != 0o600:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise StoreBroken(f"{path.name} is not a regular file")
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        return True
+    _narrow(path, st)
+    return False
 
 
-def _set_busy_timeout(conn: sqlite3.Connection, seconds: float) -> None:
-    conn.execute(f"PRAGMA busy_timeout = {max(0, int(seconds * 1000))}")
+def _settings(conn: sqlite3.Connection, busy: float) -> None:
+    """Connection settings only; none of them writes to the file."""
+    conn.execute(f"PRAGMA busy_timeout = {max(0, int(busy * 1000))}")
+    conn.execute("PRAGMA temp_store = MEMORY")       # no temporary file anywhere outside the cell's folder
+    conn.execute("PRAGMA secure_delete = ON")        # a pruned row leaves no bytes behind
 
 
-def _version(conn: sqlite3.Connection) -> int:
+def _header(conn: sqlite3.Connection) -> tuple[int, int]:
     conn.execute("SELECT count(*) FROM sqlite_master").fetchone()     # loads the schema: a malformed one fails here
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    return conn.execute("PRAGMA application_id").fetchone()[0], conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _check(conn: sqlite3.Connection) -> int:
+    """Read only: the file must be the cell's record, with a schema from 1 to SCHEMA. Returns the version."""
+    application_id, version = _header(conn)
+    if application_id != APPLICATION_ID:
+        raise StoreBroken("the file is not the cell's record")
     if version > SCHEMA:
         raise StoreBroken(f"the record's schema {version} is newer than this code's {SCHEMA}")
+    if version < 1:
+        raise StoreBroken(f"the record's schema {version} is not valid")
     return version
 
 
-def _connect_and_migrate(path: Path, timeout: float) -> sqlite3.Connection:
+def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.Connection:
+    """Connect for writing. An existing file is checked before anything is written; only a file this code has just
+    created empty, under the creation lock, is set up as a new record."""
     conn = sqlite3.connect(str(path), timeout=timeout, isolation_level=None)
     try:
         with _broken_is_store_broken():
-            _set_busy_timeout(conn, timeout)
-            conn.execute("PRAGMA journal_mode = WAL").fetchone()
+            _settings(conn, timeout)
+            if not created:
+                _check(conn)
+            mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+            if str(mode).lower() != "wal":
+                raise sqlite3.OperationalError(f"the record cannot use WAL here (journal mode {mode})")
             conn.execute("BEGIN IMMEDIATE")
             try:
-                version = _version(conn)
+                if created and _header(conn) == (0, 0):
+                    conn.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+                    version = 0
+                else:
+                    version = _check(conn)
                 for step in range(version + 1, SCHEMA + 1):
                     MIGRATIONS[step](conn)
                 if version != SCHEMA:
@@ -191,12 +235,29 @@ def _connect_and_migrate(path: Path, timeout: float) -> sqlite3.Connection:
     return conn
 
 
+def _connect_readonly(path: Path) -> sqlite3.Connection:
+    """A mode=ro connection to a checked record. SQLite may create sense.db-shm and an empty sense.db-wal."""
+    uri = f"file:{urllib.parse.quote(str(path))}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=WAIT, isolation_level=None)
+    try:
+        with _broken_is_store_broken():
+            _settings(conn, WAIT)
+            _check(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
 class Store:
-    """An open record. Writes go through short transactions; reads see what is committed."""
+    """An open record. Writes go through short transactions; reads see what is committed.
+
+    `bad_rows` counts the stored events that could not be read back as an Event and were skipped."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         conn.row_factory = sqlite3.Row
         self._conn = conn
+        self.bad_rows = 0
 
     @classmethod
     def open(cls, folder: Path, *, wait: float = WAIT) -> Store:
@@ -211,10 +272,10 @@ class Store:
         try:
             _take(lock, deadline)
             path = folder / DB_NAME
-            _prepare_file(path)
+            created = _prepare_file(path)
             while True:
                 try:
-                    conn = _connect_and_migrate(path, max(0.0, deadline - time.monotonic()))
+                    conn = _connect_and_migrate(path, created, max(0.0, deadline - time.monotonic()))
                     break
                 except sqlite3.OperationalError as error:
                     if not _busy(error) or time.monotonic() >= deadline:
@@ -222,14 +283,19 @@ class Store:
                     time.sleep(_POLL)
         finally:
             os.close(lock)                       # closing the descriptor releases the flock
-        _set_busy_timeout(conn, wait)
+        try:
+            _settings(conn, wait)
+        except BaseException:
+            conn.close()
+            raise
         return cls(conn)
 
     @classmethod
     def open_readonly(cls, folder: Path) -> Store | None:
-        """Open an existing record with mode=ro. Never creates, migrates or locks; None when there is no record.
+        """Open an existing record with mode=ro. Never creates, migrates or locks.
 
-        The main file's bytes never change. To read a WAL database safely SQLite may create the shared-memory index
+        None when there is no record: no folder, no file, or a file created and never set up (0 bytes). The main
+        file's bytes never change. To read a WAL database safely SQLite may create the shared-memory index
         (sense.db-shm) and an empty log (sense.db-wal) beside it, with the main file's mode.
         """
         folder = Path(folder)
@@ -238,21 +304,10 @@ class Store:
         except FileNotFoundError:
             return None
         path = folder / DB_NAME
-        if _file_is_regular(path) is None:
+        st = _file_is_regular(path)
+        if st is None or st.st_size == 0:
             return None
-        uri = f"file:{urllib.parse.quote(str(path))}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=WAIT, isolation_level=None)
-        try:
-            with _broken_is_store_broken():
-                _set_busy_timeout(conn, WAIT)
-                version = _version(conn)
-        except BaseException:
-            conn.close()
-            raise
-        if version == 0:                          # created but never set up: not yet a record
-            conn.close()
-            return None
-        return cls(conn)
+        return cls(_connect_readonly(path))
 
     def close(self) -> None:
         self._conn.close()
@@ -276,24 +331,27 @@ class Store:
     # events
 
     def add_event(self, event: Event) -> int:
+        ts = _int(event.ts, "ts")
         attrs = json.dumps(dict(event.attrs), ensure_ascii=False, separators=(",", ":"))
         with self._transaction() as conn:
             cursor = conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, ?, ?, ?)",
-                                  (event.ts, event.kind, event.subject, attrs))
+                                  (ts, event.kind, event.subject, attrs))
             return cursor.lastrowid
 
     def events(self, since: int | None = None, until: int | None = None,
                kinds: Sequence[str] | None = None) -> Iterator[Event]:
-        """Events with since <= ts < until (either bound optional), of the given kinds, in (ts, id) order."""
+        """Events with since <= ts < until (either bound optional), of the given kinds, in (ts, id) order.
+
+        A stored row that cannot be read as an Event is skipped and counted in bad_rows."""
         where, params = [], []
         if since is not None:
             where.append("ts >= ?")
-            params.append(since)
+            params.append(_int(since, "since"))
         if until is not None:
             where.append("ts < ?")
-            params.append(until)
+            params.append(_int(until, "until"))
         if kinds is not None:
-            kinds = list(kinds)
+            kinds = [_text(kind, "kind") for kind in kinds]
             if not kinds:
                 return
             where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
@@ -310,7 +368,12 @@ class Store:
             if not rows:
                 return
             for row in rows:
-                yield Event(row["ts"], row["kind"], row["subject"], json.loads(row["attrs"]))
+                try:
+                    event = Event(row["ts"], row["kind"], row["subject"], json.loads(row["attrs"]))
+                except (ValueError, TypeError, RecursionError):
+                    self.bad_rows += 1
+                    continue
+                yield event
 
     # entities
 
@@ -320,6 +383,7 @@ class Store:
         days_seen counts distinct UTC days moving forward: a day at or before the last counted one adds nothing,
         so a clock moving back never changes first_seen, last_seen or days_seen downward.
         """
+        key, kind, ts = _text(key, "key"), _text(kind, "kind"), _int(ts, "ts")
         day = ts // DAY
         with self._transaction() as conn:
             row = conn.execute("SELECT last_seen, days_seen, last_day FROM entities WHERE key = ?", (key,)).fetchone()
@@ -335,65 +399,86 @@ class Store:
             return False
 
     def first_seen(self, key: str) -> int | None:
-        rows = self._query("SELECT first_seen FROM entities WHERE key = ?", (key,))
+        rows = self._query("SELECT first_seen FROM entities WHERE key = ?", (_text(key, "key"),))
         return rows[0]["first_seen"] if rows else None
 
     def entities_before(self, ts: int) -> dict[str, int]:
         """Every entity first seen before ts, with its first_seen."""
-        rows = self._query("SELECT key, first_seen FROM entities WHERE first_seen < ?", (ts,))
+        rows = self._query("SELECT key, first_seen FROM entities WHERE first_seen < ?", (_int(ts, "ts"),))
         return {row["key"]: row["first_seen"] for row in rows}
 
     # verdicts
 
     def add_verdict(self, ts: int, subject: str, score: int, verdict: str, facts: Sequence[str],
                     rules_id: str) -> None:
+        values = (_int(ts, "ts"), _text(subject, "subject"), _int(score, "score"), _text(verdict, "verdict"),
+                  json.dumps([_text(fact, "a fact") for fact in facts], separators=(",", ":")),
+                  _text(rules_id, "rules_id"))
         with self._transaction() as conn:
             conn.execute("INSERT INTO verdicts(ts, subject, score, verdict, facts, rules_id) VALUES (?, ?, ?, ?, ?, ?)",
-                         (ts, subject, score, verdict, json.dumps(list(facts), separators=(",", ":")), rules_id))
+                         values)
 
     def verdicts(self, since: int, until: int) -> list[sqlite3.Row]:
         """Verdicts with since <= ts < until, in (ts, id) order."""
         return self._query("SELECT id, ts, subject, score, verdict, facts, rules_id FROM verdicts"
-                           " WHERE ts >= ? AND ts < ? ORDER BY ts, id", (since, until))
+                           " WHERE ts >= ? AND ts < ? ORDER BY ts, id", (_int(since, "since"), _int(until, "until")))
 
     # snapshots and meta
 
     def snapshot_get(self, organ: str) -> dict[str, str]:
-        rows = self._query("SELECT key, value FROM snapshots WHERE organ = ?", (organ,))
+        rows = self._query("SELECT key, value FROM snapshots WHERE organ = ?", (_text(organ, "organ"),))
         return {row["key"]: row["value"] for row in rows}
 
     def snapshot_set(self, organ: str, values: Mapping[str, str]) -> None:
         """Replace this organ's rows, and only this organ's, in one transaction."""
+        organ = _text(organ, "organ")
+        rows = [(organ, _text(key, "a snapshot key"), _text(value, "a snapshot value"))
+                for key, value in values.items()]
         with self._transaction() as conn:
             conn.execute("DELETE FROM snapshots WHERE organ = ?", (organ,))
-            conn.executemany("INSERT INTO snapshots(organ, key, value) VALUES (?, ?, ?)",
-                             [(organ, key, value) for key, value in values.items()])
+            conn.executemany("INSERT INTO snapshots(organ, key, value) VALUES (?, ?, ?)", rows)
 
     def meta_get(self, key: str) -> str | None:
-        rows = self._query("SELECT value FROM meta WHERE key = ?", (key,))
+        rows = self._query("SELECT value FROM meta WHERE key = ?", (_text(key, "key"),))
         return rows[0]["value"] if rows else None
 
     def meta_set(self, key: str, value: str) -> None:
+        values = (_text(key, "key"), _text(value, "value"))
         with self._transaction() as conn:
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", values)
 
     def prune(self, now: int) -> int:
         """Delete events and verdicts older than RETAIN_DAYS; entities are kept. Returns the number of rows removed."""
-        cutoff = now - RETAIN_DAYS * DAY
+        cutoff = max(_INT_MIN, _int(now, "now") - RETAIN_DAYS * DAY)
         with self._transaction() as conn:
             removed = conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,)).rowcount
             removed += conn.execute("DELETE FROM verdicts WHERE ts < ?", (cutoff,)).rowcount
         return removed
 
 
-def _taken(path: Path) -> bool:
-    return os.path.lexists(path)
+def _record_opens(path: Path) -> bool:
+    """Whether the record at path passes the readers' checks now, read only. A record that cannot be checked without
+    writing (a rollback journal waiting beside it) does not count as opening. Busy and other errors are raised."""
+    try:
+        st = _file_is_regular(path)
+        if st is None or st.st_size == 0:
+            return False
+        _connect_readonly(path).close()
+    except StoreBroken:
+        return False
+    except sqlite3.OperationalError as error:
+        if _code(error) == _SQLITE_READONLY:
+            return False
+        raise
+    return True
 
 
-def move_aside(folder: Path, now: int) -> Path:
-    """Rename sense.db and its -wal and -shm to sense.db.broken-<now> (adding .1, .2, ... when taken).
+def move_aside(folder: Path, now: int) -> Path | None:
+    """Rename whichever of sense.db, -wal, -shm and -journal exist to sense.db.broken-<now> (adding .1, .2, ... when
+    taken), and return the new main path.
 
-    Nothing is overwritten and nothing is deleted. Done under the creation lock, so no open starts in between.
+    Done under the creation lock, so no open starts in between, and only when the record still fails to open: if it
+    opens, another process has recovered it already. None when nothing was moved. Nothing is overwritten or deleted.
     """
     folder = Path(folder)
     _folder_is_real(folder)
@@ -401,21 +486,48 @@ def move_aside(folder: Path, now: int) -> Path:
     try:
         _take(lock, time.monotonic() + WAIT)
         main = folder / DB_NAME
-        if not _taken(main):
-            raise FileNotFoundError(errno.ENOENT, "there is no record to move aside", str(main))
+        if _record_opens(main):
+            return None
+        present = [suffix for suffix in ("", *SIDE_SUFFIXES) if os.path.lexists(folder / (DB_NAME + suffix))]
+        if not present:
+            return None
         base, n = f"{DB_NAME}.broken-{now}", 0
         while True:
             name = base if n == 0 else f"{base}.{n}"
-            if not any(_taken(folder / (name + suffix)) for suffix in ("", *SIDE_SUFFIXES)):
+            if not any(os.path.lexists(folder / (name + suffix)) for suffix in ("", *SIDE_SUFFIXES)):
                 break
             n += 1
-        for suffix in (*SIDE_SUFFIXES, ""):      # side files first: the main file never stands alone with a stale log
-            source = folder / (DB_NAME + suffix)
-            if _taken(source):
-                os.rename(source, folder / (name + suffix))
+        # Side files first, the main file last: if a rename fails part-way, the main file is still in its place, so
+        # no fresh main file can be created beside a log that belongs to the old one.
+        for suffix in (*SIDE_SUFFIXES, ""):
+            if suffix in present:
+                os.rename(folder / (DB_NAME + suffix), folder / (name + suffix))
     finally:
         os.close(lock)
     return folder / name
+
+
+def drop_old_aside(folder: Path, now: int) -> int:
+    """Remove the moved-aside copies (sense.db.broken-<t>, any .N, and their -wal, -shm, -journal) whose <t> is more
+    than RETAIN_DAYS before now. Only regular files with exactly those names; a link is never followed or removed,
+    the live record is never touched, and a <t> in the future is kept. Returns the number of files removed."""
+    folder = Path(folder)
+    _folder_is_real(folder)
+    cutoff = now - RETAIN_DAYS * DAY
+    removed = 0
+    for name in sorted(os.listdir(folder)):
+        match = _ASIDE.fullmatch(name)
+        if match is None or int(match.group(1)) >= cutoff:
+            continue
+        path = folder / name
+        try:
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                continue
+            os.unlink(path)
+        except FileNotFoundError:
+            continue
+        removed += 1
+    return removed
 
 
 def run_lock(folder: Path) -> int | None:
