@@ -45,7 +45,7 @@
 
 **The record (spec 5.4)**
 - Store file `sense.db` in `<gate home>/sense/`, mode 0600 in a 0700 folder.
-- Busy or locked is waited for (up to 30 s) and is never treated as broken. Only "not a database", "malformed" or "schema newer than the code" raise `StoreBroken`.
+- Busy or locked is waited for (up to 30 s) and is never treated as broken. `StoreBroken` means the record cannot be used as it is: not a database, malformed, a schema the code does not know, not the cell's record, or something that is not a regular file where the record or one of its side files should be.
 - Events and verdicts are kept 30 days (`RETAIN_DAYS = 30`); entities are kept.
 
 **Draft rules (spec 5.6)**
@@ -86,8 +86,8 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 - A binary ad hoc signed with another vendor's team identifier is killed at launch. A borrowed signing identifier alone runs, with category 10.
 
 **The owner's processes only** (each fails for another user's process):
-- arguments: `sysctl({1, 49, pid})` (`KERN_PROCARGS2`); layout `int32 argc`, the executable path, NUL padding that aligns the first argument to 8 bytes, then `argc` NUL-terminated arguments, then the environment. `argc` can be 0 and the first argument can be empty. A request above `kern.argmax + 4` bytes is refused; a buffer that is too small gets `argc` and zeros, with success;
-- working directory: `proc_pidinfo(pid, 9, 0, buf, 2352)` (`PROC_PIDVNODEPATHINFO`), the path starts at offset 152. A directory longer than 1023 bytes comes back cut from the head, with success, so a result of 768 bytes or more is not trusted;
+- arguments: `sysctl({1, 49, pid})` (`KERN_PROCARGS2`); layout `int32 argc`, the executable path, NUL padding that aligns the first argument to 8 bytes, then `argc` NUL-terminated arguments, then the environment. `argc` can be 0 and the first argument can be empty. A request above `kern.argmax + 4` bytes is refused; a buffer that is too small gets `argc` and zeros, with success, and a read that fills the whole request may be cut (the process can exec between the size query and the read), so it is not trusted. Platform code leaves its environment out of this buffer;
+- working directory: `proc_pidinfo(pid, 9, 0, buf, 2352)` (`PROC_PIDVNODEPATHINFO`), the path starts at offset 152. A directory longer than 1023 bytes comes back cut from the head, with success. One folder name can be 765 bytes, so a cut result can be as short as 258 bytes: a result of 258 bytes or more is not trusted;
 - responsible process: `responsibility_get_pid_responsible_for_pid(pid)` in libc, returns −1 for others.
 
 **Arguments and working directory are the process's own word.** A process can rewrite them after it starts.
@@ -125,7 +125,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
    - `program:team:<team>:<identifier>`
    - `program:code:<cdhash>` for `local`, and for `unsigned` when a code hash exists
    - `program:exec:<pid>.<start_us>.<gen>` when nothing else names it, which includes a `platform` or `team` identity that lacks its signing identifier or its team
-   - `script:sha256:<hex>` or `script:path:<path>`
+   - `script:sha256:<hex>`, `script:path:<path>`, or `script:claim:<32 hex>` for a claim that could not be checked and does not look like a script's path (no text of it is stored)
    - `startup:<plist path>`
    - `signin:<user>@<source>`
    - `gatefile:<relative path>`
@@ -173,6 +173,9 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
 23. **Executions (Task 4) bind every read to one execution:** after reading the row, the identity, the path and the arguments of a new execution, the key is read again; when it changed, nothing is emitted and the next poll announces the new execution.
 24. **The scoring, after the engine's review.** The review showed that with the plan's first rules the headline detection rarely fired on the events the cell really produces. Changed: the join works in both orders and is rebuilt from the record (Decision 6); the engine is warmed from the record at every start and in every replay (Decision 1); a script carries its own evidence (its connections and `started_by_startup` go to the script, not to its interpreter); the cell's own execution gets no fact and its own children are not announced; the engine's clock counts forward seconds only; a class of `unknown` counts as new code.
 25. **The shipped values, second cut.** `alert_at` 70 (two everyday 30-point facts no longer alert), `new_signin_source` and `gate_file_changed` 70 (each still alerts alone), `window` 90,000. They remain a draft: the owner's record decides.
+27. **The guard reads exactly one file when asked to.** `Guard.read` and `Guard.listdir` take `exact=True`: no link is followed at any name (`Refused("link")`). The self organ uses it for every gate file and for the package, so that a planted link cannot lead it into the cell's own record; the executions organ uses it to hash exactly the file it checked.
+28. **Startup items and sign-ins, after their review.** An item that was read and not understood has a fingerprint that holds the digest of its bytes; `StartupOrgan.programs()` is gone (Decision 6); an item's `script` is stored only when it is an absolute path. The sign-in tool runs with `TZ=UTC` and 200 lines; a listing that cannot be read, or that shares nothing with the last one, is an `organ_failure`; the marker for an empty host column is `(local)`. The package digest of the self organ is computed through the guard.
+29. **Executions, after their review.** Claim text is stored only when it is a path (Decision 3's `script:claim:` form otherwise); options are read per interpreter family; a working directory of 258 bytes or more is not trusted.
 26. **Left to the real record (limits of the draft rules):** a start-time fact expires one window after the start although the program still runs; a second change inside the window raises no second verdict; a program whose launches are further apart than the window alerts at each one.
 
 ## Review Focus
@@ -797,15 +800,17 @@ def test_engine_never_raises_and_scores_are_sums(evs): ...   # every verdict's s
 **Interfaces:**
 - **Consumes:** Tasks 1–8.
 - **Produces:**
-  - `observer.Organs`: a mapping from organ name (the keys of `INTERVALS`) to an object with `poll(now: int) -> list[Event]` and `snapshot() -> dict[str, str]`. `observer.live_organs(home: Home, store: Store) -> Organs` builds one `safety.Guard(Path.home())` and the five real organs from the store's snapshots.
+  - `observer.Organs`: a mapping from organ name (the keys of `INTERVALS`) to an object with `poll(now: int) -> list[Event]` and `snapshot() -> dict[str, str]`. `observer.live_organs(home: Home, store: Store, guard: Guard) -> Organs` builds the five real organs from the store's snapshots: `ExecutionOrgan(kernel, guard, os.geteuid(), …)`, `ConnectionOrgan(<that organ's subject_of>)`, `StartupOrgan(guard, …)`, `SelfOrgan(home, guard, …)`, `SigninOrgan(…)`.
   - `observer.Clock(wall: Callable[[], float], mono: Callable[[], float])`.
   - `observer.Observer(folder: Path, store: Store, organs: Organs, rules: Rules, clock: Clock)`.
   - `Observer.tick() -> None`:
     1. runs each organ whose interval (times the stretch factor) has passed on the monotonic clock, in the order `executions`, `connections`, `startup`, `self`, `signins`;
-    2. an organ that raises is recorded as an `organ_failure` event, and the tick goes on; `organ_failure` events, raised or returned by an organ, are stored at most once per organ per hour;
-    3. each event is stored and applied to the engine; every key in `Applied.keys` is touched in the entities; each verdict is stored;
-    4. after an organ ran, its snapshot is saved;
-    5. meta `last_tick` (wall), `last_count` (processes seen) and `stretch` are updated.
+    2. every organ call is wrapped: an organ that raises anything is recorded as an `organ_failure` event whose `why` is the exception's class name, and the tick goes on;
+    3. `organ_failure` events, raised or returned by an organ, are stored at most once per hour for each organ, `why` and `scope` together, so that a standing failure of one folder does not hide the first failure of another; one poll can return events and a failure together;
+    4. each event is stored and applied to the engine, in the order the organ returned it; every key in `Applied.keys` is touched in the entities with the wall time or `clock_high`, whichever is later; each verdict is stored with `rules.id`;
+    5. after an organ's events are stored, its snapshot is saved: events first, the snapshot last, so that a crash between the two repeats an event instead of losing a change;
+    6. meta `last_tick` (wall), `last_count` (the open executions after the executions organ ran), `stretch` and `clock_high` are updated;
+    7. every time passed to the store is a whole number.
   - Gaps: at construction and in each tick, when the wall time since `last_tick` is more than 120 s, a `gap` event with `attrs` `from` and `to` is stored.
   - Clock: when the wall clock is behind `last_tick`, a `clock_back` event is stored once per occurrence, and the tick still runs every due organ. The observer keeps the highest wall time it has seen in meta `clock_high`; the time it passes to `store.touch` is never below it, so a key first seen while the clock is behind does not read as long known.
   - Cost: every 600 s it takes `resource.getrusage` for self and children; above `BUDGET` of the wall time, the stretch factor doubles (at most 4); below half of `BUDGET` for 1800 s, it halves (at least 1).
@@ -814,12 +819,12 @@ def test_engine_never_raises_and_scores_are_sums(evs): ...   # every verdict's s
     - off macOS: prints the message from Global Constraints, returns 2;
     - when `safety.Guard(Path.home()).is_guarded(home.root)` is true: prints `<path> is in a folder the system guards, or cannot be examined; the cell does not run there` and returns 20, or 0 when `agent` is true; nothing under the home is touched;
     - makes the cell's folder with `safety.cell_folder`, then takes `store.run_lock`, before the record is opened; when the lock is held: prints `another gate sense run is running` and returns 20, or 0 when `agent` is true, so that launchd does not start it again; a process without the lock never opens or moves the record;
-    - opens the store; on `StoreBroken` (malformed, not the cell's record, or a newer schema after a downgrade) it calls `store.move_aside`, opens a new store and sets meta `reset_at`; `move_aside` returning `None` means the record opens now, so it is simply opened; when that fails too, returns 23;
+    - opens the store; on `StoreBroken` (malformed, not the cell's record, a planted or orphaned side file, or a newer schema after a downgrade) it calls `store.move_aside(folder, <the highest wall time seen>)` and tries again, at most three rounds, then returns 23; `move_aside` returning `None` means nothing was moved, and the next round simply opens; the path it returns is not examined; after a round that moved something, meta `reset_at` is set in the new record;
     - an `OSError` or `sqlite3.OperationalError` while opening (a lock file that is not a regular file, a record busy past the wait, a full disk) prints what failed and returns 23; the record is not moved aside for these;
     - loads the rules with `rules.load(folder)`; on `ValueError` it uses the packaged rules and sets meta `rules_error` to a short text, cleared when the local file parses again;
     - warms the engine from the record: `evidence.warmed(rules, *store.warmup(now, rules.window))` (Decision 1);
     - with `once`, runs one tick and returns 0; otherwise loops with a 1 s sleep until `stop()` is true or `SIGTERM` arrives, then saves the snapshots and returns 0;
-    - ten consecutive ticks that raise end the loop with 23.
+    - ten consecutive ticks that raise end the loop with 23; a tick that raises `StoreBroken` ends it at once, and the next start recovers the record.
 
 - [ ] **Step 1: Write the failing tests** (body unless marked; scripted organs replay prepared events; a test with real organs sets `HOME` to a stand-in folder first)
 
@@ -841,6 +846,9 @@ def test_a_clock_moving_back_is_recorded_and_sensing_goes_on(tmp_path): ...
 def test_over_budget_stretches_and_under_budget_relaxes(tmp_path, monkeypatch): ...
 def test_a_second_run_exits_20_and_0_as_an_agent(tmp_path): ...   # a real subprocess holds the lock
 def test_a_malformed_store_is_moved_aside_and_reported(tmp_path): ...   # run(once=True) -> 0; sense.db.broken-* exists; meta reset_at set
+def test_recovery_stops_after_three_rounds(tmp_path, monkeypatch): ...   # Store.open raises StoreBroken every time: 23, and move_aside was called three times
+def test_a_tick_that_raises_store_broken_ends_the_loop_at_once(tmp_path, monkeypatch): ...
+def test_organ_failures_are_limited_by_organ_reason_and_scope(tmp_path): ...   # two folders of one organ fail every tick: two events in the hour, not one and not hundreds
 def test_a_busy_store_is_not_moved_aside(tmp_path): ...      # another connection holds it for 1 s; nothing renamed
 def test_ten_failing_ticks_end_the_loop_with_23(tmp_path, monkeypatch): ...
 def test_live_equals_replay(tmp_path): ...                   # the stored verdicts equal Engine over store.events() with the same seeds
