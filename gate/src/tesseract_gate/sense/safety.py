@@ -312,10 +312,8 @@ class Guard:
 
     def location_class(self, path: str | None) -> str:
         """Where a kernel-reported path lies, one of model.LOCATIONS, from the text alone; a hint, never a class."""
-        if path is None:
+        if path is None or not _valid(path):          # a missing or unreadable value is never the quiet class
             return "unknown"
-        if not _valid(path):
-            return "other"
         key = _key(path)
         if _under(key, ("volumes",)) and len(key) > 1:
             return "volume"

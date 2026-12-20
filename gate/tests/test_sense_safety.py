@@ -480,7 +480,8 @@ def test_limits_are_pinned(): assert (safety.MAX_READ, safety.MAX_HOPS, safety.M
     ("/private/tmp/x", "temporary"), ("/tmp/x", "temporary"), ("/System/Volumes/Data/private/tmp/x", "temporary"), ("/TMP/x", "temporary"),
     ("/private/var/folders/ab/cd/T/x", "temporary"), ("/private/var/tmp/x", "temporary"), ("HOME/Downloads/x", "downloads"), ("HOME/downloads/x", "downloads"),
     ("HOME/src/x", "user_writable"), ("HOME/Library/Application Support/X/x", "user_writable"), ("/Users/Shared/x", "user_writable"),
-    ("/Volumes/Image/x", "volume"), ("/Library/Foo/x", "other"), (None, "unknown")])
+    ("/Volumes/Image/x", "volume"), ("/Library/Foo/x", "other"), (None, "unknown"),
+    ("relative/x", "unknown"), ("/a\x00b", "unknown"), ("/a\udcffb", "unknown")])
 def test_location_class(path, cls, tmp_path, monkeypatch):
     guard = safety.Guard(TEXT_HOME)
     if path is not None:
