@@ -237,13 +237,13 @@ Tests: `gate/tests/test_sense_*.py`; helpers in `gate/tests/sense_helpers.py`; r
 - `Guard.is_guarded(path: Path) -> bool`: false only when `resolve(path)` succeeds and its result is not `lexically_guarded`.
 - `Guard.read(path: Path, roots: Sequence[Path]) -> bytes`:
   - `roots` given as a `str` raises `Refused("bad_arguments")`;
-  - resolves with `must_exist=True`; the result must lie under a root (each root resolved the same way), else `Refused("outside_roots")`;
+  - resolves with `must_exist=True`; the result must lie under a root (each root resolved the same way; a root whose resolution refuses is skipped), else `Refused("outside_roots")`;
   - the walk's last `lstat` must show a regular file before anything is opened, else `Refused("not_regular")`: a FIFO, a device or a folder is never opened;
   - opens with `O_RDONLY | O_NONBLOCK` and `os.O_NOFOLLOW_ANY` where `os` has it, else `os.O_NOFOLLOW`;
   - `fstat` must show the same device and inode as that `lstat`, and a regular file;
   - reads at most `MAX_READ + 1` bytes and raises `Refused("too_large")` when it got more than `MAX_READ`;
   - returns the bytes. No file object leaves the function.
-- `Guard.listdir(folder: Path, roots: Sequence[Path]) -> list[str]`: the same resolution and root rule for a folder (`Refused("not_a_folder")` for anything else); opens it with `O_RDONLY | O_DIRECTORY` and the same no-follow flag; lists through the descriptor; returns at most `MAX_LIST` names, sorted.
+- `Guard.listdir(folder: Path, roots: Sequence[Path]) -> list[str]`: the same resolution and root rule for a folder (`Refused("not_a_folder")` for anything else); opens it with `O_RDONLY | O_DIRECTORY` and the same no-follow flag; lists through the descriptor; more than `MAX_LIST` names raises `Refused("too_large")`, because a cut listing would hide an item behind decoys; returns the names sorted.
 - `Guard.location_class(path: str | None) -> str`, one of `model.LOCATIONS`, from the text alone:
   - `None` → `unknown`;
   - under `/Volumes` → `volume`;
@@ -270,8 +270,17 @@ Tests: `gate/tests/test_sense_*.py`; helpers in `gate/tests/sense_helpers.py`; r
 
 **Rules for the tests of this task**
 - Guarded folders are built under `tmp_path` as a stand-in home. No test reads, lists or stats the real `~/Downloads`, `~/Desktop` or `~/Documents`.
-- "Not touched" is judged by inode, not by the function under test: before the calls, the test collects `(st_dev, st_ino)` of everything inside the stand-in guarded folders; it wraps `os.lstat`, `os.stat`, `os.readlink`, `os.open`, `os.scandir` and `os.listdir` to record their path arguments; afterwards no recorded path may name one of those inodes (checked with the unwrapped functions).
+- Tests decided from text alone (`lexically_guarded`, `location_class`, the text helpers) use a home outside every temporary location, `Path("/Users/tester")`, and make no file-system call. A home under `tmp_path` is for tests that need real files.
+- "Not touched" is judged by inode, not by the function under test.
+  - Before the calls, with the unwrapped functions, the test collects the set G of `(st_dev, st_ino)`: each stand-in guarded folder itself and everything beneath it.
+  - It wraps `os.lstat`, `os.stat`, `os.readlink`, `os.open`, `os.scandir` and `os.listdir` to record the call's name and its path argument.
+  - Afterwards, with the unwrapped functions, a recorded call is a touch when any of these holds:
+    - the path's own identity without following a final link (`os.lstat`) is in G;
+    - the call follows a final link (`stat`, `open`, `scandir`, `listdir`) and the path's identity with links followed (`os.stat`) is in G;
+    - the deepest existing folder above the path's last name, links followed, is in G. This catches a name that does not exist inside a guarded folder.
+  - The test fails on any touch, and also when the recorder saw no call at all on the unguarded part of the walk (a recorder that records nothing proves nothing).
 - A test that could hang (a FIFO) runs under a 5-second alarm and fails when it fires.
+- CI runs on Linux and on macOS. A test that needs macOS's own behaviour is skipped elsewhere with a reason: the kernel resolving `/.vol`, `/.nofollow` and `/.resolve`, names that are equal across letter case and normal form, `os.O_NOFOLLOW_ANY`. Everything decided from text runs on both.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -306,6 +315,8 @@ def test_read_never_opens_a_fifo_a_folder_or_a_device(tmp_path, monkeypatch): ..
 def test_listdir_lists_an_allowed_folder_sorted(tmp_path): ...
 def test_listdir_refuses_a_guarded_folder_a_link_into_one_and_a_file(tmp_path): ...
 def test_roots_given_as_a_string_are_refused(tmp_path): ...          # reason "bad_arguments"
+def test_a_root_that_refuses_is_skipped(tmp_path): ...               # roots [a guarded folder, the real root]: the read succeeds; roots [a guarded folder] alone: "outside_roots"
+def test_listdir_refuses_more_names_than_the_limit(tmp_path, monkeypatch): ...   # MAX_LIST set to 3, four files -> Refused "too_large"; three files -> listed
 # --- lists and limits ---
 def test_guarded_list_is_pinned(tmp_path):
     assert safety.GUARDED_HOME == ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")
