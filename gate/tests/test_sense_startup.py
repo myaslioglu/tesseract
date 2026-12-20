@@ -340,7 +340,7 @@ def test_a_link_into_a_guarded_folder_is_reported_unreadable_and_untouched(guard
     events = StartupOrgan(guard, {}).poll(NOW)
     monkeypatch.undo()
     assert sense_touch.touches(seen, ids) == []
-    assert any(path == str(agents / "a.plist") for _, path in seen)        # the walk was recorded
+    assert any(path is not None and path.removeprefix("/.nofollow") == str(agents / "a.plist") for _, path in seen)        # the walk was recorded
     (ev,) = events
     assert ev.attrs["readable"] is False and ev.attrs["label"] is None and ev.attrs["change"] == "new"
     assert read_item(agents / "a.plist", "user-agent", guard).fingerprint == "unreadable:guarded"
@@ -386,7 +386,7 @@ def test_a_link_to_a_file_outside_the_item_roots_is_never_opened(guard, home, ag
     for path in opened:
         if path is not None:
             with contextlib.suppress(OSError):
-                st = os.stat(path)
+                st = os.stat(path.removeprefix("/.nofollow"))
                 assert (st.st_dev, st.st_ino) != (target.st_dev, target.st_ino), "the target was opened"
 
 
