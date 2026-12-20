@@ -13,6 +13,7 @@ EVENT_KINDS = ("exec_start", "exec_end", "connection", "startup_item", "signin",
 FACTS = ("new_identity", "new_code", "user_writable_start", "new_destination", "startup_new", "startup_changed",
          "started_by_startup", "new_signin_source", "gate_file_changed")
 SCRIPT_HOW = ("identifier", "name")
+MAX_TEXT = 4096         # characters kept of a subject and of each text value; the head is kept
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,12 @@ class ScriptRef:
 
 
 def _text(value: str, what: str) -> str:
+    """Stored text: cut to MAX_TEXT characters (a process chooses its own arguments; one long claimed path must
+    neither fill the record nor fail an organ's poll), then required to be UTF-8."""
+    return _utf8(value[:MAX_TEXT], what)
+
+
+def _utf8(value: str, what: str) -> str:
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
@@ -123,12 +130,12 @@ class Event:
             raise ValueError(f"unknown event kind {self.kind!r}")
         if not isinstance(self.subject, str):
             raise ValueError("subject must be a str")
-        _text(self.subject, "subject")
+        object.__setattr__(self, "subject", _text(self.subject, "subject"))
         if not isinstance(self.attrs, Mapping):
             raise ValueError("attrs must be a mapping")
         attrs = {}
         for name, value in self.attrs.items():
             if not isinstance(name, str):
                 raise ValueError("attribute names must be str")
-            attrs[_text(name, "an attribute name")] = _check_value(name, value)
+            attrs[_utf8(name, "an attribute name")] = _check_value(name, value)
         object.__setattr__(self, "attrs", Attrs(attrs))

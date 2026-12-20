@@ -78,3 +78,16 @@ def test_event_can_be_copied_and_pickled():
     e = Event(1, "gap", "self", {"l": ["a"], "n": 1})
     assert copy.deepcopy(e) == e and pickle.loads(pickle.dumps(e)) == e
     assert dataclasses.asdict(e)["attrs"] == {"l": ["a"], "n": 1}
+
+
+def test_stored_text_is_cut_to_a_bound():
+    from tesseract_gate.sense.model import MAX_TEXT
+    assert MAX_TEXT == 4096
+    long = "p" * (MAX_TEXT + 500)
+    exact = "q" * MAX_TEXT
+    e = Event(1, "exec_start", "program:path:" + long, {"v": long, "l": ["ok", long], "x": exact, "y": [exact]})
+    assert e.subject == ("program:path:" + long)[:MAX_TEXT]
+    assert e.attrs["v"] == long[:MAX_TEXT] and e.attrs["l"] == ["ok", long[:MAX_TEXT]]
+    assert e.attrs["x"] == exact and e.attrs["y"] == [exact]
+    huge = Event(1, "gap", "self", {"v": "z" * 1_000_000})          # never raises for long text
+    assert len(huge.attrs["v"]) == MAX_TEXT

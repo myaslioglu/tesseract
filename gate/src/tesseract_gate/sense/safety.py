@@ -5,10 +5,20 @@ spelling (letter case, Unicode normal form, `/System/Volumes/Data`, `/.vol`, `/.
 walks the path one name at a time and checks the physical prefix it is about to touch, through `canonical_hint` and
 `norm`, before every file-system call. A run from a terminal holding Full Disk Access could not show a guarded touch:
 only this refusal, tested directly, proves the rule.
+
+On macOS every `lstat` and `readlink` of the walk is asked through the kernel's `/.nofollow` spelling, so a folder on
+the walked path that is swapped for a link between two calls makes the kernel refuse (ELOOP) instead of following it.
+The Guard checks once, when it is built, that the kernel honours the spelling. Off macOS (or where it does not) the
+walk uses plain paths and is NOT safe against a concurrent swap of a folder on the path; the cell runs on macOS only.
+Callers may never use the kernel's spellings themselves: a path whose first name is `.nofollow`, `.resolve` or `.vol`
+is refused.
+
+Text longer than `MAX_PATH` bytes is not a path: it is refused before any work.
 """
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -22,6 +32,7 @@ from ..home import Home
 MAX_READ = 1_048_576
 MAX_HOPS = 40
 MAX_LIST = 10_000
+MAX_PATH = 1024
 GUARDED_HOME = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")
 REASONS = ("guarded", "missing", "outside_roots", "not_regular", "not_a_folder", "too_large", "loop", "bad_path",
            "bad_arguments", "unknown_tool")
@@ -29,12 +40,13 @@ AGENT_LABEL = "local.tesseract-gate.sense"
 TOOLS = {"lsof": "/usr/sbin/lsof", "last": "/usr/bin/last", "launchctl": "/bin/launchctl"}
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW_ANY", None) or os.O_NOFOLLOW
+_NOFOLLOW_PREFIX = "/.nofollow"
 _DATA = ("system", "volumes", "data")
 _PRIVATE = ("tmp", "var", "etc")
 _SPECIAL = (".vol", ".nofollow", ".resolve")
 _SYSTEM = (("system",), ("usr",), ("bin",), ("sbin",), ("library", "apple"))
 _PACKAGES = (("opt", "homebrew"), ("usr", "local"), ("nix",))
-_TEMPORARY = (("private", "tmp"), ("private", "var", "folders"), ("private", "var", "tmp"))
+_TEMPORARY = (("private", "tmp"), ("private", "var", "folders"), ("private", "var", "tmp"), ("library", "caches"))
 _GUARDED_NAMES = frozenset(unicodedata.normalize("NFD", unicodedata.normalize("NFD", n).casefold())
                            for n in GUARDED_HOME)
 _GUI = r"gui/[0-9]+"
@@ -59,8 +71,22 @@ def norm(text: str) -> str:
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
-def _fold(path: str) -> tuple[bool, list[str]]:
-    """Whether the path is absolute, and its names with `.` and `..` folded and the known prefixes replaced."""
+def _fits(text: str) -> bool:
+    """At most MAX_PATH bytes of UTF-8. Decided from the length first, so long text costs nothing."""
+    if len(text) > MAX_PATH:
+        return False
+    try:
+        return len(text.encode("utf-8", "surrogatepass")) <= MAX_PATH
+    except UnicodeEncodeError:
+        return False
+
+
+def _fold(path: str, kernel: bool = False) -> tuple[bool, list[str]]:
+    """Whether the path is absolute, and its names with `.` and `..` folded and the known prefixes replaced.
+
+    A leading `/System/Volumes/Data` is dropped as often as it comes. With `kernel`, so are a leading `/.nofollow` and
+    `/.resolve/<digits>`: they name the same file as the rest of the path. The guard does not drop them: it refuses them.
+    """
     absolute = path.startswith("/")
     names: list[str] = []
     for name in path.split("/"):
@@ -73,37 +99,79 @@ def _fold(path: str) -> tuple[bool, list[str]]:
         else:
             names.append(name)
     if absolute:
-        while len(names) >= 3 and tuple(norm(n) for n in names[:3]) == _DATA:
-            del names[:3]
+        while names:
+            if len(names) >= 3 and tuple(norm(n) for n in names[:3]) == _DATA:
+                del names[:3]
+            elif kernel and norm(names[0]) == ".nofollow":
+                del names[:1]
+            elif kernel and len(names) >= 2 and norm(names[0]) == ".resolve" and names[1].isascii() \
+                    and names[1].isdigit():
+                del names[:2]
+            else:
+                break
         if names and norm(names[0]) in _PRIVATE:
             names.insert(0, "private")
     return absolute, names
 
 
 def canonical_hint(path: str) -> str:
-    """A claimed path made comparable with a kernel-reported one, keeping the spelling of what it does not replace."""
-    absolute, names = _fold(path)
+    """A claimed path made comparable with a kernel-reported one, keeping the spelling of what it does not replace.
+
+    Text longer than MAX_PATH bytes is returned unchanged, without folding it.
+    """
+    if not _fits(path):
+        return path
+    absolute, names = _fold(path, kernel=True)
     if absolute:
         return "/" + "/".join(names)
     return "/".join(names) or "."
 
 
 def join_key(path: str) -> str:
+    if not _fits(path):
+        return path
     return norm(canonical_hint(path))
 
 
 def _valid(text: object) -> bool:
-    if not isinstance(text, str) or not text.startswith("/") or "\0" in text:
+    if not isinstance(text, str) or not text.startswith("/") or "\0" in text or len(text) > MAX_PATH:
         return False
     try:
-        text.encode("utf-8")
+        return len(text.encode("utf-8")) <= MAX_PATH
     except UnicodeEncodeError:
         return False
-    return True
 
 
-def _key(text: str) -> tuple[str, ...]:
-    return tuple(norm(n) for n in _fold(text)[1])
+def _key(text: str, kernel: bool = False) -> tuple[str, ...]:
+    return tuple(norm(n) for n in _fold(text, kernel)[1])
+
+
+def _path_text(path: object) -> object:
+    """The text of a path, or None for what is not a path at all."""
+    try:
+        return os.fspath(path)
+    except TypeError:
+        return None
+
+
+def _nofollow_works() -> bool:
+    """Whether the kernel answers `/.nofollow/<path>` for the plain path (macOS); asked once per Guard."""
+    try:
+        spelled = os.lstat(_NOFOLLOW_PREFIX + "/usr")
+        plain = os.lstat("/usr")
+    except (OSError, ValueError):
+        return False
+    return (spelled.st_dev, spelled.st_ino) == (plain.st_dev, plain.st_ino)
+
+
+def _names(text: str) -> list[str]:
+    """The names of a path as a stack for the walk (last name first). A trailing slash is a trailing `.`: after a
+    file the kernel refuses both."""
+    names = [n for n in text.split("/") if n]
+    if names and text.endswith("/"):
+        names.append(".")
+    names.reverse()
+    return names
 
 
 def _under(key: tuple[str, ...], prefix: tuple[str, ...]) -> bool:
@@ -121,19 +189,19 @@ def _roots_ok(roots: object) -> list[Path]:
 class Guard:
     """The only way the cell resolves, reads or lists a path. Built once for the owner's home."""
 
-    __slots__ = ("_home_dir", "_homes")
+    __slots__ = ("_home_dir", "_homes", "_prefix")
 
     def __init__(self, home_dir: Path) -> None:
-        text = os.fspath(home_dir)
+        text = _path_text(home_dir)
         if not _valid(text):
             raise ValueError("the home must be an absolute path")
         object.__setattr__(self, "_home_dir", Path(text))
-        spellings = {_key(text)}
+        object.__setattr__(self, "_prefix", _NOFOLLOW_PREFIX if _nofollow_works() else "")
         try:
-            spellings.add(_key(str(self._walk(text, must_exist=False, guarded=False)[0])))
+            walked = self._walk(text, must_exist=False, guarded=False)[0]
         except Refused:
-            pass
-        object.__setattr__(self, "_homes", tuple(spellings))
+            raise ValueError("the home cannot be walked") from None
+        object.__setattr__(self, "_homes", tuple({_key(text), _key(str(walked))}))
 
     def __setattr__(self, name: str, value: object) -> None:
         raise AttributeError("a Guard is read-only")
@@ -152,31 +220,44 @@ class Guard:
             return False
         if key[0] in _SPECIAL or key[0] == "volumes":
             return True
-        own_names = set()
         for home in self._homes:
-            if len(home) >= 2 and home[0] == "users":
-                own_names.add(home[1])
             if _under(key, home) and len(key) > len(home):
                 rest = key[len(home):]
                 if rest[0] in _GUARDED_NAMES:
                     return True
                 if rest[0] == "library" and len(rest) >= 2 and rest[1] != "launchagents":
                     return True
-        if key[0] == "users" and len(key) >= 2 and key[1] != "shared" and key[1] not in own_names:
-            return True
+        if key[0] == "users" and len(key) >= 2 and key[1] != "shared":
+            return not self._own_users_path(key)
+        return False
+
+    def _own_users_path(self, key: tuple[str, ...]) -> bool:
+        """`/Users/<name>/...` belongs to the owner only for a home that is exactly `/Users/<name>`. For a deeper home
+        only its chain of parent folders and the home itself are the owner's; the rest of `/Users/<name>` is not."""
+        for home in self._homes:
+            if home[:2] != ("users", key[1]):
+                continue
+            if len(home) == 2:
+                return True
+            if key == home[:len(key)] or _under(key, home):
+                return True
         return False
 
     def _walk(self, text: str, *, must_exist: bool, guarded: bool = True) -> tuple[Path, os.stat_result | None]:
         """Follow links one name at a time; return the physical path and the last lstat (None when missing)."""
         if not _valid(text):
             raise Refused("bad_path")
-        pending = [n for n in reversed(text.split("/")) if n]
+        pending = _names(text)
         current: list[str] = []
         last: os.stat_result | None = None
         missing = False
+        not_folder = False
         hops = 0
+        prefix = self._prefix
         while pending:
             name = pending.pop()
+            if not_folder:                      # the kernel answers ENOTDIR for any name after a file
+                raise Refused("bad_path")
             if name == ".":
                 continue
             if name == "..":
@@ -193,7 +274,7 @@ class Guard:
                 current.append(name)
                 continue
             try:
-                info = os.lstat(candidate)
+                info = os.lstat(prefix + candidate)
             except FileNotFoundError:
                 if must_exist:
                     raise Refused("missing") from None
@@ -206,19 +287,20 @@ class Guard:
             if not stat.S_ISLNK(info.st_mode):
                 current.append(name)
                 last = info
+                not_folder = not stat.S_ISDIR(info.st_mode)
                 continue
             hops += 1
             if hops > MAX_HOPS:
                 raise Refused("loop")
             try:
-                target = os.readlink(candidate)
+                target = os.readlink(prefix + candidate)
             except (OSError, ValueError):
                 raise Refused("bad_path") from None
             if not target:
                 raise Refused("bad_path")
             if target.startswith("/"):
                 current = []
-            pending.extend(n for n in reversed(target.split("/")) if n)
+            pending.extend(_names(target))
             last = None
         return Path("/" + "/".join(current)), last
 
@@ -228,7 +310,7 @@ class Guard:
         if guarded and self.lexically_guarded(candidate):
             raise Refused("guarded")
         try:
-            return os.lstat(candidate)
+            return os.lstat(self._prefix + candidate)
         except FileNotFoundError:
             raise Refused("missing") from None
         except (OSError, ValueError):
@@ -236,11 +318,12 @@ class Guard:
 
     def resolve(self, path: Path, *, must_exist: bool = False) -> Path:
         """The physical path, links followed. Refuses before touching anything guarded. Never calls realpath."""
-        return self._walk(os.fspath(path), must_exist=must_exist)[0]
+        return self._walk(_path_text(path), must_exist=must_exist)[0]
 
     def is_guarded(self, path: Path) -> bool:
+        """False only when the path resolves and neither its text nor its result is guarded."""
+        text = _path_text(path)
         try:
-            text = os.fspath(path)
             real = self.resolve(path)
         except Refused:
             return True
@@ -248,7 +331,7 @@ class Guard:
 
     def _inside(self, path: Path, roots: Sequence[Path], kind: str) -> tuple[Path, os.stat_result]:
         roots = _roots_ok(roots)
-        real, info = self._walk(os.fspath(path), must_exist=True)
+        real, info = self._walk(_path_text(path), must_exist=True)
         if self.lexically_guarded(str(real)):
             raise Refused("guarded")
         inside = False
@@ -314,7 +397,9 @@ class Guard:
         """Where a kernel-reported path lies, one of model.LOCATIONS, from the text alone; a hint, never a class."""
         if path is None or not _valid(path):          # a missing or unreadable value is never the quiet class
             return "unknown"
-        key = _key(path)
+        key = _key(path, kernel=True)
+        if key and key[0] in _SPECIAL:                # /.vol/... cannot be translated from text
+            return "unknown"
         if _under(key, ("volumes",)) and len(key) > 1:
             return "volume"
         for home in self._homes:
@@ -333,32 +418,45 @@ class Guard:
             return "applications"
         if any(_under(key, p) for p in _TEMPORARY):
             return "temporary"
-        if _under(key, ("users", "shared")):
+        if key[:1] == ("users",) and len(key) >= 2:   # /Users/Shared, and other users' homes
             return "user_writable"
         return "other"
 
 
 # --- the cell's folder and the command runner ------------------------------------------------------------------
 
+def _make_private(folder: Path, created: bool) -> None:
+    """Narrow a folder to 0700 through a descriptor opened without following a link; never by path."""
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise Refused("not_a_folder") from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise Refused("not_a_folder")
+        if created or stat.S_IMODE(info.st_mode) & ~0o700:
+            os.fchmod(fd, 0o700)
+    finally:
+        os.close(fd)
+
+
 def cell_folder(home: Home) -> Path:
     """<home>/sense, created 0700 (and the home 0700) if missing; an existing one must be a real folder, made 0700."""
     try:
         home.root.mkdir(mode=0o700, parents=True)
-        os.chmod(home.root, 0o700)
+        _make_private(home.root, True)
     except FileExistsError:
         pass
     folder = home.root / "sense"
     try:
         folder.mkdir(mode=0o700)
-        os.chmod(folder, 0o700)
-        return folder
+        created = True
     except FileExistsError:
-        pass
-    info = os.lstat(folder)
-    if not stat.S_ISDIR(info.st_mode):
-        raise Refused("not_a_folder")
-    if stat.S_IMODE(info.st_mode) & ~0o700:
-        os.chmod(folder, 0o700)
+        created = False
+    _make_private(folder, created)
     return folder
 
 
@@ -373,9 +471,12 @@ def _launchctl_ok(args: list[str]) -> bool:
 def run_tool(name: str, args: Sequence[str], *, env: Mapping[str, str] | None = None,
              timeout: int = 20) -> tuple[int, bytes]:
     """Run one of three known tools by absolute path, without a shell. A timeout or start failure is (-1, b"")."""
-    if name not in TOOLS:
+    if not isinstance(name, str) or name not in TOOLS:
         raise Refused("unknown_tool")
     if not isinstance(args, (list, tuple)) or not all(isinstance(a, str) for a in args):
+        raise Refused("bad_arguments")
+    if env is not None and (not isinstance(env, Mapping)
+                            or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())):
         raise Refused("bad_arguments")
     argv = list(args)
     if name == "launchctl" and not _launchctl_ok(argv):

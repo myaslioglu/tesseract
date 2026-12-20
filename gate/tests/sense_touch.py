@@ -4,13 +4,21 @@
 
 - `guarded_ids(folders)`: before the calls, with unwrapped functions, the set G of `(st_dev, st_ino)` of each
   stand-in guarded folder itself and of everything beneath it.
-- `record(monkeypatch, seen)`: wraps `os.lstat`, `os.stat`, `os.readlink`, `os.open`, `os.scandir` and `os.listdir`
-  so that each call appends `(name, path)` to `seen` (`path` is None for a call on a descriptor). `monkeypatch.undo()`
-  stops the recording.
-- `touches(seen, ids)`: afterwards, with unwrapped functions, the recorded calls that touched G. A call is a touch when
+- `record(monkeypatch, seen, ids=None)`: wraps `os.lstat`, `os.stat`, `os.readlink`, `os.open`, `os.scandir`,
+  `os.listdir`, `os.access`, the builtin `open` (recorded as "builtins.open") and `io.open` (recorded as "io.open",
+  which `Path.read_bytes` and friends use), so that each call appends `(name, path)` to `seen` (`path` is None for a
+  call on a descriptor). Each wrapper wraps the function installed at the time `record` is called, so a test can put
+  its own wrapper on top and have it run first. `monkeypatch.undo()` stops the recording.
+  With `ids`, every call is also judged at the moment it is made: just before the real function runs, the three rules
+  below are applied, and a touch is appended to the list `record` returns. A call that the kernel then refuses with
+  ELOOP (a no-follow open or a `/.nofollow` lookup that met a link) did not reach the object and is not a touch.
+  Use this when the test swaps folders while the code runs; judged afterwards, the swap may be gone.
+- `touches(seen, ids)`: afterwards, with unwrapped functions, the recorded calls that touched G.
+
+A call on a path is a touch when
   - the path's own identity without following a final link (`lstat`) is in G; or
-  - the call follows a final link (`stat`, `open`, `scandir`, `listdir`) and the path's identity with links followed
-    is in G; or
+  - the call follows a final link (`stat`, `open`, `scandir`, `listdir`, `access`, the builtin and `io` open) and the
+    path's identity with links followed is in G; or
   - the deepest existing folder above the path's last name, links followed, is in G (a missing name inside a guarded
     folder).
 
@@ -20,11 +28,15 @@ proves nothing.
 
 from __future__ import annotations
 
+import builtins
+import errno
+import io
 import os
 
-RECORDED = ("lstat", "stat", "readlink", "open", "scandir", "listdir")
-FOLLOWING = ("stat", "open", "scandir", "listdir")
+RECORDED = ("lstat", "stat", "readlink", "open", "scandir", "listdir", "access")
+FOLLOWING = ("stat", "open", "scandir", "listdir", "access", "builtins.open", "io.open")
 REAL = {name: getattr(os, name) for name in RECORDED}
+REAL_OPEN = builtins.open
 
 
 def guarded_ids(folders) -> set[tuple[int, int]]:
@@ -39,18 +51,10 @@ def guarded_ids(folders) -> set[tuple[int, int]]:
     return ids
 
 
-def record(monkeypatch, seen: list) -> None:
-    for name in RECORDED:
-        def wrapper(path, *args, _real=REAL[name], _name=name, **kwargs):
-            seen.append((_name, None if isinstance(path, int) else os.fsdecode(path)))
-            return _real(path, *args, **kwargs)
-        monkeypatch.setattr(os, name, wrapper)
-
-
 def _ident(fn, path):
     try:
         st = fn(path)
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         return None
     return (st.st_dev, st.st_ino)
 
@@ -64,13 +68,49 @@ def _deepest_existing_parent(path: str):
         folder = os.path.dirname(folder)
 
 
+def is_touch(name: str, path: str | None, ids) -> bool:
+    """The three rules, applied now, to one call."""
+    if path is None:
+        return False
+    return (_ident(REAL["lstat"], path) in ids
+            or (name in FOLLOWING and _ident(REAL["stat"], path) in ids)
+            or _deepest_existing_parent(path) in ids)
+
+
+def _path_text(path) -> str | None:
+    if isinstance(path, int):
+        return None
+    try:
+        return os.fsdecode(path)
+    except TypeError:
+        return None
+
+
+def _wrap(name: str, real, seen: list, ids, at_call: list):
+    def wrapper(path, *args, **kwargs):
+        text = _path_text(path)
+        seen.append((name, text))
+        hit = ids is not None and is_touch(name, text, ids)
+        try:
+            return real(path, *args, **kwargs)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                hit = False
+            raise
+        finally:
+            if hit:
+                at_call.append((name, text))
+    return wrapper
+
+
+def record(monkeypatch, seen: list, ids=None) -> list[tuple[str, str]]:
+    at_call: list[tuple[str, str]] = []
+    for name in RECORDED:
+        monkeypatch.setattr(os, name, _wrap(name, getattr(os, name), seen, ids, at_call))
+    monkeypatch.setattr(builtins, "open", _wrap("builtins.open", builtins.open, seen, ids, at_call))
+    monkeypatch.setattr(io, "open", _wrap("io.open", io.open, seen, ids, at_call))
+    return at_call
+
+
 def touches(seen, ids) -> list[tuple[str, str]]:
-    found = []
-    for name, path in seen:
-        if path is None:
-            continue
-        if _ident(REAL["lstat"], path) in ids \
-                or (name in FOLLOWING and _ident(REAL["stat"], path) in ids) \
-                or _deepest_existing_parent(path) in ids:
-            found.append((name, path))
-    return found
+    return [(name, path) for name, path in seen if is_touch(name, path, ids)]
