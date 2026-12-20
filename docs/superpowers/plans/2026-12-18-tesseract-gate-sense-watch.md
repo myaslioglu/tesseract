@@ -49,7 +49,7 @@
 - Events and verdicts are kept 30 days (`RETAIN_DAYS = 30`); entities are kept.
 
 **Draft rules (spec 5.6)**
-- Evidence window `WINDOW = 86_400` seconds. Baseline days `BASELINE_DAYS = 3`: the first three days of a record are shown as baseline and not counted against the bar.
+- Evidence window: `rules.window`, 90,000 seconds (25 hours) in the shipped rules, so that a daily job is refreshed before its evidence expires; a rule file that names none gets `sense.WINDOW = 86_400`. Baseline days `BASELINE_DAYS = 3`: the first three days of a record are shown as baseline and not counted against the bar.
 - The bar: at most one "would act" a week and three "would alert" a day on the owner's record.
 
 **Polling (spec 5.9)**
@@ -118,7 +118,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 
 ## Decisions this plan makes
 
-1. **One event record, one engine.** Organs emit `Event`s; the store appends them; `evidence.Engine` consumes them in time order and yields verdicts. The observer and `gate sense eval` both use the engine, so replay equals live by construction. Cost if wrong: a second code path to keep in step.
+1. **One event record, one engine.** Organs emit `Event`s; the store appends them; `evidence.Engine` consumes them in the order they were stored and yields verdicts. The observer and `gate sense eval` both use the engine, and both start it the same way, so replay equals live by construction: `evidence.warmed(rules, *store.warmup(at, rules.window))` applies the newest `startup_item` event of every item that is older than one window, then every stored event of the last window, and drops the verdicts. Evidence from before a restart then adds up with evidence after it, and a level is not reported a second time. Cost if wrong: a second code path to keep in step.
 2. **Class from the kernel**, in this order: `csops` status fails → `unknown`; the valid flag not set → `unsigned`, with no signer, identifier or code hash; category 1 or the platform flag → `platform`; a team identifier present → `team`; otherwise `local`. All reads of one identity belong to one execution: the exec generation is read before and after, and a change gives `unknown`. (Amended on 2026-12-21: the first order gave `team` to a process whose signature no longer held.)
 3. **Subject keys** (strings):
    - `program:platform:<identifier>`
@@ -131,7 +131,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
    - `gatefile:<relative path>`
 4. **Scripts are looked for only in the owner's processes**, where arguments are readable. An interpreter is recognised by signing identifier for `platform` and `team` code, and by normalised name otherwise.
 5. **A connection is outbound** unless the same process has a listening socket of the same protocol on its local port, on the wildcard address or on the connection's own local address (inbound), or its remote address is loopback (not reported). Only outbound connections become facts. The direction is what the listing suggests: a program can still arrange to look inbound, and the README says so.
-6. **A startup item joins its program** when an execution has launchd (pid 1) as parent and `safety.join_key` of its kernel path equals `safety.join_key` of the item's program path. The startup organ stores the program path with links followed where the guard allows.
+6. **A startup item joins what it starts, in either order.** The join text of an execution is its script's path when it has one, else its kernel path. The join text of an item is the script it names when it names one, else its program. An execution that launchd (pid 1) started and an item with the same `safety.join_key` give `started_by_startup` to the script, or else to the program, when the second of the two is seen (a program that launchd starts is usually seen before its item: 2 s against 60 s). The startup map is built from the record's `startup_item` events alone, and `prune` keeps the newest such event of every item. The startup organ stores the program path with links followed where the guard allows.
 7. **Snapshots persist.** The startup items, the gate file hashes, the sign-in lines already seen and the open executions are kept in the store, so a change made while the observer was down is seen at the next start.
 8. **Scheduling uses the monotonic clock; timestamps use the wall clock.** A wall clock that moves backward is recorded and sensing goes on.
 9. **`gate sense` needs no enrolled gate.** It creates `<gate home>/sense/` (and the home, 0700) if missing and reads no key.
@@ -171,6 +171,9 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
 21. **Connections (Task 5), after its review.** The listing is split only at newlines and the tool runs with `LC_ALL=C`: a program's name could otherwise put its connection under another process. A TCP socket with a remote end counts in every state except `LISTEN` and `CLOSED`. Loopback connections are not reported. Inbound peers are remembered by address alone. At most 50 new connections per process per poll, with one `more` event for the rest, and the memory holds at most 20,000 entries. Lines that cannot be read give an `organ_failure`, so a change of the tool's format cannot silence the organ.
 22. **The kernel organ (Task 3), after its review.** Decision 2 checks the valid flag first, and one identity is read within one execution. `args_cwd` gives `None` for a working directory it cannot trust and never returns a byte of the environment. `list_pids` leaves out pid 0. The platform facts above carry the review's corrections.
 23. **Executions (Task 4) bind every read to one execution:** after reading the row, the identity, the path and the arguments of a new execution, the key is read again; when it changed, nothing is emitted and the next poll announces the new execution.
+24. **The scoring, after the engine's review.** The review showed that with the plan's first rules the headline detection rarely fired on the events the cell really produces. Changed: the join works in both orders and is rebuilt from the record (Decision 6); the engine is warmed from the record at every start and in every replay (Decision 1); a script carries its own evidence (its connections and `started_by_startup` go to the script, not to its interpreter); the cell's own execution gets no fact and its own children are not announced; the engine's clock counts forward seconds only; a class of `unknown` counts as new code.
+25. **The shipped values, second cut.** `alert_at` 70 (two everyday 30-point facts no longer alert), `new_signin_source` and `gate_file_changed` 70 (each still alerts alone), `window` 90,000. They remain a draft: the owner's record decides.
+26. **Left to the real record (limits of the draft rules):** a start-time fact expires one window after the start although the program still runs; a second change inside the window raises no second verdict; a program whose launches are further apart than the window alerts at each one.
 
 ## Review Focus
 
@@ -404,13 +407,14 @@ def test_event_attrs_are_checked(): ...                               # ValueErr
   - `Store.open(folder: Path, *, wait: float = 30.0) -> Store`: takes `folder/create.lock` (`fcntl.flock`, exclusive) while it creates or migrates; sets `PRAGMA busy_timeout` to `wait` seconds; retries "database is locked" until `wait` has passed, then raises `sqlite3.OperationalError`.
   - `Store.open_readonly(folder: Path) -> Store | None`: opens an existing store with `mode=ro`; never creates, migrates or locks; `None` when there is no store.
   - `Store.close()`.
-  - `Store.add_event(event: Event) -> int`; `Store.events(since: int | None = None, until: int | None = None, kinds: Sequence[str] | None = None) -> Iterator[Event]`, in `(ts, id)` order.
+  - `Store.add_event(event: Event) -> int`; `Store.events(since: int | None = None, until: int | None = None, kinds: Sequence[str] | None = None) -> Iterator[Event]`, in the order the events were stored (by id), which is the order the live engine saw, also after the clock stepped back.
+  - `Store.warmup(at: int, window: int) -> tuple[dict[str, int], list[Event], list[Event]]`: what an engine needs to start at time `at`: `entities_before(at - window)`; the newest `startup_item` event of every subject whose newest event is older than `at - window`; and every event with `at - window <= ts < at`, in stored order.
   - `Store.touch(key: str, kind: str, ts: int) -> bool`: true when the key was not seen before; keeps `first_seen`, `last_seen`, `days_seen` (distinct UTC days, never decreased by a clock moving back).
   - `Store.first_seen(key: str) -> int | None`; `Store.entities_before(ts: int) -> dict[str, int]`.
   - `Store.add_verdict(ts: int, subject: str, score: int, verdict: str, facts: Sequence[str], rules_id: str) -> None`; `Store.verdicts(since: int, until: int) -> list[sqlite3.Row]`.
   - `Store.snapshot_get(organ: str) -> dict[str, str]`; `Store.snapshot_set(organ: str, values: Mapping[str, str]) -> None` (replaces that organ's rows in one transaction).
   - `Store.meta_get(key: str) -> str | None`; `Store.meta_set(key: str, value: str) -> None`.
-  - `Store.prune(now: int) -> int`: deletes events and verdicts older than `RETAIN_DAYS`; returns the number removed.
+  - `Store.prune(now: int) -> int`: deletes events and verdicts older than `RETAIN_DAYS`; returns the number removed. The newest `startup_item` event of every subject is kept, whatever its age: the startup map is rebuilt from the record.
   - `store.move_aside(folder: Path, now: int) -> Path | None`: under the creation lock, and only when the record still fails to open, renames whichever of `sense.db`, `-wal`, `-shm` and `-journal` exist to `sense.db.broken-<now>` with the same suffixes (a taken name gets `.1`, `.2`); returns the new main path, or `None` when nothing was moved. It never overwrites and never deletes.
   - `store.drop_old_aside(folder: Path, now: int) -> int`: removes moved-aside copies whose time is more than `RETAIN_DAYS` before `now`; returns the number of files removed.
   - `Store.bad_rows: int`: the rows `events()` skipped because they could not be read as an `Event`.
@@ -527,7 +531,8 @@ def test_every_call_is_safe_off_macos(monkeypatch): ...      # sys.platform patc
     - `exec_end` for each known key no longer present, with `attrs`: `exec`, and `while_down` true when it was known from the snapshot and never seen by this instance;
     - arguments are read once, used, and not kept in any attribute or field.
   - `ExecutionOrgan.snapshot() -> dict[str, str]`: the open executions, for the store.
-  - `ExecutionOrgan.subject_of(pid: int) -> str | None`: for the connection organ.
+  - `ExecutionOrgan.subject_of(pid: int) -> str | None`: for the connection organ: the script's subject when the execution has a script, else the program's, so that a script's connections are its own evidence.
+  - `exec_start` also carries `script_path` (the path the script is known by, or `None`) and `self` (true for the cell's own process). The cell's own children, the tools it runs, are not announced.
 
 - [ ] **Step 1: Write the failing tests** (macOS-only unless marked body; every organ is built with a guard over a stand-in home under `tmp_path`)
 
@@ -711,20 +716,21 @@ def test_a_change_while_down_is_seen_at_start(gate_home): ...
 **Interfaces:**
 - **Consumes:** `model.Event`, `model.FACTS`, `sense.WINDOW`, `safety.join_key`.
 - **Produces:**
-  - `rules.Rules(id: str, weights: Mapping[str, int], alert_at: int, act_at: int)`, frozen; `id` is the SHA-256 of the canonical JSON.
-  - `rules.parse(data: bytes) -> Rules`: raises only `ValueError`, for: not a JSON object; a duplicate key; a key other than `v`, `weights`, `alert_at`, `act_at`; `v != 1`; a weight name outside `model.FACTS`; a missing fact; a weight that is not an int from 0 to 1000; `not 0 < alert_at < act_at`.
-  - `rules.load(folder: Path | None) -> Rules`: `folder/rules.json` when it exists, else the packaged file.
+  - `rules.Rules(id: str, weights: Mapping[str, int], alert_at: int, act_at: int, window: int)`, frozen; `id` is the SHA-256 of the canonical JSON.
+  - `rules.parse(data: bytes) -> Rules`: raises only `ValueError`, for: not a JSON object; a duplicate key; a key other than `v`, `weights`, `alert_at`, `act_at`, `window`; a `window` that is not an int from 3,600 to 2,592,000 (a file without one gets `sense.WINDOW`); `v != 1`; a weight name outside `model.FACTS`; a missing fact; a weight that is not an int from 0 to 1000; `not 0 < alert_at < act_at`.
+  - `rules.load(folder: Path | None) -> Rules`: `folder/rules.json` when it exists, else the packaged file. `rules.load_path(path: Path) -> Rules` reads one rule file by its own path. Both read without following a link, a regular file only, at most 64 KiB, and raise `ValueError` for anything else.
   - `rules.json`, the first cut:
 
     ```json
-    {"v": 1, "alert_at": 60, "act_at": 100,
+    {"v": 1, "alert_at": 70, "act_at": 100, "window": 90000,
      "weights": {"new_identity": 10, "new_code": 20, "user_writable_start": 30, "new_destination": 30,
                  "startup_new": 40, "startup_changed": 40, "started_by_startup": 30,
-                 "new_signin_source": 60, "gate_file_changed": 60}}
+                 "new_signin_source": 70, "gate_file_changed": 70}}
     ```
   - `evidence.Verdict(ts: int, subject: str, score: int, verdict: str, facts: tuple[str, ...])`; `verdict` in `("would_alert", "would_act")`.
   - `evidence.score(facts: frozenset[str], rules: Rules) -> int`: the sum of the weights.
-  - `evidence.Engine(rules: Rules, seen: Mapping[str, int] | None = None, programs: Mapping[str, str] | None = None)`: `seen` maps a key to the time it was first seen; `programs` maps `safety.join_key` of a startup item's program to the startup subject.
+  - `evidence.Engine(rules: Rules, seen: Mapping[str, int] | None = None)`: `seen` maps a key to the time it was first seen. The startup map is built only from `startup_item` events that are applied.
+  - `evidence.warmed(rules, seen, old_startup_events, window_events) -> Engine`: builds an engine, applies the two sequences in that order and drops the verdicts (Decision 1).
   - `evidence.Applied(verdicts: tuple[Verdict, ...], keys: tuple[tuple[str, str], ...])`: `keys` are the `(key, kind)` pairs the event touched: its subject, a script subject, a destination key (`kind` `"dest"`).
   - `Engine.apply(event: Event) -> Applied`: derives facts, adds them to the subject's window, and returns a verdict for each subject whose level rose (nothing → would_alert, would_alert → would_act). A level is reported once until the subject's evidence has dropped below it.
 
@@ -733,23 +739,24 @@ Facts, each attached to the named subject. "New" means the key is not in `seen` 
 | event | condition | subject | fact |
 |---|---|---|---|
 | `exec_start` | `cls` is `platform` or `team`, and the subject is new | the program | `new_identity` |
-| `exec_start` | `cls` is `local` or `unsigned`, and the subject is new | the program | `new_code` |
+| `exec_start` | `cls` is `local`, `unsigned` or `unknown`, and the subject is new | the program | `new_code` |
 | `exec_start` | `cls` is `local`, `unsigned` or `unknown`, and `location` is `downloads`, `temporary`, `user_writable`, `volume` or `unknown` | the program | `user_writable_start` |
 | `exec_start` | `script` is set and new | the script | `new_code` |
 | `exec_start` | `script` is set and `script_location` is `downloads`, `temporary`, `user_writable`, `volume` or `unknown` | the script | `user_writable_start` |
-| `exec_start` | `launchd_child` is true, `path` is set, and `safety.join_key(path)` is a key of `programs` | the program | `started_by_startup` |
+| `exec_start` | `launchd_child` is true and the execution's join text (its `script_path`, else its `path`) matches a startup item | the script, else the program | `started_by_startup` |
+| `startup_item` | `change` is not `removed`, and its join text (its `script`, else its `program`) matches an execution that launchd started within the window | that execution's script, else its program | `started_by_startup` |
 | `connection` | `direction` is `out`, and the key `dest:<subject>:<remote>` is new | the program | `new_destination` |
 | `startup_item` | `change` is `new` | the startup item | `startup_new` |
 | `startup_item` | `change` is `changed` | the startup item | `startup_changed` |
 | `signin` | the subject is new | the sign-in source | `new_signin_source` |
 | `gate_file` | any | the gate file | `gate_file_changed` |
 
-A `startup_item` event with `change` `new` or `changed` sets that item's entry in `programs` to `safety.join_key(program)` when `program` is an absolute path, and drops the item's earlier entry; `removed` takes it out. A fact leaves a subject's window `WINDOW` seconds after it joined.
+A `startup_item` event sets that item's entry in the startup map to the `safety.join_key` of its join text when that text is an absolute path, and drops the item's earlier entry; an event whose `readable` is false keeps the earlier entry; `removed` takes it out. An `exec_start` whose `self` is true gets no fact. A `connection` event's subject is the script when its execution has one. The engine's clock counts forward seconds between applied events only. A fact leaves a subject's window `rules.window` seconds after it joined.
 
 - [ ] **Step 1: Write the failing tests** (body)
 
 ```python
-def test_rules_shipped_default(): ...                        # parses; id is 64 hex; alert_at 60, act_at 100
+def test_rules_shipped_default(): ...                        # parses; id is 64 hex; alert_at 70, act_at 100, window 90000
 @pytest.mark.parametrize("change", ["duplicate_key", "unknown_fact", "missing_fact", "alert_not_below_act", "negative_weight", "extra_key", "v2"])
 def test_rules_parse_rejects(change): ...
 def test_local_rules_override_the_default(tmp_path): ...
@@ -810,7 +817,7 @@ def test_engine_never_raises_and_scores_are_sums(evs): ...   # every verdict's s
     - opens the store; on `StoreBroken` (malformed, not the cell's record, or a newer schema after a downgrade) it calls `store.move_aside`, opens a new store and sets meta `reset_at`; `move_aside` returning `None` means the record opens now, so it is simply opened; when that fails too, returns 23;
     - an `OSError` or `sqlite3.OperationalError` while opening (a lock file that is not a regular file, a record busy past the wait, a full disk) prints what failed and returns 23; the record is not moved aside for these;
     - loads the rules with `rules.load(folder)`; on `ValueError` it uses the packaged rules and sets meta `rules_error` to a short text, cleared when the local file parses again;
-    - seeds the engine from `store.entities_before(now)` and the startup organ's `programs()`;
+    - warms the engine from the record: `evidence.warmed(rules, *store.warmup(now, rules.window))` (Decision 1);
     - with `once`, runs one tick and returns 0; otherwise loops with a 1 s sleep until `stop()` is true or `SIGTERM` arrives, then saves the snapshots and returns 0;
     - ten consecutive ticks that raise end the loop with 23.
 
@@ -821,6 +828,9 @@ def test_events_are_stored_touched_and_scored(tmp_path): ... # one tick with two
 def test_an_organ_runs_only_when_its_interval_has_passed(tmp_path): ...
 def test_a_raising_organ_is_recorded_and_the_others_still_run(tmp_path): ...
 def test_organ_failure_is_recorded_once_an_hour(tmp_path): ...   # both kinds: an organ that raises every tick, and one that returns an organ_failure event every tick
+def test_evidence_adds_up_across_a_restart(tmp_path): ...    # start from downloads, restart, connection out: one would_alert, as in one continuous run
+def test_a_restart_does_not_report_a_level_twice(tmp_path): ...
+def test_a_startup_target_seen_before_its_item_is_joined(tmp_path): ...   # scripted organs in the order the real ones deliver: the launchd start, then the item
 def test_a_second_run_never_opens_or_moves_a_broken_record(tmp_path): ...   # a real subprocess holds the run lock; sense.db is garbage: the second run returns 20 and the garbage is still in place
 def test_a_bad_local_rule_file_falls_back_and_is_reported(tmp_path): ...   # rules.json is "{": the tick runs with the packaged rules and meta rules_error is set; a good file clears it
 def test_a_clock_that_ran_ahead_does_not_prune_at_once(tmp_path): ...   # the wall clock jumps 400 days: no event is pruned on that day; back to normal: nothing was lost
@@ -859,7 +869,7 @@ def test_a_real_tick_sees_most_processes(tmp_path): ...      # macOS: meta last_
 **Interfaces:**
 - **Consumes:** `Store`, `Engine`, `rules`, `observer.run`, `kernel.list_pids`, `prompts.visible`.
 - **Produces:**
-  - `evaluate.replay(store: Store, rules: Rules, since: int | None = None) -> list[Verdict]`: an engine seeded with `store.entities_before(since)` when `since` is given, else with nothing, applied to `store.events(since)`; it returns every verdict in order. Startup programs are rebuilt from the events themselves.
+  - `evaluate.replay(store: Store, rules: Rules, since: int | None = None) -> list[Verdict]`: the observer's own warm-up, `evidence.warmed(rules, *store.warmup(at, rules.window))`, at `since` (or at the first stored event when `since` is `None`), then every later event in the order it was stored; it returns the verdicts from `at` on, in order. `gate sense eval --rules FILE` reads its file with `rules.load_path`.
   - `evaluate.summary(verdicts: Sequence[Verdict], first_ts: int) -> list[DaySummary]`, where `DaySummary(day: str, baseline: bool, alerts: Mapping[str, int], acts: Mapping[str, int])` counts distinct subjects per subject kind per UTC day; `baseline` is true for the first `BASELINE_DAYS` days from `first_ts`.
   - `evaluate.meets_bar(days: Sequence[DaySummary]) -> tuple[bool, str]`: over the non-baseline days, at most 3 alerting subjects on every day and at most 1 acting subject in every 7 consecutive days; the string says which day broke it.
   - `reports.status(folder: Path, now: int) -> str` and `reports.report(folder: Path, day: str) -> str`, with the content in spec 5.7. Every name, path and address goes through `prompts.visible`. Both use `Store.open_readonly` and say so plainly when there is no store yet. A record that cannot be read (`StoreBroken`, `sqlite3.OperationalError`, `OSError`) is said plainly too, and the command exits 23; a report never moves the record aside. `status` shows `Store.bad_rows` when it is not 0 and meta `rules_error` when it is set. An `events()` iterator is always exhausted or closed.
@@ -978,7 +988,9 @@ def test_no_stored_event_holds_arguments_or_content():       # hypothesis over E
 def test_body_modules_import_off_macos(monkeypatch): ...     # model, safety, store, evidence, rules, evaluate, reports under sys.platform "linux" and "win32"
 def test_recorded_stream_end_to_end(tmp_path):
     # stream.json: 10 days of events (hand-written, documentation addresses): daily tools, package installs, one team app,
-    # and on day 6 new local code from downloads that connects out and becomes a startup target.
+    # and on day 6 new local code from downloads that connects out and becomes a startup target. The events are in the order the
+    # organs deliver them: the launchd start of the new program comes before its startup item. A second case on another day is a
+    # script from the downloads folder run by a platform interpreter; it alerts and does not act. Times stay off the window's edge.
     # Replaying gives exactly one would_act (that subject, day 6), meets_bar is True, and the report for day 6 names it.
 def test_planted_defects_all_fail():                         # runs planted_defects.py as a subprocess; exit 0. This is how CI runs it, on every job
 ```
