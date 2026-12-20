@@ -158,6 +158,16 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
 12. **Text from the kernel can always be stored** (Task 3): bytes that are not UTF-8 come back as escapes.
 13. **Organs make no file-system call of their own.** The rule is in Global Constraints and Task 12 checks it over the source.
 
+**Added on 2026-12-21, after Task 1's re-review and Task 2's review:**
+
+14. **The walk cannot be redirected.** On macOS the guard's own `lstat` and `readlink` go through the `/.nofollow` spelling, so a folder swapped for a link during the walk is refused by the kernel. Off macOS the walk is not safe against a concurrent swap; the cell does not run there.
+15. **Bounds on text.** The guard refuses path text over `safety.MAX_PATH = 1024` bytes. `Event` cuts its subject and every text value to `model.MAX_TEXT = 4096` characters.
+16. **The text helpers look through `/.nofollow` and `/.resolve/<n>`.** `canonical_hint`, and so `join_key` and `location_class`, drop them; the guard still refuses to walk them. `/.vol/…` has the location `unknown`. Another user's home is `user_writable` and `/Library/Caches` is `temporary`.
+17. **Task 4.** The claimed script path is given to `guard.resolve` as text joined to the working directory, with no folding: a `..` after a link is another file than the folded text. A script that could not be checked has the location `unknown`.
+18. **Task 6.** A startup item's bytes are read only under `startup.item_roots`: a planted link to a file elsewhere is reported as an item that cannot be read, and is never opened.
+19. **The record (Task 2).** `move_aside` returns `Path | None`; `Store.bad_rows` counts rows that could not be read; `store.drop_old_aside` removes moved-aside copies after 30 days; the record carries an `application_id`; pruned text is erased (`secure_delete`).
+20. **The observer (Task 9).** It takes the run lock before it opens the record, and only the lock holder moves a record aside. It keeps the highest wall time seen, does not prune on the first day after a jump of more than a day, and falls back to the packaged rules, visibly, when the local rule file does not parse.
+
 ## Review Focus
 
 1. **A process that execs.** A wrapper that becomes another program keeps its pid and start time.
@@ -385,7 +395,7 @@ def test_event_attrs_are_checked(): ...                               # ValueErr
 **Interfaces:**
 - **Consumes:** `model.Event`, `sense.RETAIN_DAYS`.
 - **Produces:**
-  - `store.StoreBroken(Exception)`: raised only for "file is not a database", "database disk image is malformed", or a `user_version` above `SCHEMA`.
+  - `store.StoreBroken(Exception)`: raised for "file is not a database", "database disk image is malformed", a `user_version` above `SCHEMA` or below 0, a database that does not carry the record's `application_id`, something that is not a regular file at `sense.db` or at one of its side files (`-wal`, `-shm`, `-journal`), and side files without a main file. Never for busy or locked.
   - `store.SCHEMA = 1` and `store.MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]]`, where `MIGRATIONS[n]` upgrades version `n-1` to `n`. Opening runs every missing step inside one transaction.
   - `Store.open(folder: Path, *, wait: float = 30.0) -> Store`: takes `folder/create.lock` (`fcntl.flock`, exclusive) while it creates or migrates; sets `PRAGMA busy_timeout` to `wait` seconds; retries "database is locked" until `wait` has passed, then raises `sqlite3.OperationalError`.
   - `Store.open_readonly(folder: Path) -> Store | None`: opens an existing store with `mode=ro`; never creates, migrates or locks; `None` when there is no store.
@@ -397,7 +407,9 @@ def test_event_attrs_are_checked(): ...                               # ValueErr
   - `Store.snapshot_get(organ: str) -> dict[str, str]`; `Store.snapshot_set(organ: str, values: Mapping[str, str]) -> None` (replaces that organ's rows in one transaction).
   - `Store.meta_get(key: str) -> str | None`; `Store.meta_set(key: str, value: str) -> None`.
   - `Store.prune(now: int) -> int`: deletes events and verdicts older than `RETAIN_DAYS`; returns the number removed.
-  - `store.move_aside(folder: Path, now: int) -> Path`: renames `sense.db`, `sense.db-wal` and `sense.db-shm` to `sense.db.broken-<now>` (and `-wal`, `-shm`), returns the new main path.
+  - `store.move_aside(folder: Path, now: int) -> Path | None`: under the creation lock, and only when the record still fails to open, renames whichever of `sense.db`, `-wal`, `-shm` and `-journal` exist to `sense.db.broken-<now>` with the same suffixes (a taken name gets `.1`, `.2`); returns the new main path, or `None` when nothing was moved. It never overwrites and never deletes.
+  - `store.drop_old_aside(folder: Path, now: int) -> int`: removes moved-aside copies whose time is more than `RETAIN_DAYS` before `now`; returns the number of files removed.
+  - `Store.bad_rows: int`: the rows `events()` skipped because they could not be read as an `Event`.
   - `store.run_lock(folder: Path) -> int | None`: takes `folder/run.lock` exclusively without waiting; returns the descriptor, or `None` when another process holds it.
 
 Tables: `meta(key, value)`, `events(id, ts, kind, subject, attrs)`, `entities(key, kind, first_seen, last_seen, days_seen, last_day)`, `verdicts(id, ts, subject, score, verdict, facts, rules_id)`, `snapshots(organ, key, value)`. `attrs` and `facts` are JSON text.
@@ -499,15 +511,15 @@ def test_every_call_is_safe_off_macos(monkeypatch): ...      # sys.platform patc
   - `executions.script_roots(home_dir: Path) -> list[Path]`: the home folder, `/private/tmp`, `/private/var/folders`, `/opt/homebrew`, `/usr/local`, `/Users/Shared`. Only a script under one of them is ever opened.
   - `executions.recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str, guard: Guard) -> tuple[ScriptRef, bool] | None`, the script and whether its file was checked:
     - the family comes from `INTERPRETER_IDS` when `identity.cls` is `platform` or `team` (`how="identifier"`), else from `interpreter_family` of the executable's name (`how="name"`);
-    - the candidate comes from `script_argument`; a relative one is joined to `cwd`; the text then goes through `safety.canonical_hint`;
+    - the candidate comes from `script_argument`; a relative one is joined to `cwd` as text, with no folding: `guard.resolve` walks it the way the kernel does, and a `..` after a link is another file than the folded text;
     - `guard.resolve(candidate, must_exist=True)` is the only file-system work done for the candidate before hashing, and it decides:
       - it succeeds: the candidate is the script (checked: true), known by the resolved path;
       - it refuses with `missing`: there is no script (`None`);
-      - it refuses for any other reason (a guarded folder, a loop, a path that cannot be examined): the candidate is taken at the process's word (checked: false), known by the claimed path, and nothing more is asked about it;
+      - it refuses for any other reason (a guarded folder, a loop, a path that cannot be examined): the candidate is taken at the process's word (checked: false), known by the claimed path (through `safety.canonical_hint`), and nothing more is asked about it; its location is `unknown`, because the text is the process's own;
     - it is hashed only when it was checked, its name ends in one of `SCRIPT_EXTS` (`.py`, `.sh`, `.bash`, `.zsh`, `.command`, `.js`, `.mjs`, `.cjs`, `.ts`, `.rb`, `.pl`, `.php`, `.lua`), and `guard.read(path, script_roots(guard.home_dir))` returns its bytes (`script:sha256:…`). On `safety.Refused` or `OSError`, and for every other candidate, it is known by path (`script:path:…`) and never opened: the path is the process's own claim, and a claim must not make the cell read an arbitrary file.
   - `executions.ExecutionOrgan(kernel, guard: Guard, my_uid: int, known: Mapping[str, str])`, where `known` maps `str(ExecKey)` to the subject, loaded from the store's `executions` snapshot.
   - `ExecutionOrgan.poll(now: int) -> list[Event]`:
-    - `exec_start` for each key not known, with `subject = identity.subject(key)` and `attrs`: `exec`, `cls`, `location` (`guard.location_class(path)`, so `unknown` when the kernel gives no path), `path`, `ppid`, `parent` (the parent's subject or `None`), `own` (uid equals `my_uid`), `launchd_child` (ppid is 1), `responsible` (subject or `None`), `script` (subject or `None`), `script_how`, `script_location` (`guard.location_class` of the script's path), `script_checked`;
+    - `exec_start` for each key not known, with `subject = identity.subject(key)` and `attrs`: `exec`, `cls`, `location` (`guard.location_class(path)`, so `unknown` when the kernel gives no path), `path`, `ppid`, `parent` (the parent's subject or `None`), `own` (uid equals `my_uid`), `launchd_child` (ppid is 1), `responsible` (subject or `None`), `script` (subject or `None`), `script_how`, `script_location` (`guard.location_class` of a checked script's resolved path; `unknown` for an unchecked one), `script_checked`;
     - `exec_end` for each known key no longer present, with `attrs`: `exec`, and `while_down` true when it was known from the snapshot and never seen by this instance;
     - arguments are read once, used, and not kept in any attribute or field.
   - `ExecutionOrgan.snapshot() -> dict[str, str]`: the open executions, for the store.
@@ -537,6 +549,8 @@ def test_a_script_in_a_guarded_folder_is_taken_unchecked_and_untouched(tmp_path,
 def test_a_script_behind_a_link_into_a_guarded_folder_is_untouched(tmp_path, monkeypatch): ...   # body: <home>/w/run.py -> <home>/Documents/real.py: unchecked, known by the claimed path, no touch
 def test_a_claimed_script_without_a_script_extension_is_never_opened(tmp_path, monkeypatch): ...   # body: ["bash", "<home>/.ssh/id_rsa"]: os.open is never called for it; "script:path:…"
 def test_an_execution_without_a_path_has_location_unknown(): ...   # body, fake kernel: path None -> attrs["location"] == "unknown"
+def test_dotdot_after_a_link_is_walked_the_kernels_way(tmp_path): ...   # body: <home>/src/L -> src/deep/sub; the claim <home>/src/L/../quiet/tool.py names src/deep/quiet/tool.py, and that file is the one hashed, not src/quiet/tool.py
+def test_an_unchecked_script_has_location_unknown(tmp_path): ...   # body: a script in the stand-in Documents, and one written /.vol/1/2: script_location "unknown"
 def test_exec_inside_one_process_is_two_executions():
     child = subprocess.Popen(["/bin/sh", "-c", "sleep 1; exec /bin/sleep 30"])
     events = poll_for(organ, 3.0); mine = [e for e in events if e.attrs.get("exec", "").startswith(f"{child.pid}.")]
@@ -605,13 +619,14 @@ def test_parse_lsof_never_raises(text): connections.parse_lsof(text)
   - `startup.FOLDERS(home_dir: Path) -> list[tuple[Path, str]]`: `~/Library/LaunchAgents` (`user-agent`), `/Library/LaunchAgents` (`system-agent`), `/Library/LaunchDaemons` (`daemon`).
   - `startup.Item(path: str, scope: str, fingerprint: str, readable: bool, label: str | None, program: str | None, script: str | None)`.
   - `startup.read_item(path: Path, scope: str, guard: Guard) -> Item`. It never raises and always returns an item: launchd loads a plist that is a link, so an item that cannot be read is still a startup item.
-    - the bytes come from `guard.read(path, [Path("/")])`, so a link to a plist elsewhere is read when its target is not guarded;
+    - `startup.item_roots(home_dir: Path) -> list[Path]`: the three startup folders, `/Applications`, `~/Applications`, `/Library`, `/System/Library`, `/opt/homebrew` and `/usr/local`;
+    - the bytes come from `guard.read(path, item_roots(guard.home_dir))`: a link to a plist in one of those places is read; a link to anywhere else is an item that cannot be read (`outside_roots`), so a planted link never makes the cell open the owner's private files;
     - readable: `fingerprint` is the SHA-256 of the bytes; `label` is `Label`; `program` is `Program` when present, else `ProgramArguments[0]`; when the program's name is an interpreter family, `script` is `script_argument(family, ProgramArguments)`, which touches no file;
     - not readable (`safety.Refused`, `OSError`, not a plist, not a dictionary, a value of the wrong type): `readable` is false, `fingerprint` is `"unreadable:<why>"` with `<why>` the refusal's reason, `"io"` or `"not_a_plist"`, and `label`, `program` and `script` are `None`;
     - a `program` that is an absolute path is stored with links followed, `str(guard.resolve(Path(program)))`, when that does not refuse, else as `safety.canonical_hint(program)`. Any other `program` text is stored as it is.
   - `startup.StartupOrgan(guard: Guard, previous: Mapping[str, str])`, where `previous` maps a plist path to its fingerprint, from the store.
   - `StartupOrgan.poll(now: int) -> list[Event]`:
-    - each folder of `FOLDERS(guard.home_dir)` is listed with `guard.listdir(folder, [folder])`; every name ending in `.plist` is an item, whatever kind of file it is; other names are ignored;
+    - each folder of `FOLDERS(guard.home_dir)` is listed with `guard.listdir(folder, [folder])`; every name ending in `.plist` is an item, whatever kind of file it is; other names are ignored; a name that does not encode as UTF-8 is an item that cannot be read, with its path stored through `backslashreplace`;
     - a folder that does not exist (`Refused` with reason `missing`) has no items;
     - any other failure to list a folder is one `organ_failure` event, and that folder's known items stay as they were: nothing is reported removed;
     - a `startup_item` event with `subject = "startup:<path>"` for each new, changed or removed item; `attrs`: `change` (`"new"`, `"changed"`, `"removed"`), `scope`, `readable`, `label`, `program`, `program_location` (`guard.location_class(program)` for an absolute path, else `unknown`), `script`.
@@ -627,7 +642,8 @@ def test_a_change_while_down_is_seen_at_start(tmp_path): ... # previous holds th
 def test_first_ever_poll_reports_existing_items_as_new(tmp_path): ...
 def test_an_item_that_cannot_be_read_is_still_reported(tmp_path): ...   # a broken plist, a FIFO, a folder and a file over MAX_READ, each named *.plist, under a 5 s alarm: one "new" event each, readable False, program None
 def test_a_link_into_a_guarded_folder_is_reported_unreadable_and_untouched(tmp_path, monkeypatch): ...   # fingerprint "unreadable:guarded"; sense_touch reports no touch
-def test_a_link_to_a_plist_elsewhere_is_read(tmp_path): ...  # label and program come from the target
+def test_a_link_to_a_plist_under_an_item_root_is_read(tmp_path): ...  # label and program come from the target
+def test_a_link_to_a_file_outside_the_item_roots_is_never_opened(tmp_path, monkeypatch): ...   # a link to <home>/.ssh/key: fingerprint "unreadable:outside_roots"; os.open is never called for the target
 def test_an_unreadable_item_that_becomes_readable_is_changed(tmp_path): ...
 def test_names_that_do_not_end_in_plist_are_ignored(tmp_path): ...   # .DS_Store, x.plist.bak
 def test_a_missing_folder_has_no_items_and_is_no_failure(tmp_path): ...
@@ -780,14 +796,16 @@ def test_engine_never_raises_and_scores_are_sums(evs): ...   # every verdict's s
     4. after an organ ran, its snapshot is saved;
     5. meta `last_tick` (wall), `last_count` (processes seen) and `stretch` are updated.
   - Gaps: at construction and in each tick, when the wall time since `last_tick` is more than 120 s, a `gap` event with `attrs` `from` and `to` is stored.
-  - Clock: when the wall clock is behind `last_tick`, a `clock_back` event is stored once per occurrence, and the tick still runs every due organ.
+  - Clock: when the wall clock is behind `last_tick`, a `clock_back` event is stored once per occurrence, and the tick still runs every due organ. The observer keeps the highest wall time it has seen in meta `clock_high`; the time it passes to `store.touch` is never below it, so a key first seen while the clock is behind does not read as long known.
   - Cost: every 600 s it takes `resource.getrusage` for self and children; above `BUDGET` of the wall time, the stretch factor doubles (at most 4); below half of `BUDGET` for 1800 s, it halves (at least 1).
-  - Pruning: once per UTC day, `store.prune`.
+  - Pruning: once per UTC day, `store.prune` and `store.drop_old_aside`. It is skipped on the first day after the wall clock jumped ahead of `clock_high` by more than a day: a clock that ran ahead by mistake is usually corrected within minutes, and one prune under it would erase the record.
   - `observer.run(home: Home, *, once: bool = False, agent: bool = False, stop: Callable[[], bool] | None = None) -> int`:
     - off macOS: prints the message from Global Constraints, returns 2;
-    - when `safety.Guard(Path.home()).is_guarded(home.root)` is true: prints `<path> is in a folder the system guards; the cell does not run there` and returns 20, or 0 when `agent` is true; nothing under the home is touched;
-    - takes `store.run_lock` first; when held: prints `another gate sense run is running` and returns 20, or 0 when `agent` is true, so that launchd does not start it again;
-    - opens the store; on `StoreBroken` it calls `store.move_aside`, opens a new store and sets meta `reset_at`; when that fails too, returns 23;
+    - when `safety.Guard(Path.home()).is_guarded(home.root)` is true: prints `<path> is in a folder the system guards, or cannot be examined; the cell does not run there` and returns 20, or 0 when `agent` is true; nothing under the home is touched;
+    - makes the cell's folder with `safety.cell_folder`, then takes `store.run_lock`, before the record is opened; when the lock is held: prints `another gate sense run is running` and returns 20, or 0 when `agent` is true, so that launchd does not start it again; a process without the lock never opens or moves the record;
+    - opens the store; on `StoreBroken` (malformed, not the cell's record, or a newer schema after a downgrade) it calls `store.move_aside`, opens a new store and sets meta `reset_at`; `move_aside` returning `None` means the record opens now, so it is simply opened; when that fails too, returns 23;
+    - an `OSError` or `sqlite3.OperationalError` while opening (a lock file that is not a regular file, a record busy past the wait, a full disk) prints what failed and returns 23; the record is not moved aside for these;
+    - loads the rules with `rules.load(folder)`; on `ValueError` it uses the packaged rules and sets meta `rules_error` to a short text, cleared when the local file parses again;
     - seeds the engine from `store.entities_before(now)` and the startup organ's `programs()`;
     - with `once`, runs one tick and returns 0; otherwise loops with a 1 s sleep until `stop()` is true or `SIGTERM` arrives, then saves the snapshots and returns 0;
     - ten consecutive ticks that raise end the loop with 23.
@@ -799,6 +817,10 @@ def test_events_are_stored_touched_and_scored(tmp_path): ... # one tick with two
 def test_an_organ_runs_only_when_its_interval_has_passed(tmp_path): ...
 def test_a_raising_organ_is_recorded_and_the_others_still_run(tmp_path): ...
 def test_organ_failure_is_recorded_once_an_hour(tmp_path): ...   # both kinds: an organ that raises every tick, and one that returns an organ_failure event every tick
+def test_a_second_run_never_opens_or_moves_a_broken_record(tmp_path): ...   # a real subprocess holds the run lock; sense.db is garbage: the second run returns 20 and the garbage is still in place
+def test_a_bad_local_rule_file_falls_back_and_is_reported(tmp_path): ...   # rules.json is "{": the tick runs with the packaged rules and meta rules_error is set; a good file clears it
+def test_a_clock_that_ran_ahead_does_not_prune_at_once(tmp_path): ...   # the wall clock jumps 400 days: no event is pruned on that day; back to normal: nothing was lost
+def test_a_key_first_seen_while_the_clock_is_behind_is_not_long_known(tmp_path): ...   # first_seen is not below clock_high
 def test_a_gate_home_in_a_guarded_folder_is_refused_untouched(tmp_path, monkeypatch): ...   # macOS: HOME is a stand-in, the gate home under its Documents: 20, and 0 as an agent; sense_touch reports no touch; no store is made
 def test_a_gap_is_recorded_after_downtime(tmp_path): ...     # last_tick 10 minutes ago -> one gap event with from/to
 def test_a_clock_moving_back_is_recorded_and_sensing_goes_on(tmp_path): ...
@@ -833,7 +855,7 @@ def test_a_real_tick_sees_most_processes(tmp_path): ...      # macOS: meta last_
   - `evaluate.replay(store: Store, rules: Rules, since: int | None = None) -> list[Verdict]`: an engine seeded with `store.entities_before(since)` when `since` is given, else with nothing, applied to `store.events(since)`; it returns every verdict in order. Startup programs are rebuilt from the events themselves.
   - `evaluate.summary(verdicts: Sequence[Verdict], first_ts: int) -> list[DaySummary]`, where `DaySummary(day: str, baseline: bool, alerts: Mapping[str, int], acts: Mapping[str, int])` counts distinct subjects per subject kind per UTC day; `baseline` is true for the first `BASELINE_DAYS` days from `first_ts`.
   - `evaluate.meets_bar(days: Sequence[DaySummary]) -> tuple[bool, str]`: over the non-baseline days, at most 3 alerting subjects on every day and at most 1 acting subject in every 7 consecutive days; the string says which day broke it.
-  - `reports.status(folder: Path, now: int) -> str` and `reports.report(folder: Path, day: str) -> str`, with the content in spec 5.7. Every name, path and address goes through `prompts.visible`. Both use `Store.open_readonly` and say so plainly when there is no store yet.
+  - `reports.status(folder: Path, now: int) -> str` and `reports.report(folder: Path, day: str) -> str`, with the content in spec 5.7. Every name, path and address goes through `prompts.visible`. Both use `Store.open_readonly` and say so plainly when there is no store yet. A record that cannot be read (`StoreBroken`, `sqlite3.OperationalError`, `OSError`) is said plainly too, and the command exits 23; a report never moves the record aside. `status` shows `Store.bad_rows` when it is not 0 and meta `rules_error` when it is set. An `events()` iterator is always exhausted or closed.
   - Commands, added as a `sense` group in `cli.py`; each calls into `sense/` and none needs an enrolled gate:
     - `gate sense run [--once] [--agent]` → `observer.run`;
     - `gate sense status`;
@@ -853,7 +875,8 @@ def test_status_without_a_store_says_so(tmp_path): ...
 def test_status_shows_tick_count_gaps_reset_and_stretch(tmp_path): ...
 def test_report_lists_each_section(tmp_path): ...            # identities, local code by location, scripts, destinations, startup items, sign-ins, verdicts
 def test_names_are_escaped(tmp_path): ...                    # a path with "\x1b[31m" appears escaped in status and report
-def test_reports_do_not_write(tmp_path): ...                 # the store's bytes are unchanged after status and report
+def test_reports_do_not_write(tmp_path): ...                 # the bytes of sense.db are unchanged after status and report; only sense.db-shm and sense.db-wal may appear beside it
+def test_status_of_a_record_that_cannot_be_read_says_so_and_exits_23(tmp_path): ...   # garbage at sense.db: the text says so, the garbage is still in place
 def test_cli_eval_exit_codes(tmp_path): ...                  # 0, 1 and 2
 def test_cli_sense_needs_no_enrolled_gate(tmp_path, monkeypatch): ...   # GATE_HOME points at an empty folder; status exits 0
 def test_cli_run_off_macos_exits_2(monkeypatch): ...
@@ -873,7 +896,7 @@ def test_cli_run_off_macos_exits_2(monkeypatch): ...
 - **Consumes:** `safety.Guard`, `safety.AGENT_LABEL`, `safety.run_tool`, `prompts.interactive`, `prompts.say`.
 - **Produces:**
   - `install.LABEL = safety.AGENT_LABEL`; `install.plist_path(home_dir: Path) -> Path`: `~/Library/LaunchAgents/local.tesseract-gate.sense.plist`.
-  - `install.guarded_problem(home_dir: Path, python: Path, package: Path, gate_home: Path) -> str | None`: names the first of the three for which `safety.Guard(home_dir).is_guarded` is true, with the sentence `<path> is in a folder the system guards; install the gate outside it (for example with uv tool install) and try again`.
+  - `install.guarded_problem(home_dir: Path, python: Path, package: Path, gate_home: Path) -> str | None`: names the first of the three for which `safety.Guard(home_dir).is_guarded` is true, with the sentence `<path> is in a folder the system guards, or cannot be examined; install the gate outside it (for example with uv tool install) and try again`.
   - `install.plist(python: Path, gate_home: Path) -> bytes`: `Label`; `ProgramArguments` `[python, "-I", "-m", "tesseract_gate.cli", "sense", "run", "--agent"]`; `EnvironmentVariables` `{"GATE_HOME": gate_home}`; `RunAtLoad` true; `KeepAlive` `{"SuccessfulExit": false}`; `ProcessType` `"Background"`; `LowPriorityIO` true; `Nice` 10; `ThrottleInterval` 30; `StandardErrorPath` `<gate home>/sense/agent.err`.
   - `install.install(home: Home, home_dir: Path, python: Path, package: Path) -> int`: at a terminal only (else exit 22 with the core's `OwnerNeeded`); macOS only (exit 2); refuses on `guarded_problem` (exit 20); creates `~/Library/LaunchAgents` when it is missing; writes the plist with an exclusive, non-following create after removing an older one of its own; `run_tool("launchctl", ["bootout", f"gui/{uid}/{LABEL}"])` (failure ignored), then `["bootstrap", f"gui/{uid}", plist]`; exit 0 when bootstrap returned 0, else 20 with the plist removed again.
   - `install.uninstall(home_dir: Path) -> int`: at a terminal only; `bootout`, then removes the plist; exit 0 also when nothing was installed.
@@ -927,7 +950,9 @@ def test_plist_runs_with_the_agent_flag(tmp_path): ...
   18. an `lstat` error other than "does not exist" is treated as a missing name (`test_sense_safety.py`);
   19. `location_class` of a missing path is `other` (`test_sense_safety.py`);
   20. a startup item that cannot be read is skipped (`test_sense_startup.py`);
-  21. a startup folder that cannot be listed reports its items removed (`test_sense_startup.py`).
+  21. a startup folder that cannot be listed reports its items removed (`test_sense_startup.py`);
+  22. the walk's own calls leave out the `/.nofollow` spelling (`test_sense_safety.py`, macOS);
+  23. `sense.db-journal` is not among the checked side files (`test_sense_store.py`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -956,7 +981,7 @@ def test_planted_defects_all_fail():                         # runs planted_defe
   - that identity comes from the kernel;
   - the commands;
   - how to tune rules with `gate sense eval`;
-  - what it cannot see (spec 5.10);
+  - what it cannot see (spec 5.10), and the limits found in review: a volume mounted outside `/Volumes`, a hard link into a guarded folder, a record that trusts the clock, a slow mount behind a claimed path, and a walk that is safe against a concurrent swap on macOS only;
   - installing from a wheel outside guarded folders.
 - [ ] **Step 6: Commit** `test(gate): the sense rules as tests, planted defects; README`
 
