@@ -69,7 +69,9 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 
 **The process list and each process** (`libproc`):
 - `proc_listallpids(NULL, 0)` returns a count of processes. With a buffer of `n` C ints and a size in **bytes**, it returns the **count** written, not bytes.
-- `proc_pidinfo(pid, 3, 0, buf, 136)` (`PROC_PIDTBSDINFO`) returns 136 for every process, other users' included. Little-endian fields: `pid` at offset 12, `ppid` at 16, `uid` at 20 (each `uint32`); start time seconds at 120 and microseconds at 128 (each `uint64`).
+- `proc_pidinfo(pid, 3, 0, buf, 136)` (`PROC_PIDTBSDINFO`) returns 136 for the caller's own processes only. For another user's process it fails with `EPERM`. Little-endian fields: `pid` at offset 12, `ppid` at 16, `uid` at 20 (each `uint32`); start time seconds at 120 and microseconds at 128 (each `uint64`).
+  - **Corrected on 2026-12-21.** This plan first said the call answered for every process. Task 3's probe showed otherwise, and a second probe confirmed it: 248 of 759 processes refused, all of them another user's.
+- `sysctl({1, 14, 1, pid})` (`KERN_PROC_PID`, a `kinfo_proc` of 648 bytes) answers for every process: start time seconds at offset 0 (`int64`) and microseconds at 8 (`int32`); `pid` at 40 (`int32`); effective `uid` at 420 (`uint32`); `ppid` at 560 (`int32`). `kernel.proc` asks it when the first call is refused.
 - `proc_pidinfo(pid, 17, 0, buf, 56)` (`PROC_PIDUNIQIDENTIFIERINFO`) returns 56 for every process. The exec generation is the `int32` at offset 32. When a process execs, its pid and start time stay the same and this value changes.
 - `proc_pidpath(pid, buf, 4096)` works for every process.
 
@@ -92,7 +94,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 **A launchd-started process without Full Disk Access**, tested with a throwaway LaunchAgent:
 - starts with working directory `/`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, no `LANG`;
 - is its own responsible process;
-- can call everything above for every process;
+- can call everything above, with the same answers as from a terminal (the `kinfo_proc` call was added later and has not been tried from a LaunchAgent; the first real install shows it in the process count);
 - can run `/usr/sbin/lsof -nP -i -F pcnPTt` (0.05 s) and `/usr/bin/last` (0.02 s);
 - can read `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`;
 - can write under the home folder.
