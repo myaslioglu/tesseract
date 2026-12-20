@@ -129,7 +129,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
    - `signin:<user>@<source>`
    - `gatefile:<relative path>`
 4. **Scripts are looked for only in the owner's processes**, where arguments are readable. An interpreter is recognised by signing identifier for `platform` and `team` code, and by normalised name otherwise.
-5. **A connection is outbound** unless its local port is one the same process listens on (inbound) or its remote address is loopback. Only outbound connections become facts.
+5. **A connection is outbound** unless the same process has a listening socket of the same protocol on its local port, on the wildcard address or on the connection's own local address (inbound), or its remote address is loopback (not reported). Only outbound connections become facts. The direction is what the listing suggests: a program can still arrange to look inbound, and the README says so.
 6. **A startup item joins its program** when an execution has launchd (pid 1) as parent and `safety.join_key` of its kernel path equals `safety.join_key` of the item's program path. The startup organ stores the program path with links followed where the guard allows.
 7. **Snapshots persist.** The startup items, the gate file hashes, the sign-in lines already seen and the open executions are kept in the store, so a change made while the observer was down is seen at the next start.
 8. **Scheduling uses the monotonic clock; timestamps use the wall clock.** A wall clock that moves backward is recorded and sensing goes on.
@@ -167,6 +167,7 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
 18. **Task 6.** A startup item's bytes are read only under `startup.item_roots`: a planted link to a file elsewhere is reported as an item that cannot be read, and is never opened.
 19. **The record (Task 2).** `move_aside` returns `Path | None`; `Store.bad_rows` counts rows that could not be read; `store.drop_old_aside` removes moved-aside copies after 30 days; the record carries an `application_id`; pruned text is erased (`secure_delete`).
 20. **The observer (Task 9).** It takes the run lock before it opens the record, and only the lock holder moves a record aside. It keeps the highest wall time seen, does not prune on the first day after a jump of more than a day, and falls back to the packaged rules, visibly, when the local rule file does not parse.
+21. **Connections (Task 5), after its review.** The listing is split only at newlines and the tool runs with `LC_ALL=C`: a program's name could otherwise put its connection under another process. A TCP socket with a remote end counts in every state except `LISTEN` and `CLOSED`. Loopback connections are not reported. Inbound peers are remembered by address alone. At most 50 new connections per process per poll, with one `more` event for the rest, and the memory holds at most 20,000 entries. Lines that cannot be read give an `organ_failure`, so a change of the tool's format cannot silence the organ.
 
 ## Review Focus
 
@@ -952,7 +953,10 @@ def test_plist_runs_with_the_agent_flag(tmp_path): ...
   20. a startup item that cannot be read is skipped (`test_sense_startup.py`);
   21. a startup folder that cannot be listed reports its items removed (`test_sense_startup.py`);
   22. the walk's own calls leave out the `/.nofollow` spelling (`test_sense_safety.py`, macOS);
-  23. `sense.db-journal` is not among the checked side files (`test_sense_store.py`).
+  23. `sense.db-journal` is not among the checked side files (`test_sense_store.py`);
+  24. the listing is split on every Unicode line boundary (`test_sense_connections.py`);
+  25. `lsof` inherits the caller's locale (`test_sense_connections.py`);
+  26. a half-closed connection is not reported (`test_sense_connections.py`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -981,7 +985,7 @@ def test_planted_defects_all_fail():                         # runs planted_defe
   - that identity comes from the kernel;
   - the commands;
   - how to tune rules with `gate sense eval`;
-  - what it cannot see (spec 5.10), and the limits found in review: a volume mounted outside `/Volumes`, a hard link into a guarded folder, a record that trusts the clock, a slow mount behind a claimed path, and a walk that is safe against a concurrent swap on macOS only;
+  - what it cannot see (spec 5.10), and the limits found in review: a volume mounted outside `/Volumes`, a hard link into a guarded folder, a record that trusts the clock, a slow mount behind a claimed path, and a walk that is safe against a concurrent swap on macOS only; and what the connection listing cannot show: a connection shorter than the polling interval, UDP sent without `connect`, the sockets of other users' processes (root included), and a program that arranges to look inbound;
   - installing from a wheel outside guarded folders.
 - [ ] **Step 6: Commit** `test(gate): the sense rules as tests, planted defects; README`
 
