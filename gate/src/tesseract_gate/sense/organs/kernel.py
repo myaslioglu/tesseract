@@ -4,8 +4,8 @@ Every answer is the kernel's, for the running process: no file is hashed and no 
 returns `None`, `[]` or `Identity.unknown()` on any failure and off macOS, and never raises. Nothing here writes:
 `csops` is offered only its five read operations, and `sysctl` is never given a new value.
 
-Arguments are read only to be returned: only the `argc` arguments, never the environment the kernel keeps after
-them, and no argument text goes into an exception or a log line.
+Arguments are read only to be returned: only the `argc` arguments, found where the kernel puts them, never the
+environment the kernel keeps after them; no argument text goes into an exception or a log line.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from tesseract_gate.sense.model import ExecKey, Identity
 
 _LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
 _PID_MAX = 2**31 - 1
+_LIST_TRIES = 4
 
 # libproc
 _PROC_PIDTBSDINFO, _TBSDINFO_SIZE = 3, 136
@@ -27,9 +28,10 @@ _PROC_PIDUNIQIDENTIFIERINFO, _UNIQIDENTIFIERINFO_SIZE, _IDVERSION_AT = 17, 56, 3
 _PROC_PIDPATHINFO_MAXSIZE = 4096
 
 # sysctl: KERN_PROC_PID answers for every process; struct kinfo_proc is 648 bytes on 64-bit macOS
-_CTL_KERN, _KERN_PROC, _KERN_PROC_PID, _KERN_PROCARGS2 = 1, 14, 1, 49
+_CTL_KERN, _KERN_ARGMAX, _KERN_PROC, _KERN_PROC_PID, _KERN_PROCARGS2 = 1, 8, 14, 1, 49
 _KINFO_SIZE, _KINFO_START_AT, _KINFO_PID_AT, _KINFO_UID_AT, _KINFO_PPID_AT = 648, 0, 40, 420, 560
-_ARGS_SLACK = 4096
+_ARGS_SLACK, _ARGS_LIMIT_OVER_ARGMAX = 4096, 4        # the kernel refuses more than argmax + 4
+_CWD_TRUSTED_BELOW = 768      # a cwd over 1023 bytes is cut from the head; a cut one is always 768 or more
 
 # csops: only these read operations are ever passed to the kernel
 _CS_OPS_STATUS, _CS_OPS_CDHASH, _CS_OPS_IDENTITY, _CS_OPS_TEAMID, _CS_OPS_VALIDATION_CATEGORY = 0, 5, 11, 14, 17
@@ -130,7 +132,8 @@ def _csops(pid: int, op: int, size: int) -> bytes | None:
 # --- the process list and each process ----------------------------------------------------------------------------
 
 def list_pids() -> list[int]:
-    """Every pid the kernel lists, the kernel's own pid 0 included."""
+    """Every pid the kernel lists but its own, pid 0: the kernel is not a program the cell watches. A list that
+    fills the whole buffer may have been cut, so it is asked for again with a larger one; never cut silently."""
     if not _on_macos():
         return []
     try:
@@ -138,11 +141,16 @@ def list_pids() -> list[int]:
         count = lib.proc_listallpids(None, 0)
         if count <= 0:
             return []
-        pids = (ctypes.c_int * (count + count // 4 + 64))()
-        written = lib.proc_listallpids(pids, ctypes.sizeof(pids))     # the size in bytes; the answer is a count
-        if written <= 0:
-            return []
-        return [pids[i] for i in range(min(written, len(pids)))]
+        capacity = count + count // 4 + 64
+        for _ in range(_LIST_TRIES):
+            pids = (ctypes.c_int * capacity)()
+            written = lib.proc_listallpids(pids, ctypes.sizeof(pids))  # the size in bytes; the answer is a count
+            if written <= 0:
+                return []
+            if written < capacity:
+                return [pids[i] for i in range(written) if pids[i] > 0]
+            capacity *= 2
+        return []
     except Exception:
         return []
 
@@ -235,27 +243,42 @@ def _blob_text(pid: int, op: int) -> str | None:
     return _text(value) if value else None
 
 
+def _read_identity(pid: int) -> Identity:
+    """Decision 2 as amended: status fails -> unknown; not valid -> unsigned, with nothing from a signature that does
+    not hold; category 1 or the platform flag -> platform; a team -> team; otherwise local, named by its code hash."""
+    status = _uint32(pid, _CS_OPS_STATUS)
+    if status is None:
+        return Identity.unknown()
+    if not status & _CS_VALID:
+        return Identity("unsigned", None, None, None)
+    category = _uint32(pid, _CS_OPS_VALIDATION_CATEGORY)
+    raw_hash = _csops(pid, _CS_OPS_CDHASH, _CDHASH_SIZE)
+    cdhash = raw_hash.hex() if raw_hash is not None else None
+    identifier = _blob_text(pid, _CS_OPS_IDENTITY)
+    if category == _CS_CATEGORY_PLATFORM or status & _CS_PLATFORM_BINARY:
+        return Identity("platform", "platform", identifier, cdhash)
+    team = _blob_text(pid, _CS_OPS_TEAMID)
+    if team:
+        return Identity("team", team, identifier, cdhash)
+    if cdhash is None:
+        return Identity.unknown()
+    return Identity("local", None, identifier, cdhash)
+
+
 def identity(pid: int) -> Identity:
-    """Decision 2: status fails -> unknown; category 1 or the platform flag -> platform; a team -> team;
-    the valid flag -> local; otherwise unsigned. For local and unsigned code the code hash is the identity."""
+    """The running program's identity. Its reads are tied to one execution: the exec generation is read before the
+    first and after the last, and when it moved or cannot be read (an exec, an exit) the answer is unknown, never a
+    mixture of two programs."""
     if not _askable(pid, lowest=1):                     # csops with pid 0 answers for the caller itself
         return Identity.unknown()
     try:
-        status = _uint32(pid, _CS_OPS_STATUS)
-        if status is None:
+        before = exec_gen(pid)
+        if before is None:
             return Identity.unknown()
-        category = _uint32(pid, _CS_OPS_VALIDATION_CATEGORY)
-        raw_hash = _csops(pid, _CS_OPS_CDHASH, _CDHASH_SIZE)
-        cdhash = raw_hash.hex() if raw_hash is not None else None
-        identifier = _blob_text(pid, _CS_OPS_IDENTITY)
-        if category == _CS_CATEGORY_PLATFORM or status & _CS_PLATFORM_BINARY:
-            return Identity("platform", "platform", identifier, cdhash)
-        team = _blob_text(pid, _CS_OPS_TEAMID)
-        if team:
-            return Identity("team", team, identifier, cdhash)
-        if status & _CS_VALID:
-            return Identity("local", None, identifier, cdhash)
-        return Identity("unsigned", None, None, cdhash)
+        answer = _read_identity(pid)
+        if exec_gen(pid) != before:
+            return Identity.unknown()
+        return answer
     except Exception:
         return Identity.unknown()
 
@@ -263,19 +286,22 @@ def identity(pid: int) -> Identity:
 # --- the owner's processes only ------------------------------------------------------------------------------------
 
 def _arguments(raw: bytes) -> tuple[str, ...] | None:
-    """KERN_PROCARGS2: int32 argc, the executable path, NUL padding, then argc NUL-terminated arguments. Exactly argc
-    arguments or nothing: the bytes after them are the environment and are never looked at. The kernel cuts a buffer
-    that is too small without saying so; a cut buffer lacks an argument's end, and gives nothing."""
+    """KERN_PROCARGS2: int32 argc, the executable path, NUL padding, then argc NUL-terminated arguments. argv[0]
+    starts at byte 4 + roundup8(len(path) + 1), so an empty argument is an argument and never shifts the parse.
+    Exactly argc arguments or nothing: the bytes after them are the environment and are never looked at. The kernel
+    fills a buffer that is too small with argc and zeros, without saying so: an empty path is such a cut buffer, and a
+    buffer cut later lacks an argument's end. Both give nothing."""
     if len(raw) < 4:
         return None
     (argc,) = struct.unpack_from("<i", raw, 0)
     if argc < 0:
         return None
-    at = raw.find(b"\0", 4)                             # the end of the executable path
-    if at < 0:
+    path_end = raw.find(b"\0", 4)
+    if path_end <= 4:                                   # no path, or an empty one: cut
         return None
-    while at < len(raw) and raw[at] == 0:
-        at += 1
+    at = 4 + (path_end - 4 + 1 + 7) // 8 * 8
+    if raw[path_end:at].strip(b"\0"):                   # the padding is not padding: not the layout we know
+        return None
     args = []
     for _ in range(argc):
         end = raw.find(b"\0", at)
@@ -291,12 +317,24 @@ def _cwd(pid: int) -> str | None:
     if raw is None:
         return None
     value = _cstring(raw[_CDIR_PATH_AT:_CDIR_PATH_AT + _MAXPATHLEN])
-    return _text(value) if value else None
+    if not value or len(value) >= _CWD_TRUSTED_BELOW:   # possibly the tail of a longer path: another place
+        return None
+    return _text(value)
 
 
-def args_cwd(pid: int) -> tuple[tuple[str, ...], str] | None:
+def _args_capacity(size: int) -> int:
+    """The queried size with slack, but never above what the kernel accepts (kern.argmax + 4 bytes)."""
+    raw = _sysctl((_CTL_KERN, _KERN_ARGMAX), 4)
+    if raw is None or len(raw) != 4:
+        return size + _ARGS_SLACK
+    (argmax,) = struct.unpack("<i", raw)
+    return max(size, min(size + _ARGS_SLACK, argmax + _ARGS_LIMIT_OVER_ARGMAX))
+
+
+def args_cwd(pid: int) -> tuple[tuple[str, ...], str | None] | None:
     """The arguments and the working directory, the process's own word; the kernel gives them only for the owner's
-    processes. `None` when either cannot be read."""
+    processes. `None` when the arguments cannot be read; the working directory alone is `None` when it cannot be
+    read or cannot be trusted (768 bytes or more: possibly cut by the kernel)."""
     if not _askable(pid, lowest=1):
         return None
     try:
@@ -304,12 +342,11 @@ def args_cwd(pid: int) -> tuple[tuple[str, ...], str] | None:
         size = _sysctl_size(mib)
         if not size:
             return None
-        raw = _sysctl(mib, size + _ARGS_SLACK)
+        raw = _sysctl(mib, _args_capacity(size))
         argv = None if raw is None else _arguments(raw)
-        cwd = _cwd(pid)
-        if argv is None or cwd is None:
+        if argv is None:
             return None
-        return argv, cwd
+        return argv, _cwd(pid)
     except Exception:
         return None
 
