@@ -1,4 +1,4 @@
-"""The draft rule set: a weight per fact and the two levels. The shipped default, or the owner's `rules.json`."""
+"""The draft rule set: a weight per fact, the two levels and the window. The shipped default, or the owner's file."""
 
 from __future__ import annotations
 
@@ -13,11 +13,15 @@ from importlib import resources
 from pathlib import Path
 from types import MappingProxyType
 
+from . import WINDOW
 from .model import FACTS
 
 MAX_BYTES = 65_536
 MAX_WEIGHT = 1000
+MIN_WINDOW = 3600
+MAX_WINDOW = 2_592_000
 KEYS = frozenset({"v", "weights", "alert_at", "act_at"})
+OPTIONAL = frozenset({"window"})
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,7 @@ class Rules:
     weights: Mapping[str, int]
     alert_at: int
     act_at: int
+    window: int = WINDOW
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "weights", MappingProxyType(dict(self.weights)))
@@ -62,8 +67,8 @@ def parse(data: bytes) -> Rules:
         raise ValueError(f"rules are not valid JSON: {exc}") from None
     if not isinstance(obj, dict):
         raise ValueError("rules must be a JSON object")
-    if set(obj) != KEYS:
-        raise ValueError(f"rules must have exactly the keys {sorted(KEYS)}")
+    if not KEYS <= set(obj) <= KEYS | OPTIONAL:
+        raise ValueError(f"rules must have the keys {sorted(KEYS)} and may have {sorted(OPTIONAL)}")
     if not _is_int(obj["v"]) or obj["v"] != 1:
         raise ValueError("rules version must be 1")
     weights = obj["weights"]
@@ -77,12 +82,21 @@ def parse(data: bytes) -> Rules:
     alert_at, act_at = obj["alert_at"], obj["act_at"]
     if not _is_int(alert_at) or not _is_int(act_at) or not 0 < alert_at < act_at:
         raise ValueError("levels must be integers with 0 < alert_at < act_at")
+    window = obj.setdefault("window", WINDOW)              # a file without it and one with the default: one id
+    if not _is_int(window) or not MIN_WINDOW <= window <= MAX_WINDOW:
+        raise ValueError(f"window must be an integer number of seconds from {MIN_WINDOW} to {MAX_WINDOW}")
     canonical = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return Rules(hashlib.sha256(canonical).hexdigest(), weights, alert_at, act_at)
+    return Rules(hashlib.sha256(canonical).hexdigest(), weights, alert_at, act_at, window)
 
 
 def _packaged() -> bytes:
     return resources.files("tesseract_gate.sense").joinpath("rules.json").read_bytes()
+
+
+def _as_path(value: object) -> Path:
+    if isinstance(value, str) or (isinstance(value, os.PathLike) and isinstance(os.fspath(value), str)):
+        return Path(value)
+    raise ValueError("a rules location must be a path")
 
 
 def load(folder: Path | None) -> Rules:
@@ -90,22 +104,40 @@ def load(folder: Path | None) -> Rules:
     than 64 KiB or content that does not parse raises `ValueError`; nothing falls back silently."""
     if folder is None:
         return parse(_packaged())
-    path = Path(folder) / "rules.json"
+    try:
+        data = _read(_as_path(folder) / "rules.json")
+    except FileNotFoundError:
+        return parse(_packaged())
+    return parse(data)
+
+
+def load_path(path: Path) -> Rules:
+    """One rule file by its own path, read like `load` reads `rules.json`; a missing file is a `ValueError` too."""
+    try:
+        data = _read(_as_path(path))
+    except FileNotFoundError:
+        raise ValueError("the rules file does not exist") from None
+    return parse(data)
+
+
+def _read(path: Path) -> bytes:
+    """The last name is not followed, only a regular file is read, and at most 64 KiB + 1 bytes of it.
+    `FileNotFoundError` passes through for the caller to decide; every other failure is a `ValueError`."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
-        return parse(_packaged())
+        raise
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise ValueError("rules.json is a link") from None
-        raise ValueError(f"rules.json cannot be opened: {errno.errorcode.get(exc.errno, 'error')}") from None
+            raise ValueError("the rules file is a link") from None
+        raise ValueError(f"the rules file cannot be opened: {errno.errorcode.get(exc.errno, 'error')}") from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("rules.json is not a regular file")
+            raise ValueError("the rules file is not a regular file")
         if info.st_size > MAX_BYTES:
-            raise ValueError("rules.json is larger than 64 KiB")
+            raise ValueError("the rules file is larger than 64 KiB")
         chunks = []
         size = 0
         while size <= MAX_BYTES:
@@ -115,7 +147,7 @@ def load(folder: Path | None) -> Rules:
             chunks.append(chunk)
             size += len(chunk)
     except OSError as exc:
-        raise ValueError(f"rules.json cannot be read: {errno.errorcode.get(exc.errno, 'error')}") from None
+        raise ValueError(f"the rules file cannot be read: {errno.errorcode.get(exc.errno, 'error')}") from None
     finally:
         os.close(fd)
-    return parse(b"".join(chunks))
+    return b"".join(chunks)

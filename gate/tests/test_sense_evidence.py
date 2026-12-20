@@ -11,19 +11,32 @@ from hypothesis import strategies as st
 
 from tesseract_gate.sense import WINDOW, evidence, rules
 from tesseract_gate.sense.evidence import Applied, Engine, Verdict, score
-from tesseract_gate.sense.model import EVENT_KINDS, FACTS, Event
+from tesseract_gate.sense.model import CLASSES, FACTS, LOCATIONS, Event
+from tesseract_gate.sense.safety import join_key
 
 R = rules.load(None)
+W = R.window
 T0 = 1_800_000_000
+DAY = 86_400
 PROG = "program:code:aa"
+PY = "program:platform:com.example.python3"
+SH = "program:platform:com.example.sh"
+SCRIPT = "script:sha256:" + "ab" * 32
+SCRIPT_PATH = "/Users/someone/Library/Scripts/job.py"
 ITEM = "startup:/Users/someone/Library/LaunchAgents/local.example.plist"
 EXE = "/Applications/Example.app/Contents/MacOS/example"
 
 
-def make_rules(alert_at=60, act_at=100, **weights):
+def make_rules(alert_at=60, act_at=100, window=None, **weights):
     full = {fact: 0 for fact in FACTS}
     full.update(weights)
-    return rules.parse(json.dumps({"v": 1, "alert_at": alert_at, "act_at": act_at, "weights": full}).encode())
+    obj = {"v": 1, "alert_at": alert_at, "act_at": act_at, "weights": full}
+    if window is not None:
+        obj["window"] = window
+    return rules.parse(json.dumps(obj).encode())
+
+
+FIRST = make_rules(alert_at=60, act_at=100, **dict(R.weights))   # the first cut's levels, with a one-day window
 
 
 def only(fact):
@@ -42,9 +55,23 @@ def conn(subject=PROG, remote="203.0.113.9:443", direction="out", ts=T0):
     return Event(ts, "connection", subject, {"remote": remote, "proto": "TCP", "direction": direction})
 
 
-def item(change, program=EXE, subject=ITEM, ts=T0):
-    return Event(ts, "startup_item", subject, {"change": change, "scope": "user", "readable": True,
-                                               "label": "local.example", "program": program})
+def item(change, program=EXE, subject=ITEM, ts=T0, **more):
+    attrs = {"change": change, "scope": "user", "readable": True, "label": "local.example", "program": program,
+             "script": None}
+    attrs.update(more)
+    return Event(ts, "startup_item", subject, attrs)
+
+
+def run_script(ts=T0, location="downloads", subject=PY, script=SCRIPT, **more):
+    """An interpreter in a quiet place running a script: as the executions organ will send it."""
+    attrs = {"cls": "platform", "location": "system", "path": "/usr/bin/python3", "launchd_child": False,
+             "script": script, "script_path": SCRIPT_PATH, "script_location": location}
+    attrs.update(more)
+    return Event(ts, "exec_start", subject, attrs)
+
+
+def subjects(applied):
+    return [v.subject for v in applied.verdicts]
 
 
 def verdicts(applied):
@@ -91,7 +118,7 @@ def test_exactly_the_threshold_alerts_and_acts():
     assert verdicts(eng.apply(conn())) == [(PROG, "would_act", 80)]
     eng = Engine(R)
     assert verdicts(eng.apply(Event(T0, "signin", "signin:someone@192.0.2.7", {}))) == [
-        ("signin:someone@192.0.2.7", "would_alert", 60)]
+        ("signin:someone@192.0.2.7", "would_alert", 70)]
 
 
 def test_one_below_the_threshold_does_nothing():
@@ -152,8 +179,8 @@ def test_a_startup_item_joins_its_program_only_through_launchd():
     assert (v.subject, v.score, v.facts) == (PROG, 60, ("new_code", "started_by_startup"))   # new_code weighs 0 here
 
 
-def test_a_seeded_program_joins():
-    eng = Engine(only("started_by_startup"), programs={evidence.join_key(EXE): ITEM})
+def test_a_warmed_engine_knows_its_startup_items():
+    eng = evidence.warmed(only("started_by_startup"), None, [item("new", ts=T0 - 10 * DAY)], [])
     assert verdicts(eng.apply(start(path=EXE, launchd_child=True))) == [(PROG, "would_alert", 60)]
 
 
@@ -162,7 +189,7 @@ def test_a_removed_startup_item_no_longer_joins():
     eng.apply(item("new"))
     eng.apply(item("removed", program=None))
     assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
-    eng = Engine(only("started_by_startup"), programs={evidence.join_key(EXE): ITEM})
+    eng = evidence.warmed(only("started_by_startup"), None, [item("new", ts=T0 - 10 * DAY)], [])
     eng.apply(item("removed", program=None))
     assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
 
@@ -229,14 +256,31 @@ def test_a_missing_class_and_location_count_as_unknown():
 
 
 def test_a_script_carries_its_own_facts():
-    script = "script:sha256:" + "ab" * 32
     eng = Engine(make_rules(alert_at=50, act_at=100, new_code=20, user_writable_start=30))
-    a = eng.apply(start(cls="platform", subject="program:platform:com.example.python", location="system",
-                        script=script, script_location="downloads"))
-    assert verdicts(a) == [(script, "would_alert", 50)]
-    assert ("program:platform:com.example.python", "program") in a.keys and (script, "script") in a.keys
-    eng = Engine(make_rules(alert_at=50, act_at=100, new_code=20, user_writable_start=30), seen={script: 1})
-    assert eng.apply(start(script=script, script_location="applications")).verdicts == ()
+    a = eng.apply(run_script())
+    assert verdicts(a) == [(SCRIPT, "would_alert", 50)]
+    assert a.keys == ((PY, "program"), (SCRIPT, "script"))
+
+
+def test_a_known_script_gets_no_new_code():
+    assert subjects(Engine(only("new_code"), seen={PY: 1}).apply(run_script())) == [SCRIPT]
+    assert subjects(Engine(only("new_code"), seen={PY: 1, SCRIPT: 1}).apply(run_script())) == []
+
+
+@pytest.mark.parametrize("location", ["system", "applications", "package_store", "other"])
+def test_a_script_in_a_quiet_place_gets_no_user_writable_start(location):
+    assert subjects(Engine(only("user_writable_start")).apply(run_script(location=location))) == []
+
+
+@pytest.mark.parametrize("location", ["downloads", "temporary", "user_writable", "volume", "unknown", None, 7, "odd"])
+def test_a_script_in_a_loud_or_unreadable_place_is_not_quiet(location):
+    assert subjects(Engine(only("user_writable_start")).apply(run_script(location=location))) == [SCRIPT]
+
+
+def test_a_script_attribute_without_a_script_subject_is_ignored():
+    for script in ("/tmp/x.py", 7, ["script:sha256:ab"], "script:"):
+        a = Engine(only("new_code"), seen={PY: 1}).apply(run_script(script=script))
+        assert a.verdicts == () and a.keys == ((PY, "program"),)
 
 
 # --- sign-ins and the gate's own files -------------------------------------------------------------------------------
@@ -246,8 +290,8 @@ def test_signin_and_gate_file_facts_stay_on_their_own_subjects():
     assert eng.apply(start(location="downloads")).verdicts == ()                            # 50
     s = eng.apply(Event(T0 + 1, "signin", "signin:someone@192.0.2.7", {"tty": "ttys001"}))
     g = eng.apply(Event(T0 + 2, "gate_file", "gatefile:config.json", {"change": "changed"}))
-    assert verdicts(s) == [("signin:someone@192.0.2.7", "would_alert", 60)]
-    assert verdicts(g) == [("gatefile:config.json", "would_alert", 60)]
+    assert verdicts(s) == [("signin:someone@192.0.2.7", "would_alert", 70)]
+    assert verdicts(g) == [("gatefile:config.json", "would_alert", 70)]
     assert s.keys == (("signin:someone@192.0.2.7", "signin"),) and g.keys == (("gatefile:config.json", "gatefile"),)
     assert verdicts(eng.apply(conn(ts=T0 + 3))) == [(PROG, "would_alert", 80)]
 
@@ -256,18 +300,38 @@ def test_a_known_signin_source_is_quiet_and_a_gate_file_is_always_counted():
     eng = Engine(R, seen={"signin:someone@192.0.2.7": 1, "gatefile:config.json": 1})
     assert eng.apply(Event(T0, "signin", "signin:someone@192.0.2.7", {})).verdicts == ()
     assert verdicts(eng.apply(Event(T0, "gate_file", "gatefile:config.json", {"change": "removed"}))) == [
-        ("gatefile:config.json", "would_alert", 60)]
+        ("gatefile:config.json", "would_alert", 70)]
 
 
 # --- the window and the levels ---------------------------------------------------------------------------------------
 
 def test_a_fact_leaves_the_window_after_24_hours():
-    eng = Engine(R)
+    eng = Engine(FIRST)
     eng.apply(start(location="downloads"))
     assert verdicts(eng.apply(conn(ts=T0 + WINDOW - 1))) == [(PROG, "would_alert", 80)]
-    eng = Engine(R)
+    eng = Engine(FIRST)
     eng.apply(start(location="downloads"))
     assert eng.apply(conn(ts=T0 + WINDOW)).verdicts == ()                                   # 30 only
+
+
+def test_the_shipped_window_is_25_hours():
+    eng = Engine(R)
+    eng.apply(start(location="downloads"))
+    assert verdicts(eng.apply(conn(ts=T0 + W - 1))) == [(PROG, "would_alert", 80)]
+    eng = Engine(R)
+    eng.apply(start(location="downloads"))
+    assert eng.apply(conn(ts=T0 + W)).verdicts == ()
+
+
+@pytest.mark.parametrize("window", [3600, 2_592_000])
+def test_the_rules_window_decides_expiry(window):
+    rule_set = make_rules(alert_at=60, act_at=100, window=window, user_writable_start=30, new_destination=30)
+    eng = Engine(rule_set, seen={PROG: 1})
+    eng.apply(start(location="downloads"))
+    assert verdicts(eng.apply(conn(ts=T0 + window - 1))) == [(PROG, "would_alert", 60)]
+    eng = Engine(rule_set, seen={PROG: 1})
+    eng.apply(start(location="downloads"))
+    assert eng.apply(conn(ts=T0 + window)).verdicts == ()
 
 
 def test_a_fact_observed_again_restarts_its_window():
@@ -278,7 +342,7 @@ def test_a_fact_observed_again_restarts_its_window():
 
 
 def test_a_level_is_reported_once_until_it_drops():
-    eng = Engine(R)
+    eng = Engine(FIRST)
     eng.apply(start(location="downloads"))
     assert verdicts(eng.apply(conn(ts=T0 + 1))) == [(PROG, "would_alert", 80)]
     assert eng.apply(conn(remote="198.51.100.4:443", ts=T0 + 2)).verdicts == ()
@@ -303,6 +367,36 @@ def test_a_backward_clock_neither_raises_nor_expires():
     assert verdicts(eng.apply(conn(ts=T0 - 50_000))) == [(PROG, "would_alert", 80)]
 
 
+def test_after_a_step_back_time_goes_on_from_there():
+    eng = Engine(FIRST)
+    eng.apply(start(location="downloads"))                                   # 50 at T0
+    eng.apply(Event(T0 - 3 * DAY, "gap", "organ:observer", {}))              # stamped earlier: moves nothing
+    eng.apply(Event(T0 - 3 * DAY, "gate_file", "gatefile:x", {"change": "changed"}))
+    assert verdicts(eng.apply(conn(ts=T0 - 3 * DAY + WINDOW - 1))) == [(PROG, "would_alert", 80)]
+    eng = Engine(FIRST)
+    eng.apply(start(location="downloads"))
+    eng.apply(Event(T0 - 3 * DAY, "gate_file", "gatefile:x", {"change": "changed"}))
+    assert eng.apply(conn(ts=T0 - 3 * DAY + WINDOW)).verdicts == ()          # one window of forward time: gone
+
+
+def test_one_event_stamped_ahead_does_not_stop_the_clock():
+    def thirty_days(eng):
+        out = []
+        for day in range(30):
+            ts = T0 + 2 * day * DAY
+            out += [(v.subject, v.verdict) for v in eng.apply(
+                Event(ts, "gate_file", "gatefile:config.toml", {"change": "changed"})).verdicts]
+            for n in range(20):
+                eng.apply(start(f"program:exec:{day}.{n}.1", cls="unsigned", ts=ts + n))
+        return out
+
+    plain = Engine(only("gate_file_changed"))
+    jumped = Engine(only("gate_file_changed"))
+    jumped.apply(conn(ts=T0 + 10 * 365 * DAY))
+    assert thirty_days(jumped) == thirty_days(plain) == [("gatefile:config.toml", "would_alert")] * 30
+    assert len(jumped._windows) == len(plain._windows) <= 30
+
+
 # --- newness ---------------------------------------------------------------------------------------------------------
 
 def test_seen_keys_are_not_new():
@@ -324,10 +418,12 @@ def test_a_new_team_app_alone_stays_quiet():
 
 def test_new_code_and_new_identity_by_class():
     for cls, fact in (("platform", "new_identity"), ("team", "new_identity"), ("local", "new_code"),
-                      ("unsigned", "new_code")):
+                      ("unsigned", "new_code"), ("unknown", "new_code"), (None, "new_code"), ("odd", "new_code")):
         (v,) = Engine(make_rules(alert_at=1, act_at=1000, **dict(R.weights))).apply(start(cls=cls)).verdicts
         assert v.facts == (fact,)
-    assert Engine(make_rules(alert_at=1, act_at=1000, **dict(R.weights))).apply(start(cls="unknown")).verdicts == ()
+    (v,) = Engine(make_rules(alert_at=1, act_at=1000, **dict(R.weights))).apply(
+        Event(T0, "exec_start", PROG, {"location": "applications"})).verdicts
+    assert v.facts == ("new_code",)                                         # a missing class is unknown, never quiet
 
 
 def test_an_execution_key_is_never_remembered():
@@ -350,6 +446,11 @@ def test_other_kinds_give_nothing(kind):
 @pytest.mark.parametrize("subject", ["", "program:", "nocolon", "startup:/x", "script:sha256:ab"])
 def test_an_unusable_subject_gives_nothing(subject):
     assert Engine(R).apply(start(subject, location="downloads")) == Applied((), ())
+
+
+@pytest.mark.parametrize("subject", ["", "script:", "startup:/x", "signin:a@b", "dest:program:code:aa:x"])
+def test_a_connection_needs_a_program_or_script_subject(subject):
+    assert Engine(R).apply(conn(subject)) == Applied((), ())
 
 
 def test_something_that_is_not_an_event_gives_nothing():
@@ -386,46 +487,510 @@ def test_the_engine_forgets_what_left_the_window():
     eng = Engine(R)
     for n in range(2000):
         eng.apply(start(f"program:exec:{n}.1.1", cls="unsigned", location="downloads", ts=T0 + 60 * n))
-    eng.apply(conn(ts=T0 + 60 * 2000 + 2 * WINDOW))
+    eng.apply(conn(ts=T0 + 60 * 2000 + 2 * W))
     assert len(eng._windows) <= 2
     assert eng._applied == {PROG, f"dest:{PROG}:203.0.113.9:443"}
 
 
-# --- the property ----------------------------------------------------------------------------------------------------
 
-VALUES = st.one_of(st.none(), st.booleans(), st.integers(-3, 3), st.text(max_size=6),
-                   st.lists(st.text(max_size=3), max_size=2),
-                   st.sampled_from(["local", "unsigned", "platform", "team", "unknown", "downloads", "volume",
-                                    "applications", "out", "in", "loopback", "new", "changed", "removed", EXE,
-                                    "/System/Volumes/Data/Applications/Example.app/Contents/MacOS/example",
-                                    "script:sha256:ab", "script:path:/tmp/x.py", "203.0.113.9:443"]))
-ATTRS = st.dictionaries(st.sampled_from(["cls", "location", "script", "script_location", "launchd_child", "path",
-                                         "remote", "direction", "change", "program", "x"]), VALUES, max_size=8)
-SUBJECTS = st.sampled_from(["program:code:aa", "program:code:bb", "program:exec:1.2.3", "program:", "script:x",
-                            ITEM, "startup:", "signin:a@192.0.2.1", "gatefile:config.json", "", "nocolon",
-                            "dest:program:code:aa:203.0.113.9:443"])
+
+def test_a_known_key_is_not_stored_a_second_time():
+    dest = f"dest:{PROG}:203.0.113.9:443"
+    eng = Engine(R, seen={PROG: 1, dest: 1})
+    eng.apply(conn())
+    assert eng._applied == set()
+
+
+def test_ordinary_subjects_are_swept():
+    eng = Engine(only("user_writable_start"))
+    for n in range(500):
+        eng.apply(start(f"program:code:{n:04x}", location="downloads", ts=T0 + 60 * n))
+    eng.apply(Event(T0 + 60 * 500 + 2 * WINDOW, "gate_file", "gatefile:config.toml", {"change": "changed"}))
+    assert list(eng._windows) == ["gatefile:config.toml"]
+
+
+def test_a_verdict_on_a_backward_ts_carries_the_events_own_ts():
+    eng = Engine(only("new_destination"))
+    eng.apply(start())
+    (v,) = eng.apply(conn(ts=T0 - 500)).verdicts
+    assert v.ts == T0 - 500
+
+
+# --- resolution 7: a missing or mistyped attribute adds evidence -----------------------------------------------------
+
+@pytest.mark.parametrize("value", ["absent", None, 1, 0, "no"])
+def test_a_missing_or_mistyped_launchd_child_still_joins(value):
+    eng = evidence.warmed(only("started_by_startup"), None, [item("new", ts=T0 - 10 * DAY)], [])
+    attrs = {"cls": "local", "location": "applications", "path": EXE}
+    if value != "absent":
+        attrs["launchd_child"] = value
+    assert subjects(eng.apply(Event(T0, "exec_start", PROG, attrs))) == [PROG]
+
+
+@pytest.mark.parametrize("attrs", [{"remote": "203.0.113.9:443"}, {"remote": "203.0.113.9:443", "direction": None},
+                                   {"remote": "203.0.113.9:443", "direction": "sideways"},
+                                   {"remote": "203.0.113.9:443", "direction": 1}])
+def test_a_missing_or_unknown_direction_is_outbound(attrs):
+    a = Engine(only("new_destination")).apply(Event(T0, "connection", PROG, attrs))
+    assert subjects(a) == [PROG] and (f"dest:{PROG}:203.0.113.9:443", "dest") in a.keys
+
+
+@pytest.mark.parametrize("attrs", [{}, {"change": None}, {"change": "odd"}, {"change": 3}])
+def test_an_unknown_change_counts_as_changed(attrs):
+    assert subjects(Engine(only("startup_changed")).apply(Event(T0, "startup_item", ITEM, attrs))) == [ITEM]
+    assert subjects(Engine(only("startup_new")).apply(Event(T0, "startup_item", ITEM, attrs))) == []
+
+
+def test_a_removed_item_gets_no_fact():
+    for fact in ("startup_changed", "startup_new"):
+        assert subjects(Engine(only(fact)).apply(item("removed"))) == []
+
+
+@pytest.mark.parametrize("remote", ["absent", None, 7, ["203.0.113.9:443"]])
+def test_a_connection_without_a_text_remote_counts_and_stores_no_key(remote):
+    attrs = {"direction": "out"}
+    if remote != "absent":
+        attrs["remote"] = remote
+    eng = Engine(only("new_destination"))
+    a = eng.apply(Event(T0, "connection", PROG, attrs))
+    assert subjects(a) == [PROG] and a.keys == ((PROG, "program"),) and eng._applied == {PROG}
+
+
+# --- the join in both orders -----------------------------------------------------------------------------------------
+
+def test_the_headline_acts_whichever_the_startup_item_or_the_launchd_start_comes_first():
+    item_first = [start(location="downloads"), conn(ts=T0 + 10), item("new", ts=T0 + 20),
+                  start(location="downloads", path=EXE, launchd_child=True, ts=T0 + 30)]
+    start_first = [start(location="downloads"), conn(ts=T0 + 10),
+                   start(location="downloads", path=EXE, launchd_child=True, ts=T0 + 20), item("new", ts=T0 + 30)]
+    for stream in (item_first, start_first):
+        eng = Engine(R)
+        got = [(v.ts, v.subject, v.verdict, v.score) for ev in stream for v in eng.apply(ev).verdicts]
+        assert got == [(T0 + 10, PROG, "would_alert", 80), (T0 + 30, PROG, "would_act", 110)]
+
+
+def test_a_launchd_start_seen_before_its_item_gets_the_fact_at_the_items_event():
+    eng = Engine(only("started_by_startup"))
+    assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
+    a = eng.apply(item("new", ts=T0 + 30))
+    assert [(v.ts, v.subject, v.verdict) for v in a.verdicts] == [(T0 + 30, PROG, "would_alert")]
+    assert a.keys == ((ITEM, "startup"),)
+
+
+def test_a_start_not_by_launchd_is_not_joined_later():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(start(path=EXE, launchd_child=False))
+    assert eng.apply(item("new", ts=T0 + 30)).verdicts == ()
+
+
+def test_a_removed_or_other_item_does_not_join_an_earlier_start():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(start(path=EXE, launchd_child=True))
+    assert eng.apply(item("removed", ts=T0 + 1)).verdicts == ()
+    assert eng.apply(item("new", program="/Applications/Other.app/Contents/MacOS/other", ts=T0 + 2)).verdicts == ()
+    assert subjects(eng.apply(item("changed", ts=T0 + 3))) == [PROG]
+
+
+def test_a_launchd_start_is_remembered_for_one_window_and_its_fact_dates_from_the_start():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(start(path=EXE, launchd_child=True))
+    assert eng.apply(item("new", ts=T0 + WINDOW)).verdicts == ()
+    rule_set = make_rules(started_by_startup=30, new_destination=30)
+    eng = Engine(rule_set)
+    eng.apply(start(path=EXE, launchd_child=True))
+    eng.apply(item("new", ts=T0 + WINDOW - 100))
+    assert subjects(eng.apply(conn(ts=T0 + WINDOW - 1))) == [PROG]
+    eng = Engine(rule_set)
+    eng.apply(start(path=EXE, launchd_child=True))
+    eng.apply(item("new", ts=T0 + WINDOW - 100))
+    assert eng.apply(conn(ts=T0 + WINDOW)).verdicts == ()                  # the fact left with the start's window
+
+
+def test_remembered_launchd_starts_are_swept():
+    eng = Engine(only("started_by_startup"))
+    for n in range(300):
+        eng.apply(start(f"program:code:{n:04x}", path=f"/Applications/A{n}.app/Contents/MacOS/a", launchd_child=True,
+                        ts=T0 + 60 * n))
+    eng.apply(Event(T0 + 60 * 300 + 2 * WINDOW, "gate_file", "gatefile:config.toml", {"change": "changed"}))
+    assert not eng._launchd
+
+
+# --- scripts join and reach every level ------------------------------------------------------------------------------
+
+def test_a_startup_script_joins_the_script_not_the_interpreter():
+    for order in ("item_first", "start_first"):
+        eng = Engine(only("started_by_startup"))
+        events = [item("new", program="/usr/bin/python3", script=SCRIPT_PATH, ts=T0),
+                  run_script(ts=T0 + 1, launchd_child=True, location="applications")]
+        if order == "start_first":
+            events.reverse()
+        got = [v.subject for ev in events for v in eng.apply(ev).verdicts]
+        assert got == [SCRIPT], order
+
+
+def test_an_interpreter_item_does_not_join_the_scripts_it_runs():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item("new", program="/usr/bin/python3"))
+    assert eng.apply(run_script(ts=T0 + 1, launchd_child=True, location="applications")).verdicts == ()
+
+
+def test_the_script_join_ignores_letter_case_and_the_data_volume_prefix():
+    eng = Engine(only("started_by_startup"))
+    spelled = "/System/Volumes/Data/users/someone/library/scripts/JOB.py"
+    eng.apply(item("new", program="/usr/bin/python3", script=spelled))
+    assert subjects(eng.apply(run_script(ts=T0 + 1, launchd_child=True, location="applications"))) == [SCRIPT]
+
+
+def test_without_a_script_path_the_kernel_path_joins_and_the_script_gets_the_fact():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item("new", program="/usr/bin/python3"))
+    ev = run_script(ts=T0 + 1, launchd_child=True, location="applications")
+    attrs = {k: v for k, v in ev.attrs.items() if k != "script_path"}
+    assert subjects(eng.apply(Event(ev.ts, ev.kind, ev.subject, attrs))) == [SCRIPT]
+
+
+def test_an_item_with_a_relative_script_does_not_join():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item("new", program="/usr/bin/python3", script="job.py"))
+    assert eng.apply(run_script(ts=T0 + 1, launchd_child=True, location="applications", script_path="job.py")) \
+        .verdicts == ()
+    assert eng.apply(Event(T0 + 2, "exec_start", PY, {"cls": "platform", "location": "system",
+                                                      "path": "/usr/bin/python3", "launchd_child": True})) \
+        .verdicts == ()
+
+
+def test_a_script_reaches_would_alert_and_would_act():
+    eng = Engine(R)
+    assert eng.apply(run_script()).verdicts == ()                                         # 20 + 30
+    assert verdicts(eng.apply(conn(SCRIPT, ts=T0 + 10))) == [(SCRIPT, "would_alert", 80)]
+    eng.apply(run_script(ts=T0 + 20, launchd_child=True))
+    (v,) = eng.apply(item("new", program="/usr/bin/python3", script=SCRIPT_PATH, ts=T0 + 30)).verdicts
+    assert (v.subject, v.verdict, v.score) == (SCRIPT, "would_act", 110)
+    assert v.facts == ("new_code", "new_destination", "started_by_startup", "user_writable_start")
+
+
+def test_a_script_connection_touches_the_script_and_its_destination():
+    a = Engine(R).apply(conn(SCRIPT))
+    assert a.keys == ((SCRIPT, "script"), (f"dest:{SCRIPT}:203.0.113.9:443", "dest"))
+
+
+# --- the cell's own execution ----------------------------------------------------------------------------------------
+
+def test_the_cells_own_execution_gets_no_fact_but_returns_its_keys():
+    eng = Engine(make_rules(alert_at=1, act_at=1000, **dict(R.weights)))
+    eng.apply(item("new", program=EXE))
+    a = eng.apply(start(location="downloads", path=EXE, launchd_child=True, script=SCRIPT, ts=T0 + 1,
+                        script_location="downloads", **{"self": True}))
+    assert a.verdicts == () and a.keys == ((PROG, "program"), (SCRIPT, "script"))
+    assert eng.apply(item("changed", program=EXE, ts=T0 + 2)).verdicts == ()               # not remembered either
+
+
+@pytest.mark.parametrize("value", [False, None, 1, "yes"])
+def test_only_a_true_self_exempts(value):
+    eng = Engine(make_rules(alert_at=1, act_at=1000, **dict(R.weights)))
+    assert subjects(eng.apply(start(location="downloads", **{"self": value}))) == [PROG]
+
+
+# --- an item that cannot be read -------------------------------------------------------------------------------------
+
+def test_an_unreadable_item_keeps_its_earlier_program():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item("new"))
+    eng.apply(item("changed", program=None, readable=False, ts=T0 + 1))
+    assert subjects(eng.apply(start(path=EXE, launchd_child=True, ts=T0 + 2))) == [PROG]
+
+
+def test_an_unreadable_item_still_counts_as_changed():
+    assert subjects(Engine(only("startup_changed")).apply(item("changed", program=None, readable=False))) == [ITEM]
+
+
+def test_a_readable_item_without_a_program_drops_the_join():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item("new"))
+    eng.apply(item("changed", program=None, readable=True, ts=T0 + 1))
+    assert eng.apply(start(path=EXE, launchd_child=True, ts=T0 + 2)).verdicts == ()
+
+
+# --- the shipped values ----------------------------------------------------------------------------------------------
+
+def test_two_everyday_facts_do_not_alert_under_the_shipped_values():
+    eng = Engine(R, seen={PROG: 1})
+    eng.apply(start(location="user_writable"))
+    assert eng.apply(conn(ts=T0 + 1)).verdicts == ()                                       # 30 + 30
+    eng = evidence.warmed(R, {PROG: 1}, [item("new", ts=T0 - 10 * DAY)], [])
+    eng.apply(start(location="applications", path=EXE, launchd_child=True))
+    assert eng.apply(conn(ts=T0 + 1)).verdicts == ()                                       # 30 + 30
+
+
+def test_a_daily_job_is_refreshed_before_it_expires():
+    eng = Engine(R)
+    got = []
+    for day in range(10):
+        got += eng.apply(Event(T0 + day * DAY, "gate_file", "gatefile:config.toml", {"change": "changed"})).verdicts
+    assert [v.verdict for v in got] == ["would_alert"]
+
+
+# --- warming ---------------------------------------------------------------------------------------------------------
+
+def test_warmed_drops_the_warm_up_verdicts_and_keeps_the_evidence():
+    eng = evidence.warmed(R, None, [], [start(location="downloads", ts=T0 - 100)])
+    assert verdicts(eng.apply(conn(ts=T0))) == [(PROG, "would_alert", 80)]
+    eng = evidence.warmed(R, None, [], [start(location="downloads", ts=T0 - 100), conn(ts=T0 - 50)])
+    assert eng.apply(conn(remote="198.51.100.4:443", ts=T0)).verdicts == ()               # already reported
+
+
+def test_warmed_applies_old_startup_events_before_the_window():
+    old = [item("new", ts=T0 - 10 * DAY), item("changed", program="/Applications/Other.app/Contents/MacOS/other",
+                                                ts=T0 - 9 * DAY)]
+    eng = evidence.warmed(only("started_by_startup"), None, old, [])
+    assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
+    assert subjects(eng.apply(start("program:code:bb", path="/Applications/Other.app/Contents/MacOS/other",
+                                    launchd_child=True))) == ["program:code:bb"]
+
+
+# --- the property: the engine equals a naive reference ---------------------------------------------------------------
+
+LOUD = ("downloads", "temporary", "user_writable", "volume", "unknown")
+FIT = {"exec_start": ("program",), "connection": ("program", "script"), "startup_item": ("startup",),
+       "signin": ("signin",), "gate_file": ("gatefile",)}
+
+
+def _fits(subject, kinds):
+    if not isinstance(subject, str):
+        return None
+    head, _, rest = subject.partition(":")
+    return head if head in kinds and rest else None
+
+
+def _one(key):
+    return key.startswith("program:exec:") or key.startswith("dest:program:exec:")
+
+
+class Reference:
+    """Keeps every fact and every launchd start forever and evaluates every subject at every event."""
+
+    def __init__(self, rule_set, seen=None):
+        self.r = rule_set
+        self.seen = set(seen or ())
+        self.items = {}                 # startup subject -> join key
+        self.history = []               # (subject, fact, time)
+        self.starts = []                # (join key, subject, time)
+        self.reported = {}
+        self.clock = 0
+        self.last = None
+
+    def live(self, subject):
+        latest = {}
+        for s, f, t in self.history:
+            if s == subject:
+                latest[f] = max(latest.get(f, t), t)
+        return {f for f, t in latest.items() if self.clock - t < self.r.window}
+
+    def level(self, subject):
+        value = score(frozenset(self.live(subject)), self.r)
+        return 2 if value >= self.r.act_at else 1 if value >= self.r.alert_at else 0
+
+    def apply(self, ev):
+        a = ev.attrs
+        head = _fits(ev.subject, FIT.get(ev.kind, ()))
+        if head is None:
+            return [], ()
+        self.clock = 0 if self.last is None else self.clock + max(0, ev.ts - self.last)
+        self.last = ev.ts
+        for s in list(self.reported):
+            self.reported[s] = min(self.reported[s], self.level(s))
+        facts, keys = [], []
+
+        def new(key):
+            return _one(key) or key not in self.seen
+
+        def touch(key, kind):
+            if not _one(key):
+                self.seen.add(key)
+                keys.append((key, kind))
+
+        subject, now = ev.subject, self.clock
+        if ev.kind == "exec_start":
+            cls = a.get("cls") if a.get("cls") in CLASSES else "unknown"
+            loc = a.get("location") if a.get("location") in LOCATIONS else "unknown"
+            script = a.get("script") if _fits(a.get("script"), ("script",)) else None
+            exempt = a.get("self") is True
+            if not exempt:
+                if new(subject) and cls in ("platform", "team"):
+                    facts.append((subject, "new_identity", now))
+                if new(subject) and cls in ("local", "unsigned", "unknown"):
+                    facts.append((subject, "new_code", now))
+                if cls in ("local", "unsigned", "unknown") and loc in LOUD:
+                    facts.append((subject, "user_writable_start", now))
+            touch(subject, "program")
+            if script:
+                sloc = a.get("script_location") if a.get("script_location") in LOCATIONS else "unknown"
+                if not exempt and new(script):
+                    facts.append((script, "new_code", now))
+                if not exempt and sloc in LOUD:
+                    facts.append((script, "user_writable_start", now))
+                touch(script, "script")
+            text = a.get("script_path") if isinstance(a.get("script_path"), str) and a.get("script_path") \
+                else a.get("path")
+            if not exempt and a.get("launchd_child") is not False and isinstance(text, str) and text:
+                key, target = join_key(text), script or subject
+                if key in self.items.values():
+                    facts.append((target, "started_by_startup", now))
+                self.starts.append((key, target, now))
+        elif ev.kind == "connection":
+            touch(subject, head)
+            if a.get("direction") not in ("in", "loopback"):
+                if isinstance(a.get("remote"), str):
+                    dest = f"dest:{subject}:{a.get('remote')}"
+                    if new(dest):
+                        facts.append((subject, "new_destination", now))
+                    touch(dest, "dest")
+                else:
+                    facts.append((subject, "new_destination", now))
+        elif ev.kind == "startup_item":
+            if a.get("change") == "removed":
+                self.items.pop(subject, None)
+            else:
+                facts.append((subject, "startup_new" if a.get("change") == "new" else "startup_changed", now))
+                text = a.get("script") if isinstance(a.get("script"), str) and a.get("script") else a.get("program")
+                if a.get("readable") is False:
+                    pass
+                elif isinstance(text, str) and text.startswith("/"):
+                    self.items[subject] = join_key(text)
+                elif a.get("readable") is True:
+                    self.items.pop(subject, None)
+                if subject in self.items:
+                    for key, target, t in self.starts:
+                        if key == self.items[subject] and now - t < self.r.window:
+                            facts.append((target, "started_by_startup", t))
+            touch(subject, "startup")
+        elif ev.kind == "signin":
+            if new(subject):
+                facts.append((subject, "new_signin_source", now))
+            touch(subject, "signin")
+        else:
+            facts.append((subject, "gate_file_changed", now))
+            touch(subject, "gatefile")
+        self.history += facts
+        out = []
+        for target in dict.fromkeys(s for s, _, _ in facts):
+            lvl = self.level(target)
+            if lvl > self.reported.get(target, 0):
+                live = frozenset(self.live(target))
+                out.append(Verdict(ev.ts, target, score(live, self.r), ("would_alert", "would_act")[lvl - 1],
+                                   tuple(sorted(live))))
+                self.reported[target] = lvl
+        return sorted(out, key=repr), tuple(keys)
+
+
+PROGS = ["program:code:aa", "program:code:bb", "program:team:T1:com.example.app", PY, "program:exec:1.2.3"]
+SCRIPTS = [None, SCRIPT, "script:path:/tmp/x.sh", 7]
+PATHS = [None, EXE, "/usr/bin/python3", "/System/Volumes/Data/applications/example.app/Contents/MacOS/EXAMPLE",
+         "/Users/someone/Downloads/tool", 5]
+SCRIPT_PATHS = [None, None, SCRIPT_PATH, "/tmp/x.sh", "relative.sh"]
+ITEMS = [ITEM, "startup:/Library/LaunchDaemons/local.second.plist"]
+REMOTES = ["203.0.113.9:443", "198.51.100.4:443", "[2001:db8::1]:443", None]
+STEPS = st.sampled_from([0, 0, 1, 30, 3599, 3600, WINDOW // 2, WINDOW - 1, WINDOW, WINDOW + 1, W - 1, W, 2 * W])
+BACK = st.sampled_from([-1, -60, -WINDOW // 2, -WINDOW, -3 * WINDOW])
+
+
+def maybe(values):
+    return st.sampled_from(values + ["absent"])
 
 
 @st.composite
-def events(draw):
-    ts = draw(st.integers(T0 - WINDOW, T0 + 4 * WINDOW))
-    kind = draw(st.sampled_from(EVENT_KINDS))
-    return Event(ts, kind, draw(SUBJECTS), draw(ATTRS))
+def fitting_event(draw, ts):
+    kind = draw(st.sampled_from(["exec_start", "exec_start", "exec_start", "connection", "connection",
+                                 "startup_item", "startup_item", "signin", "gate_file", "exec_end", "gap"]))
+    pick = {}
+    if kind == "exec_start":
+        subject = draw(st.sampled_from(PROGS))
+        pick = {"cls": maybe(list(CLASSES) + [None]), "location": maybe(list(LOCATIONS) + [None]),
+                "path": maybe(PATHS), "launchd_child": maybe([True, True, False, None]), "script": maybe(SCRIPTS),
+                "script_path": maybe(SCRIPT_PATHS), "script_location": maybe(list(LOCATIONS) + [None]),
+                "self": maybe([False, False, False, True, 1])}
+    elif kind == "connection":
+        subject = draw(st.sampled_from(PROGS + [SCRIPT]))
+        pick = {"remote": maybe(REMOTES), "direction": maybe(["out", "out", "in", "loopback", None])}
+    elif kind == "startup_item":
+        subject = draw(st.sampled_from(ITEMS))
+        pick = {"change": maybe(["new", "changed", "removed", None]), "program": maybe(PATHS + ["relative"]),
+                "script": maybe([None, None, SCRIPT_PATH, "relative.py"]), "readable": maybe([True, True, False, None])}
+    elif kind == "signin":
+        subject = draw(st.sampled_from(["signin:someone@192.0.2.7", "signin:someone@local"]))
+    elif kind == "gate_file":
+        subject = draw(st.sampled_from(["gatefile:config.toml", "gatefile:package"]))
+    else:
+        subject = draw(st.sampled_from(PROGS + ["organ:observer"]))
+    attrs = {}
+    for name, strategy in pick.items():
+        value = draw(strategy)
+        if value != "absent":
+            attrs[name] = value
+    return Event(ts, kind, subject, attrs)
 
 
-@settings(max_examples=300)
-@given(st.lists(events(), max_size=40), st.sampled_from([R, make_rules(alert_at=1, act_at=40, **dict(R.weights))]))
-def test_engine_never_raises_and_scores_are_sums(evs, rule_set):
-    eng = Engine(rule_set, seen={"program:code:bb": 1}, programs={evidence.join_key(EXE): ITEM})
-    for ev in evs:                                       # unsorted on purpose: the clock may run backward
+@st.composite
+def streams(draw, backward=True, max_size=40):
+    ts, out = T0, []
+    for _ in range(draw(st.integers(0, max_size))):
+        ts += draw(BACK) if backward and draw(st.integers(0, 9)) == 0 else draw(STEPS)
+        out.append(draw(fitting_event(ts)))
+    return out
+
+
+RULE_SETS = [R, FIRST, make_rules(alert_at=1, act_at=40, **dict(R.weights)),
+             make_rules(alert_at=30, act_at=60, window=3600, **dict(R.weights))]
+
+
+@settings(max_examples=300, deadline=None)
+@given(streams(), st.sampled_from(RULE_SETS), st.sampled_from([None, {PROG: 1, SCRIPT: 1, ITEM: 1}]))
+def test_engine_equals_a_naive_reference(stream, rule_set, seen):
+    eng, ref = Engine(rule_set, seen), Reference(rule_set, seen)
+    for ev in stream:
         applied = eng.apply(ev)
-        assert isinstance(applied, Applied)
-        for v in applied.verdicts:
-            assert v.score == score(frozenset(v.facts), rule_set) >= rule_set.alert_at
-            assert v.verdict == ("would_act" if v.score >= rule_set.act_at else "would_alert")
-            assert list(v.facts) == sorted(set(v.facts)) and v.ts == ev.ts
-        assert len({v.subject for v in applied.verdicts}) == len(applied.verdicts)
-        for key, kind in applied.keys:
-            assert kind in ("program", "script", "startup", "signin", "gatefile", "dest")
-            assert not key.startswith("program:exec:") and not key.startswith("dest:program:exec:")
-            assert kind == "dest" or key.split(":", 1)[0] == kind
+        expected_verdicts, expected_keys = ref.apply(ev)
+        assert sorted(applied.verdicts, key=repr) == expected_verdicts, ev
+        assert applied.keys == expected_keys, ev
+
+
+@settings(max_examples=200, deadline=None)
+@given(streams(backward=False, max_size=60), st.sampled_from(RULE_SETS), st.data())
+def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
+    """Warmed with the last window (and the older startup events and keys), then fed the rest: the same verdicts."""
+    if not stream:
+        return
+    k = data.draw(st.integers(0, len(stream) - 1))
+    cut = stream[k].ts - rule_set.window
+    one = Engine(rule_set)
+    applied = [one.apply(ev) for ev in stream]
+    old = [i for i in range(k) if stream[i].ts <= cut]
+    seen = {key: stream[i].ts for i in old for key, _ in applied[i].keys}
+    warm = evidence.warmed(rule_set, seen, [stream[i] for i in old if stream[i].kind == "startup_item"],
+                           [stream[i] for i in range(k) if stream[i].ts > cut])
+    for ev, expected in zip(stream[k:], applied[k:]):
+        assert warm.apply(ev) == expected, ev
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.builds(Event, st.integers(T0 - W, T0 + 4 * W), st.sampled_from(sorted(FIT) + ["gap"]),
+                          st.sampled_from(PROGS + ITEMS + [SCRIPT, "", "nocolon", "program:", "signin:a@b"]),
+                          st.dictionaries(st.sampled_from(["cls", "location", "script", "script_location",
+                                                           "launchd_child", "path", "script_path", "self", "remote",
+                                                           "direction", "change", "program", "readable", "x"]),
+                                          st.one_of(st.none(), st.booleans(), st.integers(-3, 3), st.text(max_size=6),
+                                                    st.lists(st.text(max_size=3), max_size=2)), max_size=8)),
+                max_size=40))
+def test_engine_never_raises_on_odd_attributes(evs):
+    eng = Engine(R)
+    for ev in evs:
+        for v in eng.apply(ev).verdicts:
+            assert v.score == score(frozenset(v.facts), R) >= R.alert_at
+
+
+def test_known_keys_are_still_returned():
+    dest = f"dest:{PROG}:203.0.113.9:443"
+    eng = Engine(R, seen={PROG: 1, SCRIPT: 1, dest: 1})
+    a = eng.apply(start(script=SCRIPT, script_location="applications"))
+    b = eng.apply(conn())
+    assert a.keys == ((PROG, "program"), (SCRIPT, "script")) and b.keys == ((PROG, "program"), (dest, "dest"))

@@ -3,14 +3,16 @@
 The engine is pure. Its only clock is the events' own `ts`; it reads no file and no system clock, so the observer
 and a replay of the record (`gate sense eval`) give the same verdicts for the same events. Facts of one subject are
 a set: two weak observations of the same program add up, and the same fact seen twice counts once.
+
+The engine's time moves by the forward steps between applied events. An event stamped earlier moves nothing and
+expires nothing; one stamped ahead moves time once, and time goes on from the next event's own step.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from . import WINDOW
 from .model import CLASSES, LOCATIONS, Event
 from .rules import Rules
 from .safety import join_key
@@ -19,10 +21,10 @@ VERDICTS = ("would_alert", "would_act")
 SWEEP_EVERY = 3600
 EXEC_PREFIX = "program:exec:"
 QUIET_CLASSES = ("platform", "team")
-NEW_CODE_CLASSES = ("local", "unsigned")
+NEW_CODE_CLASSES = ("local", "unsigned", "unknown")
 LOUD_LOCATIONS = ("downloads", "temporary", "user_writable", "volume", "unknown")
-SUBJECT_KIND = {"exec_start": "program", "connection": "program", "startup_item": "startup", "signin": "signin",
-                "gate_file": "gatefile"}
+SUBJECT_KINDS = {"exec_start": ("program",), "connection": ("program", "script"), "startup_item": ("startup",),
+                 "signin": ("signin",), "gate_file": ("gatefile",)}
 
 
 @dataclass(frozen=True)
@@ -48,11 +50,12 @@ def score(facts: frozenset[str], rules: Rules) -> int:
     return sum(rules.weights.get(fact, 0) for fact in facts)
 
 
-def _subject_ok(subject: object, kind: str) -> bool:
+def _subject_kind(subject: object, kinds: tuple[str, ...]) -> str | None:
+    """The subject's kind (the text before its first colon) when it is one of `kinds` and names something."""
     if not isinstance(subject, str):
-        return False
+        return None
     prefix, sep, rest = subject.partition(":")
-    return bool(sep) and prefix == kind and bool(rest)
+    return prefix if sep and rest and prefix in kinds else None
 
 
 def _choice(value: object, allowed: tuple[str, ...]) -> str:
@@ -60,38 +63,47 @@ def _choice(value: object, allowed: tuple[str, ...]) -> str:
     return value if isinstance(value, str) and value in allowed else "unknown"
 
 
-class Engine:
-    """Turns events, in time order, into facts on subjects and verdicts when a subject's level rises."""
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
 
-    def __init__(self, rules: Rules, seen: Mapping[str, int] | None = None,
-                 programs: Mapping[str, str] | None = None) -> None:
+
+def _one_execution(key: str) -> bool:
+    return key.startswith(EXEC_PREFIX) or key.startswith("dest:" + EXEC_PREFIX)
+
+
+class Engine:
+    """Turns events, in the order they are stored, into facts on subjects and verdicts when a level rises.
+
+    It starts with nothing but the keys already seen. The startup map and the windows are built from applied
+    events only: `warmed` builds an engine that has applied the older startup events and the last window.
+    """
+
+    def __init__(self, rules: Rules, seen: Mapping[str, int] | None = None) -> None:
         self._rules = rules
         self._known = frozenset(seen or ())
-        self._applied: set[str] = set()
+        self._applied: set[str] = set()                    # keys first touched by this engine
         self._windows: dict[str, dict[str, int]] = {}      # subject -> fact -> time it (last) joined
-        self._levels: dict[str, int] = {}                  # subject -> level last reported (1 alert, 2 act)
-        self._item_program: dict[str, str] = {}            # startup subject -> join key of its program
+        self._item_program: dict[str, str] = {}            # startup subject -> join key of what it starts
         self._program_items: dict[str, set[str]] = {}      # join key -> startup subjects
-        self._now: int | None = None
+        self._launchd: dict[str, dict[str, int]] = {}      # join key -> subject -> time launchd last started it
+        self._now = 0
+        self._last: int | None = None
         self._swept: int | None = None
-        for key, item in (programs or {}).items():
-            if isinstance(key, str) and isinstance(item, str):
-                self._join(item, join_key(key))
 
     # --- newness -------------------------------------------------------------------------------------------------
 
     def _is_new(self, key: str) -> bool:
-        return key.startswith(EXEC_PREFIX) or key.startswith("dest:" + EXEC_PREFIX) or (
-            key not in self._known and key not in self._applied)
+        return _one_execution(key) or (key not in self._known and key not in self._applied)
 
     def _touch(self, keys: list[tuple[str, str]], key: str, kind: str) -> None:
-        if key.startswith(EXEC_PREFIX) or key.startswith("dest:" + EXEC_PREFIX):
+        if _one_execution(key):
             return                                         # one execution: never seen again, never remembered
-        self._applied.add(key)
+        if key not in self._known:
+            self._applied.add(key)
         if (key, kind) not in keys:
             keys.append((key, kind))
 
-    # --- the startup-program map ---------------------------------------------------------------------------------
+    # --- the startup map -----------------------------------------------------------------------------------------
 
     def _unjoin(self, item: str) -> None:
         old = self._item_program.pop(item, None)
@@ -109,9 +121,12 @@ class Engine:
 
     # --- the window ----------------------------------------------------------------------------------------------
 
+    def _fresh(self, joined: int) -> bool:
+        return self._now - joined < self._rules.window
+
     def _live(self, subject: str) -> dict[str, int]:
         window = self._windows.get(subject, {})
-        for fact in [f for f, joined in window.items() if self._now - joined >= WINDOW]:
+        for fact in [f for f, joined in window.items() if not self._fresh(joined)]:
             del window[fact]
         return window
 
@@ -125,67 +140,77 @@ class Engine:
         for subject in list(self._windows):
             if not self._live(subject):
                 del self._windows[subject]
-                self._levels.pop(subject, None)
+        for key in list(self._launchd):
+            starts = {s: t for s, t in self._launchd[key].items() if self._fresh(t)}
+            if starts:
+                self._launchd[key] = starts
+            else:
+                del self._launchd[key]
 
     # --- facts ---------------------------------------------------------------------------------------------------
 
-    def _facts(self, kind: str, subject: str, attrs: Mapping[str, object],
-               keys: list[tuple[str, str]]) -> list[tuple[str, str]]:
-        """The `(subject, fact)` pairs the event gives, in the order of the facts table."""
-        facts: list[tuple[str, str]] = []
+    def _exec_start(self, subject: str, attrs: Mapping[str, object], facts: list, keys: list) -> None:
+        exempt = attrs.get("self") is True                 # the cell's own execution: keys, never facts
+        cls = _choice(attrs.get("cls"), CLASSES)
+        location = _choice(attrs.get("location"), LOCATIONS)
         new = self._is_new(subject)
-        if kind == "exec_start":
-            cls = _choice(attrs.get("cls"), CLASSES)
-            location = _choice(attrs.get("location"), LOCATIONS)
+        if not exempt:
             if new and cls in QUIET_CLASSES:
-                facts.append((subject, "new_identity"))
+                facts.append((subject, "new_identity", self._now))
             if new and cls in NEW_CODE_CLASSES:
-                facts.append((subject, "new_code"))
-            if cls in NEW_CODE_CLASSES + ("unknown",) and location in LOUD_LOCATIONS:
-                facts.append((subject, "user_writable_start"))
-            self._touch(keys, subject, "program")
-            script = attrs.get("script")
-            if _subject_ok(script, "script"):
-                if self._is_new(script):
-                    facts.append((script, "new_code"))
-                if _choice(attrs.get("script_location"), LOCATIONS) in LOUD_LOCATIONS:
-                    facts.append((script, "user_writable_start"))
-                self._touch(keys, script, "script")
-            path = attrs.get("path")
-            if attrs.get("launchd_child") is not False and isinstance(path, str) and path \
-                    and join_key(path) in self._program_items:
-                facts.append((subject, "started_by_startup"))
-        elif kind == "connection":
-            self._touch(keys, subject, "program")
-            if attrs.get("direction") not in ("in", "loopback"):
-                remote = attrs.get("remote")
-                if isinstance(remote, str):
-                    dest = f"dest:{subject}:{remote}"
-                    if self._is_new(dest):
-                        facts.append((subject, "new_destination"))
-                    self._touch(keys, dest, "dest")
-                else:                                      # no address to remember: counted, not remembered
-                    facts.append((subject, "new_destination"))
-        elif kind == "startup_item":
-            change = attrs.get("change")
-            if change == "removed":
+                facts.append((subject, "new_code", self._now))
+            if cls in NEW_CODE_CLASSES and location in LOUD_LOCATIONS:
+                facts.append((subject, "user_writable_start", self._now))
+        self._touch(keys, subject, "program")
+        script = attrs.get("script")
+        script = script if _subject_kind(script, ("script",)) else None
+        if script is not None:
+            if not exempt and self._is_new(script):
+                facts.append((script, "new_code", self._now))
+            if not exempt and _choice(attrs.get("script_location"), LOCATIONS) in LOUD_LOCATIONS:
+                facts.append((script, "user_writable_start", self._now))
+            self._touch(keys, script, "script")
+        text = _text(attrs.get("script_path")) or _text(attrs.get("path"))
+        if not exempt and attrs.get("launchd_child") is not False and text is not None:
+            key, target = join_key(text), script or subject
+            if key in self._program_items:
+                facts.append((target, "started_by_startup", self._now))
+            # The startup organ polls slower than the executions organ: its item may come later.
+            self._launchd.setdefault(key, {})[target] = self._now
+
+    def _connection(self, subject: str, kind: str, attrs: Mapping[str, object], facts: list, keys: list) -> None:
+        self._touch(keys, subject, kind)
+        if attrs.get("direction") in ("in", "loopback"):
+            return
+        remote = attrs.get("remote")
+        if isinstance(remote, str):
+            dest = f"dest:{subject}:{remote}"
+            if self._is_new(dest):
+                facts.append((subject, "new_destination", self._now))
+            self._touch(keys, dest, "dest")
+        else:                                              # no address to remember: counted, not remembered
+            facts.append((subject, "new_destination", self._now))
+
+    def _startup_item(self, subject: str, attrs: Mapping[str, object], facts: list, keys: list) -> None:
+        change = attrs.get("change")
+        if change == "removed":
+            self._unjoin(subject)
+        else:
+            facts.append((subject, "startup_new" if change == "new" else "startup_changed", self._now))
+            text = _text(attrs.get("script")) or attrs.get("program")
+            readable = attrs.get("readable")
+            if readable is False:
+                pass                                       # unreadable now, still the item it was
+            elif isinstance(text, str) and text.startswith("/"):
+                self._join(subject, join_key(text))
+            elif readable is True:
                 self._unjoin(subject)
-            else:
-                facts.append((subject, "startup_new" if change == "new" else "startup_changed"))
-                program = attrs.get("program")
-                if isinstance(program, str) and program.startswith("/"):
-                    self._join(subject, join_key(program))
-                else:
-                    self._unjoin(subject)
-            self._touch(keys, subject, "startup")
-        elif kind == "signin":
-            if new:
-                facts.append((subject, "new_signin_source"))
-            self._touch(keys, subject, "signin")
-        elif kind == "gate_file":
-            facts.append((subject, "gate_file_changed"))
-            self._touch(keys, subject, "gatefile")
-        return facts
+            key = self._item_program.get(subject)
+            if key is not None:
+                for started, when in self._launchd.get(key, {}).items():
+                    if self._fresh(when):                  # the fact dates from the start, not from the item
+                        facts.append((started, "started_by_startup", when))
+        self._touch(keys, subject, "startup")
 
     # --- applying ------------------------------------------------------------------------------------------------
 
@@ -196,30 +221,53 @@ class Engine:
         attrs = getattr(event, "attrs", None)
         if not isinstance(ts, int) or isinstance(ts, bool) or not isinstance(attrs, Mapping):
             return NOTHING
-        expected = SUBJECT_KIND.get(kind) if isinstance(kind, str) else None
-        if expected is None or not _subject_ok(subject, expected):
+        kinds = SUBJECT_KINDS.get(kind) if isinstance(kind, str) else None
+        subject_kind = _subject_kind(subject, kinds) if kinds else None
+        if subject_kind is None:
             return NOTHING
-        # The window's clock never runs backward: an earlier ts expires nothing and shortens no window.
-        self._now = ts if self._now is None else max(self._now, ts)
+        if self._last is not None:
+            self._now += max(0, ts - self._last)
+        self._last = ts
+        facts: list[tuple[str, str, int]] = []
         keys: list[tuple[str, str]] = []
-        facts = self._facts(kind, subject, attrs, keys)
+        if kind == "exec_start":
+            self._exec_start(subject, attrs, facts, keys)
+        elif kind == "connection":
+            self._connection(subject, subject_kind, attrs, facts, keys)
+        elif kind == "startup_item":
+            self._startup_item(subject, attrs, facts, keys)
+        elif kind == "signin":
+            if self._is_new(subject):
+                facts.append((subject, "new_signin_source", self._now))
+            self._touch(keys, subject, "signin")
+        else:
+            facts.append((subject, "gate_file_changed", self._now))
+            self._touch(keys, subject, "gatefile")
         verdicts: list[Verdict] = []
-        for target in dict.fromkeys(s for s, _ in facts):
+        for target in dict.fromkeys(s for s, _, _ in facts):
             window = self._live(target)
-            reported = min(self._levels.get(target, 0), self._level(score(frozenset(window), self._rules)))
-            for s, fact in facts:
+            # Between two events a score can only fall, so the level last reported, lowered to what is left,
+            # is the level of what is left.
+            reported = self._level(score(frozenset(window), self._rules))
+            for s, fact, joined in facts:
                 if s == target:
-                    window[fact] = self._now
+                    window[fact] = max(window.get(fact, joined), joined)
             self._windows[target] = window
             current = frozenset(window)
             value = score(current, self._rules)
             level = self._level(value)
             if level > reported:
                 verdicts.append(Verdict(ts, target, value, VERDICTS[level - 1], tuple(sorted(current))))
-                reported = level
-            if reported:
-                self._levels[target] = reported
-            else:
-                self._levels.pop(target, None)
         self._sweep()
         return Applied(tuple(verdicts), tuple(keys))
+
+
+def warmed(rules: Rules, seen: Mapping[str, int] | None, old_startup_events: Iterable[Event],
+           window_events: Iterable[Event]) -> Engine:
+    """An engine that has applied the older startup events, then the last window's events, with their verdicts
+    dropped. The observer and replay both start from here, so replay equals live. No file is read."""
+    engine = Engine(rules, seen)
+    for events in (old_startup_events, window_events):
+        for event in events:
+            engine.apply(event)
+    return engine
