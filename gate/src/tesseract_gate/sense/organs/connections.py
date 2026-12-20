@@ -25,6 +25,7 @@ LSOF_TIMEOUT = 5
 ORGAN = "organ:connections"
 MAX_NEW = 50                # new connection events for one pid in one poll
 MAX_MEMORY = 20_000         # remembered connections; the oldest are dropped first
+MAX_WAITING = 20_000        # connections left out by the cap, waiting to go first; beyond this only counted
 
 _KNOWN_TAGS = frozenset("pcftPnT")
 _NOT_CONNECTED = ("LISTEN", "CLOSED")
@@ -84,6 +85,8 @@ def _socket(pid: int, proto: str, name: str, state: str | None) -> Socket | None
     if found["lp"] != "*" and local_port is None:
         return False
     if found["rh"] is None:
+        if proto == "TCP" and state is None:
+            return False                # no state: neither a listener nor a connection can be told
         if proto == "TCP" and state == "LISTEN" and local_port is not None:
             return Socket(pid, proto, local_port, None, True, local_addr)
         return None
@@ -195,25 +198,44 @@ def _identity(sock: Socket) -> tuple:
     return (sock.pid, sock.proto, sock.local_addr, sock.local_port, sock.remote)
 
 
+def _storable(subject: object) -> str | None:
+    """The subject when an event can carry it, else None."""
+    if not isinstance(subject, str):
+        return None
+    try:
+        subject.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return subject
+
+
 class ConnectionOrgan:
     """Reports each connection of a program once while its pid stays in the listing.
 
     Outbound connections are remembered by remote address and port; inbound ones by the peer's address alone, so a
     peer's changing ports give one event. Loopback is neither reported nor remembered. A connection once seen inbound
-    stays inbound while it lasts. At most `MAX_NEW` events per pid and poll, then one `more` event; the rest come at
-    later polls. The memory holds at most `MAX_MEMORY` entries; a dropped one may be reported again, never hidden.
+    stays inbound while it lasts.
+
+    At most `MAX_NEW` connection events per pid and poll, then one `more` event that counts the rest and says whether
+    an outbound one was among them. The order is not the program's to choose: connections left out earlier go
+    first, then outbound before inbound. A connection that is still there is reported within a few polls, unless
+    one process keeps more than `MAX_WAITING` connections waiting; beyond that they are only counted. The memory
+    holds at most `MAX_MEMORY` entries, oldest dropped first, so a long-lived connection may be reported again.
+    A listing that failed, or that held a line that could not be read, forgets nothing.
     """
 
     def __init__(self, subject_of: Callable[[int], str | None]) -> None:
         self._subject_of = subject_of
         self._memory: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
+        self._waiting: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
         self._inbound: set[tuple] = set()
 
-    def _subject(self, pid: int) -> str | None:
+    def _subject(self, pid: int) -> tuple[str | None, bool]:
+        """(subject or None, whether the lookup raised)."""
         try:
-            return self._subject_of(pid)
+            return _storable(self._subject_of(pid)), False
         except Exception:               # a fault elsewhere: this pid is unknown at this poll
-            return None
+            return None, True
 
     def poll(self, now: int) -> list[Event]:
         code, out = safety.run_tool("lsof", list(LSOF_ARGS), env=LSOF_ENV, timeout=LSOF_TIMEOUT)
@@ -221,22 +243,23 @@ class ConnectionOrgan:
             why = "lsof gave no answer" if code < 0 else f"lsof exited with status {code}"
             return [Event(now, "organ_failure", ORGAN, {"why": why})]
         listing = read_lsof(out.decode("utf-8", "backslashreplace"))
-        listeners: dict[int, set[tuple[str, str | None, int]]] = {}
+        complete = listing.unreadable == 0
+        built: dict[int, set[tuple[str, str | None, int]]] = {}
         for sock in listing.sockets:
             if sock.listening and sock.local_port is not None:
-                listeners.setdefault(sock.pid, set()).add((sock.proto, sock.local_addr, sock.local_port))
+                built.setdefault(sock.pid, set()).add((sock.proto, sock.local_addr, sock.local_port))
+        listeners = {pid: frozenset(found) for pid, found in built.items()}
+        none: frozenset[tuple[str, str | None, int]] = frozenset()
 
-        events: list[Event] = []
-        new_keys: list[tuple[int, str, str, str]] = []
-        pending: set[tuple[int, str, str, str]] = set()
+        # This poll's candidates per (pid, subject): key -> (remote text, proto, direction), first socket wins.
+        candidates: dict[tuple[int, str], dict[tuple[int, str, str, str], tuple[str, str, str]]] = {}
         inbound: set[tuple] = set()
-        left_out: dict[tuple[int, str], set[tuple[int, str, str, str]]] = {}
-        new_count: dict[int, int] = {}
         subjects: dict[int, str | None] = {}
+        lookup_failed = False
         for sock in listing.sockets:
             if sock.remote is None:
                 continue
-            way = direction(sock, frozenset(listeners.get(sock.pid, ())))
+            way = direction(sock, listeners.get(sock.pid, none))
             if way == "loopback":
                 continue
             if way == "out" and _identity(sock) in self._inbound:
@@ -244,36 +267,56 @@ class ConnectionOrgan:
             if way == "in":
                 inbound.add(_identity(sock))
             if sock.pid not in subjects:
-                subjects[sock.pid] = self._subject(sock.pid)
+                subjects[sock.pid], raised = self._subject(sock.pid)
+                lookup_failed = lookup_failed or raised
             subject = subjects[sock.pid]
             if subject is None:
                 continue
             remote = _remote_text(sock.remote)
             key = (sock.pid, subject, way, sock.remote[0] if way == "in" else remote)
-            if key in self._memory or key in pending:
+            if key in self._memory:
                 continue
-            if new_count.get(sock.pid, 0) >= MAX_NEW:
-                left_out.setdefault((sock.pid, subject), set()).add(key)
-                continue
-            events.append(Event(now, "connection", subject, {"remote": remote, "proto": sock.proto,
-                                                             "direction": way}))
-            new_count[sock.pid] = new_count.get(sock.pid, 0) + 1
-            pending.add(key)
-            new_keys.append(key)
-        for (_pid, subject), keys in left_out.items():
-            events.append(Event(now, "connection", subject, {"remote": None, "proto": None, "direction": "out",
-                                                             "more": len(keys)}))
-        if listing.unreadable:
+            candidates.setdefault((sock.pid, subject), {}).setdefault(key, (remote, sock.proto, way))
+
+        events: list[Event] = []
+        reported: list[tuple[int, str, str, str]] = []
+        left_out: list[tuple[int, str, str, str]] = []
+        rank = {key: n for n, key in enumerate(self._waiting)}
+        for (_pid, subject), found in candidates.items():
+            waiting = sorted((key for key in found if key in rank), key=rank.__getitem__)
+            fresh = [key for key in found if key not in self._waiting]
+            order = waiting + [k for k in fresh if k[2] == "out"] + [k for k in fresh if k[2] != "out"]
+            for key in order[:MAX_NEW]:
+                remote, proto, way = found[key]
+                events.append(Event(now, "connection", subject, {"remote": remote, "proto": proto, "direction": way}))
+                reported.append(key)
+            rest = order[MAX_NEW:]
+            if rest:
+                way = "out" if any(key[2] == "out" for key in rest) else "in"
+                events.append(Event(now, "connection", subject, {"remote": None, "proto": None, "direction": way,
+                                                                 "more": len(rest)}))
+                left_out.extend(rest)
+        if lookup_failed:
+            events.append(Event(now, "organ_failure", ORGAN, {"why": "subject lookup failed"}))
+        if not complete:
             events.append(Event(now, "organ_failure", ORGAN, {"why": "lsof output not understood"}))
 
-        # Every event exists: only now is the memory changed.
-        for key in [k for k in self._memory if k[0] not in listing.pids]:
-            del self._memory[key]
-        for key in new_keys:
+        # Every event exists: only now is anything remembered or forgotten.
+        if complete:
+            for key in [k for k in self._memory if k[0] not in listing.pids]:
+                del self._memory[key]
+            still = {key for found in candidates.values() for key in found}
+            for key in [k for k in self._waiting if k not in still]:
+                del self._waiting[key]
+        for key in reported:
             self._memory[key] = None
+            self._waiting.pop(key, None)
         while len(self._memory) > MAX_MEMORY:
             self._memory.popitem(last=False)
-        self._inbound = inbound
+        for key in left_out:
+            if key not in self._waiting and len(self._waiting) < MAX_WAITING:
+                self._waiting[key] = None
+        self._inbound = inbound if complete else self._inbound | inbound
         return events
 
     def snapshot(self) -> dict[str, str]:

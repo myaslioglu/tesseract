@@ -1,4 +1,5 @@
 import selectors
+import time
 import socket
 import subprocess
 import sys
@@ -103,6 +104,19 @@ def test_read_lsof_counts_what_it_cannot_read():
     assert connections.read_lsof(proc(1, out_conn(51000, "203.0.113.9:443"))).unreadable == 0
 
 
+@pytest.mark.parametrize("file_set", [
+    "f3\ntIPv4\nPT!P\nn192.0.2.10:1->203.0.113.9:443\n",            # a protocol token of other characters
+    "f3\ntIPv4\nPTCP\nn192.0.2.10:1->203.0.113.9:*\nTST=ESTABLISHED\n",   # a TCP remote port '*'
+    "f3\ntIPv4\nPUDP\nn192.0.2.10:1->203.0.113.9:*\n",               # a UDP remote port '*'
+    "f3\ntIPv4\nPTCP\nnfoo:1->203.0.113.9:443\nTST=ESTABLISHED\n",  # a local address that is no address
+    "f3\ntIPv4\nn192.0.2.10:1->203.0.113.9:443\n",                   # a socket with no P line
+    "f3\ntIPv4\nPTCP\nn*:8080\n",                                   # TCP with no remote end and no state line
+], ids=["proto-token", "tcp-remote-star", "udp-remote-star", "local-not-address", "no-P-line", "tcp-no-state"])
+def test_each_unreadable_form_is_counted(file_set):
+    result = connections.read_lsof("p1\ncprog\n" + file_set)
+    assert (result.sockets, result.unreadable) == ([], 1)
+
+
 def test_tcp_with_a_remote_end_is_a_connection_in_every_state_but_listen_and_closed():
     for state in ("ESTABLISHED", "CLOSE_WAIT", "FIN_WAIT_1", "FIN_WAIT_2", "SYN_SENT", "LAST_ACK", "CLOSING", None):
         assert connections.parse_lsof(proc(1, tcp("192.0.2.10:51000->203.0.113.9:443", state))) == [
@@ -156,7 +170,7 @@ def test_parse_lsof_drops_sockets_without_a_valid_pid():
     assert connections.parse_lsof("pnotapid\n" + tcp("192.0.2.10:51000->203.0.113.9:443")) == []
 
 
-SEPARATORS = [" ", " ", "\u0085", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r"]
+SEPARATORS = ["\u2028", "\u2029", "\u0085", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r"]
 
 
 @pytest.mark.parametrize("sep", SEPARATORS, ids=[f"U+{ord(c):04X}" for c in SEPARATORS])
@@ -190,7 +204,7 @@ def test_parse_lsof_never_raises(text):
 
 
 PARTS = st.sampled_from(["p", "f", "PTCP", "PUDP", "PICMP", "n", "n*:", "n*:*->", "n1.2.3.4:", "n[::1]:5->1.2.3.4:",
-                         "n[:5->[::2]:", "n1.2.3.4:5->[zz]:", "TST=", "c\udcff", " ", "٣", "->", ":", "*",
+                         "n[:5->[::2]:", "n1.2.3.4:5->[zz]:", "TST=", "c\udcff", "\u2028", "٣", "->", ":", "*",
                          "[", "]", "\n"])
 DIGITS = st.integers(0, 6000).map(lambda n: "9" * n)
 
@@ -201,6 +215,36 @@ def test_parse_lsof_never_raises_on_near_misses(parts):
     for sock in result.sockets:
         assert sock.pid < 10 ** 7
         assert sock.local_port is None or 0 <= sock.local_port <= 65535
+
+
+HOSTS = st.sampled_from(["192.0.2.10", "203.0.113.9", "*", "[2001:db8::1]", "[::1]", "127.0.0.1", "[zz]", "[",
+                         "2001:db8::1", "not.an.address", "", "1.2.3", "[2001:db8::1"])
+LONG = st.integers(4290, 4400).map(lambda n: "9" * n)
+PORTS = st.one_of(st.integers(0, 70000).map(str), LONG, st.just("*"), st.just(""), st.just("\u0663"))
+NAMES = st.one_of(st.builds(lambda h, p: f"{h}:{p}", HOSTS, PORTS),
+                  st.builds(lambda rh, rp: f"192.0.2.10:51000->{rh}:{rp}", HOSTS, PORTS),
+                  st.builds(lambda h, p, rh, rp, sep: f"{h}:{p}{sep}{rh}:{rp}", HOSTS, PORTS, HOSTS, PORTS,
+                            st.sampled_from(["->", "->", "-", ">", "->->"])))
+FILE_SETS = st.builds(lambda proto, name, state: f"f3\ntIPv4\nP{proto}\nn{name}\n" + state,
+                      st.sampled_from(["TCP", "UDP", "ICMP", "", "T!P", "X" * 17]), NAMES,
+                      st.sampled_from(["", "TST=ESTABLISHED\n", "TST=LISTEN\n", "TST=CLOSED\n", "TST=\n"]))
+
+
+@given(st.lists(st.tuples(st.one_of(st.integers(0, 10 ** 8).map(str), LONG), st.lists(FILE_SETS, max_size=4)),
+                max_size=6))
+def test_parse_lsof_never_raises_on_whole_file_sets(processes):
+    text = "".join(f"p{pid}\ncprog\n" + "".join(sets) for pid, sets in processes)
+    result = connections.read_lsof(text)
+    for sock in result.sockets:
+        assert 0 <= sock.pid < 10 ** 7
+        assert sock.local_port is None or 0 <= sock.local_port <= 65535
+        assert sock.remote is None or sock.remote[1] is None or 0 <= sock.remote[1] <= 65535
+    assert len(result.sockets) + result.unreadable <= sum(1 + len(sets) for _pid, sets in processes)
+
+
+def test_whole_file_sets_reach_the_parser():
+    text = "p1\ncprog\nf3\ntIPv4\nPTCP\nn192.0.2.10:1->203.0.113.9:443\n"
+    assert connections.read_lsof(text).sockets == [Socket(1, "TCP", 1, ("203.0.113.9", 443), False, HOST)]
 
 
 # --- direction -------------------------------------------------------------------------------------------------------
@@ -382,11 +426,14 @@ def test_the_memory_drops_its_oldest_entries_at_its_limit(lsof, monkeypatch):
 def test_the_memory_never_exceeds_max_memory(lsof):
     assert connections.MAX_MEMORY == 20_000
     blocks = [proc(pid, *(out_conn(50000 + n, f"198.51.{pid % 250}.{n}:443", fd=10 + n) for n in range(50)))
-              for pid in range(1, 501)]
+              for pid in range(1, 402)]
     lsof((0, listing(*blocks)))
     organ = ConnectionOrgan(lambda pid: f"s{pid}")
-    assert len(organ.poll(1)) == 25_000
-    assert len(organ._memory) == 20_000
+    assert len(organ.poll(1)) == 20_050
+    # 20,000 are remembered: the oldest 50 were dropped and are new again, which drops the next oldest 50
+    again = organ.poll(2)
+    assert len(again) == 50 and {e.subject for e in again} == {"s1"}
+    assert {e.subject for e in organ.poll(3)} == {"s2"}
 
 
 def test_a_pid_with_no_known_subject_is_skipped_until_it_is_known(lsof):
@@ -410,9 +457,22 @@ def test_a_raising_subject_of_is_unknown_for_that_pid_only(lsof):
         return f"s{pid}"
 
     organ = ConnectionOrgan(subject_of)
-    assert summary(organ.poll(1)) == [("connection", "s7", "203.0.113.9:443", "TCP", "out")]
+    first = organ.poll(1)
+    assert summary(first) == [("connection", "s7", "203.0.113.9:443", "TCP", "out")]
+    assert failures(first) == ["subject lookup failed"]
     broken.clear()
-    assert summary(organ.poll(2)) == [("connection", "s8", "203.0.113.8:443", "TCP", "out")]
+    second = organ.poll(2)
+    assert summary(second) == [("connection", "s8", "203.0.113.8:443", "TCP", "out")]
+    assert failures(second) == []
+
+
+@pytest.mark.parametrize("refused", [5, b"bytes", "bad\udcff", ["x"]], ids=["int", "bytes", "surrogate", "list"])
+def test_a_subject_the_model_refuses_is_no_subject(lsof, refused):
+    text = listing(proc(7, out_conn(51000, "203.0.113.9:443")), proc(8, out_conn(51001, "203.0.113.8:443")))
+    lsof((0, text))
+    events = ConnectionOrgan({7: refused, 8: "s8"}.get).poll(1)
+    assert summary(events) == [("connection", "s8", "203.0.113.8:443", "TCP", "out")]
+    assert failures(events) == []
 
 
 def test_nothing_is_remembered_when_the_events_cannot_be_built(lsof):
@@ -502,6 +562,190 @@ def test_the_module_starts_nothing_itself_and_opens_no_socket():
     source = Path(connections.__file__).read_text()
     for banned in ("subprocess", "socket.", "import socket", "import os", "os.kill", "open(", "Path("):
         assert banned not in source, banned
+
+
+# --- the cap's order: the program must not choose what is left out -----------------------------------------------
+
+def _decoys(round_: int, count: int = 50) -> list[str]:
+    return [udp(f"192.0.2.10:{20000 + round_ * 100 + n}->198.51.100.{n}:{1000 + round_}", fd=3 + n)
+            for n in range(count)]
+
+
+KEPT = tcp("192.0.2.10:51900->203.0.113.200:443", fd=900)
+
+
+def test_a_connection_kept_behind_fresh_decoys_is_named_at_the_second_poll(lsof):
+    lsof(*((0, listing(proc(7, *_decoys(r), KEPT))) for r in range(4)))
+    organ = ConnectionOrgan({7: "loud"}.get)
+    first = organ.poll(1)
+    assert "203.0.113.200:443" not in [e.attrs["remote"] for e in first]
+    assert [dict(e.attrs)["more"] for e in first if "more" in e.attrs] == [1]
+    second = organ.poll(2)
+    named = [e.attrs["remote"] for e in second if "more" not in e.attrs]
+    assert "203.0.113.200:443" in named and named[0] == "203.0.113.200:443"
+    assert "203.0.113.200:443" not in [e.attrs["remote"] for e in organ.poll(3) + organ.poll(4)]
+
+
+def test_an_outbound_connection_is_not_hidden_behind_new_inbound_peers(lsof):
+    def server(round_):
+        peers = [tcp(f"192.0.2.10:8080->203.0.{round_}.{n}:40000", fd=4 + n) for n in range(60)]
+        return listing(proc(3, tcp("*:8080", "LISTEN", 3), *peers, tcp("192.0.2.10:51000->198.51.100.77:443", fd=900)))
+    lsof((0, server(1)), (0, server(2)))
+    events = ConnectionOrgan({3: "srv"}.get).poll(1)
+    plain = [e for e in events if "more" not in e.attrs]
+    assert ("198.51.100.77:443", "out") in [(e.attrs["remote"], e.attrs["direction"]) for e in plain]
+    assert len(plain) == 50
+
+
+def test_the_more_event_says_which_kind_was_left_out(lsof):
+    inbound = [tcp(f"192.0.2.10:8080->203.0.113.{n}:40000", fd=4 + n) for n in range(60)]
+    outbound = [out_conn(50000 + n, f"198.51.100.{n}:443", fd=200 + n) for n in range(60)]
+    lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), *inbound))),
+         (0, listing(proc(4, tcp("*:8080", "LISTEN", 3), *inbound, *outbound))))
+    only_in = [dict(e.attrs) for e in ConnectionOrgan({3: "srv"}.get).poll(1) if "more" in e.attrs]
+    assert only_in == [{"remote": None, "proto": None, "direction": "in", "more": 10}]
+    mixed = [dict(e.attrs) for e in ConnectionOrgan({4: "srv"}.get).poll(1) if "more" in e.attrs]
+    assert mixed == [{"remote": None, "proto": None, "direction": "out", "more": 70}]
+
+
+def test_more_counts_distinct_keys(lsof):
+    socks = [out_conn(50000 + n, f"198.51.100.{n}:443", fd=10 + n) for n in range(50)]
+    twice = [out_conn(51000, "203.0.113.9:443", fd=100), out_conn(51001, "203.0.113.9:443", fd=101)]
+    lsof((0, listing(proc(7, *socks, *twice))))
+    more = [dict(e.attrs)["more"] for e in ConnectionOrgan({7: "s"}.get).poll(1) if "more" in e.attrs]
+    assert more == [1]
+
+
+def test_outbound_is_remembered_with_the_port(lsof):
+    lsof((0, listing(proc(7, out_conn(51000, "203.0.113.9:443"), out_conn(51001, "203.0.113.9:8443", fd=6)))))
+    assert summary(ConnectionOrgan({7: "s"}.get).poll(1)) == [
+        ("connection", "s", "203.0.113.9:443", "TCP", "out"), ("connection", "s", "203.0.113.9:8443", "TCP", "out")]
+
+
+def test_steady_connections_are_all_reported_in_four_polls_once_each(lsof):
+    steady = listing(proc(7, *(out_conn(50000 + n, f"198.51.100.{n}:{1000 + n}", fd=10 + n) for n in range(200))))
+    lsof((0, steady))
+    organ = ConnectionOrgan({7: "s"}.get)
+    remotes = []
+    for _ in range(4):
+        remotes += [e.attrs["remote"] for e in organ.poll(1) if "more" not in e.attrs]
+    assert len(remotes) == 200 and len(set(remotes)) == 200
+    assert organ.poll(1) == []
+
+
+def test_the_waiting_memory_is_bounded(lsof, monkeypatch):
+    assert connections.MAX_WAITING == 20_000
+    monkeypatch.setattr(connections, "MAX_NEW", 2)
+    monkeypatch.setattr(connections, "MAX_WAITING", 3)
+    kept = [out_conn(52000 + n, f"203.0.113.{n}:443", fd=900 + n) for n in range(1, 6)]
+
+    def round_(r):
+        return (0, listing(proc(7, out_conn(50000 + r, f"198.51.100.{2 * r}:443", fd=3),
+                                out_conn(51000 + r, f"198.51.100.{2 * r + 1}:443", fd=4), *kept)))
+    lsof(round_(0), round_(1), round_(2))
+    organ = ConnectionOrgan({7: "s"}.get)
+
+    def named(events):
+        return [e.attrs["remote"] for e in events if "more" not in e.attrs]
+    assert named(organ.poll(1)) == ["198.51.100.0:443", "198.51.100.1:443"]     # k1, k2, k3 wait; k4, k5 counted
+    assert named(organ.poll(2)) == ["203.0.113.1:443", "203.0.113.2:443"]       # k3, d2, d3 wait; k4, k5 counted
+    # d2 and d3 are gone, so k3 goes first, then a new decoy; with no bound k4 would come second
+    assert named(organ.poll(3)) == ["203.0.113.3:443", "198.51.100.4:443"]
+
+
+def test_a_waiting_key_gone_from_a_good_listing_is_dropped(lsof, monkeypatch):
+    monkeypatch.setattr(connections, "MAX_NEW", 1)
+    a = out_conn(50000, "198.51.100.1:443", fd=3)
+    b = out_conn(50001, "198.51.100.2:443", fd=900)
+    d = out_conn(50002, "198.51.100.3:443", fd=4)
+    lsof((0, listing(proc(7, a, b))), (0, listing(proc(7, a))), (0, listing(proc(7, a, d, b))))
+    organ = ConnectionOrgan({7: "s"}.get)
+    organ.poll(1)
+    organ.poll(2)
+    assert [e.attrs["remote"] for e in organ.poll(3) if "more" not in e.attrs] == ["198.51.100.3:443"]
+
+
+def test_a_partly_unreadable_listing_forgets_nothing(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    outbound = out_conn(51000, "203.0.113.9:443", fd=5)
+    garbled = "pgarbled\ncprog\n" + accepted + outbound
+    lsof((0, listing(proc(3, listener, accepted, outbound))), (0, listing(garbled)),
+         (0, listing(proc(3, accepted, outbound))))
+    organ = ConnectionOrgan({3: "srv"}.get)
+    assert len(organ.poll(1)) == 2
+    assert failures(organ.poll(2)) == ["lsof output not understood"]
+    assert organ.poll(3) == []
+
+
+def test_a_partly_unreadable_listing_keeps_waiting_keys(lsof, monkeypatch):
+    monkeypatch.setattr(connections, "MAX_NEW", 1)
+    a = out_conn(50000, "198.51.100.1:443", fd=3)
+    b = out_conn(50001, "198.51.100.2:443", fd=900)
+    d = out_conn(50002, "198.51.100.3:443", fd=4)
+    lsof((0, listing(proc(7, a, b))), (0, listing(proc(7, a), "?odd\n")), (0, listing(proc(7, a, d, b))))
+    organ = ConnectionOrgan({7: "s"}.get)
+    organ.poll(1)
+    organ.poll(2)
+    assert [e.attrs["remote"] for e in organ.poll(3) if "more" not in e.attrs] == ["198.51.100.2:443"]
+
+
+# --- the inbound set -------------------------------------------------------------------------------------------------
+
+def test_an_inbound_socket_that_went_and_came_back_without_a_listener_is_out(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    lsof((0, listing(proc(3, listener, accepted))), (0, listing(proc(3, listener))), (0, listing(proc(3, accepted))))
+    organ = ConnectionOrgan({3: "srv"}.get)
+    organ.poll(1)
+    assert organ.poll(2) == []
+    assert summary(organ.poll(3)) == [("connection", "srv", "198.51.100.7:50123", "TCP", "out")]
+
+
+def test_a_later_outbound_connection_to_a_peer_that_connected_in_is_out(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    lsof((0, listing(proc(3, listener, accepted))),
+         (0, listing(proc(3, listener, accepted, out_conn(51000, "198.51.100.7:443", fd=5)))))
+    organ = ConnectionOrgan({3: "srv"}.get)
+    organ.poll(1)
+    assert summary(organ.poll(2)) == [("connection", "srv", "198.51.100.7:443", "TCP", "out")]
+
+
+def test_an_inbound_socket_of_an_unknown_subject_stays_inbound(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    lsof((0, listing(proc(3, listener, accepted))), (0, listing(proc(3, accepted))))
+    subjects = {}
+    organ = ConnectionOrgan(subjects.get)
+    assert organ.poll(1) == []
+    subjects[3] = "srv"
+    assert summary(organ.poll(2)) == [("connection", "srv", "198.51.100.7:50123", "TCP", "in")]
+
+
+def test_the_inbound_set_holds_only_the_last_good_listing(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    rounds = [listing(proc(3, listener, *(tcp(f"192.0.2.10:8080->198.51.100.{n}:{40000 + r}", fd=4 + n)
+                                          for n in range(20)))) for r in range(3)]
+    stale = [tcp(f"192.0.2.10:8080->198.51.100.{n}:{40000 + r}", fd=4 + n) for r in range(3) for n in range(2)]
+    lsof(*((0, text) for text in rounds), (0, listing(proc(3, *stale))))
+    organ = ConnectionOrgan({3: "srv"}.get)
+    for _ in range(3):
+        organ.poll(1)
+    # without the listener, the sockets of the two earlier listings are no longer inbound: one `out` each;
+    # those of the last good listing stay inbound and give nothing new
+    assert len([e for e in organ.poll(2) if e.attrs.get("direction") == "out"]) == 4
+
+
+def test_many_listeners_of_one_pid_cost_little(lsof):
+    count = 20_000
+    socks = [tcp(f"127.0.0.1:{10000 + n}", "LISTEN", 3 + 2 * n) + tcp(f"192.0.2.10:{10000 + n}->203.0.113.9:443",
+                                                                       fd=4 + 2 * n) for n in range(count)]
+    lsof((0, listing(proc(3, *socks))))
+    organ = ConnectionOrgan({3: "srv"}.get)
+    start = time.perf_counter()
+    organ.poll(1)
+    assert time.perf_counter() - start < 2.0
 
 
 # --- the real tool ---------------------------------------------------------------------------------------------------
@@ -643,7 +887,7 @@ def test_a_program_named_with_a_line_separator_keeps_its_connection(address, chi
     monkeypatch.setenv("LANG", "en_US.UTF-8")
     monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
     server, port = _serve(address, children)
-    client_exe = compile_c(tmp_path, f"x p{server.pid}", C_CLIENT)
+    client_exe = compile_c(tmp_path, f"x\u2028p{server.pid}", C_CLIENT)
     client = children([str(client_exe), address, str(port)])
     client_port = int(_line(client))
     organ = ConnectionOrgan({server.pid: "test:server", client.pid: "test:client"}.get)
