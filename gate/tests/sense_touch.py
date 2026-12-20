@@ -11,7 +11,9 @@
   its own wrapper on top and have it run first. `monkeypatch.undo()` stops the recording.
   With `ids`, every call is also judged at the moment it is made: just before the real function runs, the three rules
   below are applied, and a touch is appended to the list `record` returns. A call that the kernel then refuses with
-  ELOOP (a no-follow open or a `/.nofollow` lookup that met a link) did not reach the object and is not a touch.
+  ELOOP (a no-follow open or a `/.nofollow` lookup that met a link) stopped at the first link on its path: it is a
+  touch exactly when the folder that holds that link is in G (the kernel looked inside it), whatever the rules said.
+  A call that fails with any other error keeps the judgment made before it ran.
   Use this when the test swaps folders while the code runs; judged afterwards, the swap may be gone.
 - `touches(seen, ids)`: afterwards, with unwrapped functions, the recorded calls that touched G.
 
@@ -32,6 +34,7 @@ import builtins
 import errno
 import io
 import os
+import stat
 
 RECORDED = ("lstat", "stat", "readlink", "open", "scandir", "listdir", "access")
 FOLLOWING = ("stat", "open", "scandir", "listdir", "access", "builtins.open", "io.open")
@@ -77,6 +80,27 @@ def is_touch(name: str, path: str | None, ids) -> bool:
             or _deepest_existing_parent(path) in ids)
 
 
+def first_link_folder(path: str):
+    """The identity of the folder that holds the first link on the path, or None when no link is found.
+    A leading `/.nofollow` is the kernel's spelling, not a folder on the path."""
+    if path.startswith("/.nofollow/"):
+        path = path[len("/.nofollow"):]
+    path = os.path.join(os.getcwd(), path)
+    current = ""
+    for name in path.split("/"):
+        if not name or name == ".":
+            continue
+        candidate = (current or "") + "/" + name
+        try:
+            st = REAL["lstat"](candidate)
+        except (OSError, ValueError):
+            return None
+        if stat.S_ISLNK(st.st_mode):
+            return _ident(REAL["lstat"], current or "/")
+        current = candidate
+    return None
+
+
 def _path_text(path) -> str | None:
     if isinstance(path, int):
         return None
@@ -94,8 +118,8 @@ def _wrap(name: str, real, seen: list, ids, at_call: list):
         try:
             return real(path, *args, **kwargs)
         except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                hit = False
+            if exc.errno == errno.ELOOP and ids is not None and text is not None:
+                hit = first_link_folder(text) in ids
             raise
         finally:
             if hit:

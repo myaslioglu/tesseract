@@ -13,7 +13,7 @@ walk uses plain paths and is NOT safe against a concurrent swap of a folder on t
 Callers may never use the kernel's spellings themselves: a path whose first name is `.nofollow`, `.resolve` or `.vol`
 is refused.
 
-Text longer than `MAX_PATH` bytes is not a path: it is refused before any work.
+Text of `MAX_PATH` bytes or more is not a path (the kernel takes at most 1,023): it is refused before any work.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ MAX_LIST = 10_000
 MAX_PATH = 1024
 GUARDED_HOME = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")
 REASONS = ("guarded", "missing", "outside_roots", "not_regular", "not_a_folder", "too_large", "loop", "bad_path",
-           "bad_arguments", "unknown_tool")
+           "bad_arguments", "unknown_tool", "link")
 AGENT_LABEL = "local.tesseract-gate.sense"
 TOOLS = {"lsof": "/usr/sbin/lsof", "last": "/usr/bin/last", "launchctl": "/bin/launchctl"}
 
@@ -72,11 +72,12 @@ def norm(text: str) -> str:
 
 
 def _fits(text: str) -> bool:
-    """At most MAX_PATH bytes of UTF-8. Decided from the length first, so long text costs nothing."""
-    if len(text) > MAX_PATH:
+    """Fewer than MAX_PATH bytes of UTF-8 (the kernel takes at most 1,023). Decided from the length first, so long text
+    costs nothing."""
+    if len(text) >= MAX_PATH:
         return False
     try:
-        return len(text.encode("utf-8", "surrogatepass")) <= MAX_PATH
+        return len(text.encode("utf-8", "surrogatepass")) < MAX_PATH
     except UnicodeEncodeError:
         return False
 
@@ -88,10 +89,11 @@ def _fold(path: str, kernel: bool = False) -> tuple[bool, list[str]]:
     `/.resolve/<digits>`: they name the same file as the rest of the path. The guard does not drop them: it refuses them.
     """
     absolute = path.startswith("/")
+    raw = [n for n in path.split("/") if n not in ("", ".")]
+    if absolute and kernel:                 # the kernel takes its prefixes before it resolves anything, `..` included
+        raw = _drop_kernel_prefixes(raw)
     names: list[str] = []
-    for name in path.split("/"):
-        if name in ("", "."):
-            continue
+    for name in raw:
         if name == ".." and names and names[-1] != "..":
             names.pop()
         elif name == ".." and absolute:
@@ -102,11 +104,8 @@ def _fold(path: str, kernel: bool = False) -> tuple[bool, list[str]]:
         while names:
             if len(names) >= 3 and tuple(norm(n) for n in names[:3]) == _DATA:
                 del names[:3]
-            elif kernel and norm(names[0]) == ".nofollow":
-                del names[:1]
-            elif kernel and len(names) >= 2 and norm(names[0]) == ".resolve" and names[1].isascii() \
-                    and names[1].isdigit():
-                del names[:2]
+            elif kernel and _drop_kernel_prefixes(names[:2]) != names[:2]:
+                names[:] = _drop_kernel_prefixes(names)
             else:
                 break
         if names and norm(names[0]) in _PRIVATE:
@@ -114,10 +113,23 @@ def _fold(path: str, kernel: bool = False) -> tuple[bool, list[str]]:
     return absolute, names
 
 
+def _drop_kernel_prefixes(names: list[str]) -> list[str]:
+    """Without the leading `/.nofollow` and `/.resolve/<ASCII digits>`, as often as they come."""
+    names = list(names)
+    while names:
+        if norm(names[0]) == ".nofollow":
+            del names[:1]
+        elif len(names) >= 2 and norm(names[0]) == ".resolve" and names[1].isascii() and names[1].isdigit():
+            del names[:2]
+        else:
+            break
+    return names
+
+
 def canonical_hint(path: str) -> str:
     """A claimed path made comparable with a kernel-reported one, keeping the spelling of what it does not replace.
 
-    Text longer than MAX_PATH bytes is returned unchanged, without folding it.
+    Text of MAX_PATH bytes or more is returned unchanged, without folding it.
     """
     if not _fits(path):
         return path
@@ -134,10 +146,10 @@ def join_key(path: str) -> str:
 
 
 def _valid(text: object) -> bool:
-    if not isinstance(text, str) or not text.startswith("/") or "\0" in text or len(text) > MAX_PATH:
+    if not isinstance(text, str) or not text.startswith("/") or "\0" in text or len(text) >= MAX_PATH:
         return False
     try:
-        return len(text.encode("utf-8")) <= MAX_PATH
+        return len(text.encode("utf-8")) < MAX_PATH
     except UnicodeEncodeError:
         return False
 
@@ -178,6 +190,16 @@ def _under(key: tuple[str, ...], prefix: tuple[str, ...]) -> bool:
     return key[:len(prefix)] == prefix
 
 
+def _open(real: Path, flags: int, exact: bool) -> int:
+    """Open a resolved path. With `exact`, the kernel's refusal of a link on the path is `Refused("link")`."""
+    try:
+        return os.open(real, flags)
+    except OSError as exc:
+        if exact and exc.errno == errno.ELOOP:
+            raise Refused("link") from None
+        raise
+
+
 def _roots_ok(roots: object) -> list[Path]:
     if not isinstance(roots, (list, tuple)):
         raise Refused("bad_arguments")
@@ -210,6 +232,11 @@ class Guard:
     def home_dir(self) -> Path:
         """The home as it was given, not the resolved spelling."""
         return self._home_dir
+
+    @property
+    def kernel_nofollow(self) -> bool:
+        """True when the walk asks the kernel through the no-follow spelling (the check at construction succeeded)."""
+        return self._prefix == _NOFOLLOW_PREFIX
 
     def lexically_guarded(self, path: str) -> bool:
         """Decided from the text alone. True for a guarded folder, anything below it, and text that is not a path."""
@@ -268,6 +295,8 @@ class Guard:
                 last = None
                 continue
             candidate = "/" + "/".join(current + [name])
+            if not _fits(candidate):            # grown past a path during the walk: no call could open it
+                raise Refused("bad_path")
             if guarded and self.lexically_guarded(candidate):
                 raise Refused("guarded")
             if missing:
@@ -329,13 +358,68 @@ class Guard:
             return True
         return self.lexically_guarded(text) or self.lexically_guarded(str(real))
 
-    def _inside(self, path: Path, roots: Sequence[Path], kind: str) -> tuple[Path, os.stat_result]:
+    def _exact(self, path: Path, roots: list[Path]) -> tuple[Path, os.stat_result | None]:
+        """The path as text under a root (given or resolved spelling); below the root, no link is followed."""
+        text = _path_text(path)
+        if not _valid(text):
+            raise Refused("bad_path")
+        names = [n for n in text.split("/") if n not in ("", ".")]
+        trailing = text.endswith("/") or text.endswith("/.")
+        if ".." in names:
+            raise Refused("bad_path")
+        base, rest = None, None
+        for root in roots:
+            root_text = _path_text(root)
+            if not _valid(root_text):
+                continue
+            try:
+                resolved = self.resolve(root)
+            except Refused:
+                continue
+            for spelling in ([n for n in root_text.split("/") if n not in ("", ".")], list(resolved.parts[1:])):
+                if names[:len(spelling)] == spelling:
+                    base, rest = resolved, names[len(spelling):]
+                    break
+            if base is not None:
+                break
+        if base is None:
+            raise Refused("outside_roots")
+        current = list(base.parts[1:])
+        info: os.stat_result | None = None
+        not_folder = False
+        for name in rest:
+            if not_folder:
+                raise Refused("bad_path")
+            candidate = "/" + "/".join(current + [name])
+            if not _fits(candidate):
+                raise Refused("bad_path")
+            if self.lexically_guarded(candidate):
+                raise Refused("guarded")
+            try:
+                info = os.lstat(self._prefix + candidate)
+            except FileNotFoundError:
+                raise Refused("missing") from None
+            except (OSError, ValueError):
+                raise Refused("bad_path") from None
+            if stat.S_ISLNK(info.st_mode):
+                raise Refused("link")
+            current.append(name)
+            not_folder = not stat.S_ISDIR(info.st_mode)
+        if trailing and not_folder:
+            raise Refused("bad_path")
+        return Path("/" + "/".join(current)), info
+
+    def _inside(self, path: Path, roots: Sequence[Path], kind: str,
+                exact: bool = False) -> tuple[Path, os.stat_result]:
         roots = _roots_ok(roots)
-        real, info = self._walk(_path_text(path), must_exist=True)
+        if exact:
+            real, info = self._exact(path, roots)
+        else:
+            real, info = self._walk(_path_text(path), must_exist=True)
         if self.lexically_guarded(str(real)):
             raise Refused("guarded")
         inside = False
-        for root in roots:
+        for root in roots if not exact else ():
             try:
                 resolved_root = self.resolve(root)
             except Refused:
@@ -343,7 +427,7 @@ class Guard:
             if real.parts[:len(resolved_root.parts)] == resolved_root.parts:     # exact names: see the report
                 inside = True
                 break
-        if not inside:
+        if not inside and not exact:
             raise Refused("outside_roots")
         if info is None:
             info = self._final_lstat(list(real.parts[1:]), True)
@@ -353,10 +437,13 @@ class Guard:
             raise Refused("not_a_folder")
         return real, info
 
-    def read(self, path: Path, roots: Sequence[Path]) -> bytes:
-        """At most MAX_READ bytes of a regular file that resolves under one of the roots. No file object leaves."""
-        real, info = self._inside(path, roots, "file")
-        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | _NOFOLLOW)
+    def read(self, path: Path, roots: Sequence[Path], *, exact: bool = False) -> bytes:
+        """At most MAX_READ bytes of a regular file that resolves under one of the roots. No file object leaves.
+
+        With `exact`, the path must lie as text under a root, and below the root no link is followed: a link at any
+        name, or one that appears before the open, is `Refused("link")`."""
+        real, info = self._inside(path, roots, "file", exact)
+        fd = _open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | _NOFOLLOW, exact)
         try:
             opened = os.fstat(fd)
             if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
@@ -375,10 +462,11 @@ class Guard:
             raise Refused("too_large")
         return b"".join(chunks)
 
-    def listdir(self, folder: Path, roots: Sequence[Path]) -> list[str]:
-        """The sorted names in a folder that resolves under one of the roots; more than MAX_LIST is refused."""
-        real, info = self._inside(folder, roots, "folder")
-        fd = os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW)
+    def listdir(self, folder: Path, roots: Sequence[Path], *, exact: bool = False) -> list[str]:
+        """The sorted names in a folder that resolves under one of the roots; more than MAX_LIST is refused.
+        `exact` as for `read`."""
+        real, info = self._inside(folder, roots, "folder", exact)
+        fd = _open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | _NOFOLLOW, exact)
         try:
             opened = os.fstat(fd)
             if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISDIR(opened.st_mode):
@@ -425,14 +513,51 @@ class Guard:
 
 # --- the cell's folder and the command runner ------------------------------------------------------------------
 
-def _make_private(folder: Path, created: bool) -> None:
-    """Narrow a folder to 0700 through a descriptor opened without following a link; never by path."""
+def _open_folder(folder: Path) -> int:
     try:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise Refused("not_a_folder") from None
         raise
+
+
+def _unlock_folder(folder: Path) -> None:
+    """A folder the owner cannot read because of its mode (0300, 0000, a strict umask): set 0700 without following a
+    link, so that it can be opened. `lchmod` on macOS; on Linux through an O_PATH descriptor."""
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refused("not_a_folder")
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(folder, 0o700, follow_symlinks=False)          # changes a link itself, never what it points to
+        return
+    o_path = getattr(os, "O_PATH", None)
+    if o_path is None or not os.path.isdir("/proc/self/fd"):
+        raise Refused("not_a_folder")
+    fd = _open_path(folder, o_path)
+    try:
+        os.chmod(f"/proc/self/fd/{fd}", 0o700)
+    finally:
+        os.close(fd)
+
+
+def _open_path(folder: Path, o_path: int) -> int:
+    try:
+        return os.open(folder, o_path | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise Refused("not_a_folder") from None
+        raise
+
+
+def _make_private(folder: Path, created: bool) -> None:
+    """Narrow a folder to 0700 through a descriptor opened without following a link; never by path. A folder that
+    cannot be opened for its mode is first set 0700 without following a link."""
+    try:
+        fd = _open_folder(folder)
+    except PermissionError:
+        _unlock_folder(folder)
+        fd = _open_folder(folder)
     try:
         info = os.fstat(fd)
         if not stat.S_ISDIR(info.st_mode):

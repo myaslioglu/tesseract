@@ -1,3 +1,5 @@
+import contextlib
+import errno
 import io
 import os
 import signal
@@ -35,6 +37,21 @@ def _home(tmp_path, name="home"):
 def _plain(text):
     """A path the walk gave the kernel, without the /.nofollow spelling it uses on macOS."""
     return text[len("/.nofollow"):] if text.startswith("/.nofollow/") else text
+
+
+@contextlib.contextmanager
+def _within(seconds):
+    """Fail, instead of hanging, when the block does not end in time (a walk that lost its hop count)."""
+    def alarm(signum, frame):
+        pytest.fail(f"did not end within {seconds} s")
+
+    previous = signal.signal(signal.SIGALRM, alarm)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _refused(reason, fn, *args, **kwargs):
@@ -247,8 +264,9 @@ def test_a_link_loop_is_refused(tmp_path):
     (root / "a").symlink_to("b")
     (root / "b").symlink_to("a")
     guard = safety.Guard(home)
-    _refused("loop", guard.resolve, root / "a")
-    assert guard.is_guarded(root / "a")
+    with _within(5):
+        _refused("loop", guard.resolve, root / "a")
+        assert guard.is_guarded(root / "a")
 
 
 def test_bad_text_is_refused_not_raised(tmp_path):
@@ -679,7 +697,8 @@ def test_text_longer_than_a_path_is_refused_before_any_work(tmp_path, monkeypatc
     home, root = _home(tmp_path)
     guard = safety.Guard(home)
     long_text = "/nonexistent" + "/a" * 32_768
-    edge = "/" + "a" * (safety.MAX_PATH - 1)
+    edge = "/" + "a" * (safety.MAX_PATH - 2)          # 1,023 bytes: the most the kernel takes
+    at_bound = "/" + "a" * (safety.MAX_PATH - 1)      # 1,024 bytes: refused
     wide = "/" + "é" * 600                      # 1201 bytes, 601 characters
     seen: list = []
     sense_touch.record(monkeypatch, seen)
@@ -695,6 +714,11 @@ def test_text_longer_than_a_path_is_refused_before_any_work(tmp_path, monkeypatc
     monkeypatch.undo()
     assert seen == [] and elapsed < 1.0
     assert not guard.lexically_guarded(edge) and guard.location_class(edge) == "other"
+    assert guard.lexically_guarded(at_bound) and guard.location_class(at_bound) == "unknown"
+    wide_bound = "/" + "\u00e9" * 511 + "a"                # 1,024 bytes in 513 characters
+    assert guard.lexically_guarded(wide_bound) and guard.location_class(wide_bound) == "unknown"
+    _refused("bad_path", guard.resolve, Path(at_bound))
+    assert safety.canonical_hint(at_bound) == at_bound
     assert safety.canonical_hint("/tmp/" + "b" * 1100) == "/tmp/" + "b" * 1100
 
 
@@ -728,7 +752,7 @@ def test_guard_answers_safely_for_what_is_not_a_path(tmp_path):
 def test_a_home_that_cannot_be_walked_is_refused(tmp_path):
     (tmp_path / "a").symlink_to("b")
     (tmp_path / "b").symlink_to("a")
-    with pytest.raises(ValueError):
+    with _within(5), pytest.raises(ValueError):
         safety.Guard(tmp_path / "a" / "home")
     assert safety.Guard(tmp_path / "missing" / "home").home_dir == tmp_path / "missing" / "home"
 
@@ -860,17 +884,8 @@ def test_a_link_loop_ends_under_an_alarm(tmp_path):
     (root / "a").symlink_to("b")
     (root / "b").symlink_to("a")
     guard = safety.Guard(home)
-
-    def alarm(signum, frame):
-        pytest.fail("the walk did not end")
-
-    previous = signal.signal(signal.SIGALRM, alarm)
-    signal.alarm(5)
-    try:
+    with _within(5):
         _refused("loop", guard.resolve, root / "a")
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 def test_is_guarded_is_false_for_ordinary_places(tmp_path):
@@ -984,3 +999,284 @@ def test_the_recorder_judges_at_the_moment_of_the_call(tmp_path, monkeypatch):
     assert at_call == [("stat", str(sub / "secret.plist"))]
     # judged afterwards, the swap is gone and the refused open looks like a touch: why call-time judging exists
     assert sense_touch.touches(seen, ids) == [("open", str(root / "into"))]
+
+
+
+# --- fix round 3 ----------------------------------------------------------------------------------------------------
+
+@needs_nofollow
+def test_the_final_lstat_of_a_walk_cannot_be_redirected(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    (root / "a" / "sub" / "inner").mkdir(parents=True)
+    (home / "Downloads" / "sub" / "inner").mkdir(parents=True)          # what the swapped `a` would lead into
+    ids = sense_touch.guarded_ids([home / "Downloads"])
+    guard = safety.Guard(home)
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    inner_lstat = os.lstat
+    asked = []
+
+    def swapping_lstat(path, *args, **kwargs):
+        if _plain(os.fsdecode(path)) == str(root / "a" / "sub"):
+            asked.append(path)
+            if len(asked) == 2 and not (root / "a").is_symlink():       # the final lstat, after the walk's own
+                (root / "a").rename(root / "a.old")
+                (root / "a").symlink_to(home / "Downloads")
+        return inner_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", swapping_lstat)
+    with pytest.raises(safety.Refused) as e:
+        guard.listdir(Path(f"{root}/a/sub/inner/.."), [root])
+    monkeypatch.undo()
+    assert len(asked) == 2 and e.value.reason == "bad_path"
+    assert at_call == [], at_call
+
+
+def test_canonical_hint_drops_the_kernel_prefix_before_folding():
+    assert safety.canonical_hint("/.resolve/1/../bin/sleep") == "/bin/sleep"
+    assert safety.join_key("/.resolve/1/../bin/sleep") == safety.join_key("/bin/sleep")
+    assert safety.canonical_hint("/.nofollow/../bin/sleep") == "/bin/sleep"
+    assert safety.canonical_hint("/System/Volumes/Data/../x") == "/System/Volumes/x"
+
+
+def test_the_recorder_keeps_a_refused_call_that_looked_inside(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    downloads = home / "Downloads"
+    (downloads / "alink").symlink_to("secret.plist")
+    (downloads / "dir").mkdir()
+    (downloads / "dirlink").symlink_to("dir")
+    (downloads / "loop").symlink_to("loop")
+    ids = sense_touch.guarded_ids([downloads])
+    calls = [lambda: os.open(downloads / "alink", os.O_RDONLY | os.O_NOFOLLOW), lambda: os.stat(downloads / "loop")]
+    if sys.platform == "darwin":
+        calls.append(lambda: os.lstat("/.nofollow" + str(downloads / "dirlink" / "x")))
+    for call in calls:
+        seen: list = []
+        at_call = sense_touch.record(monkeypatch, seen, ids)
+        with pytest.raises(OSError) as e:
+            call()
+        monkeypatch.undo()
+        assert e.value.errno == errno.ELOOP
+        assert at_call == seen, (at_call, seen)
+
+
+def test_the_recorder_keeps_other_failures_and_follows_final_links(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    (root / "into").symlink_to(home / "Downloads" / "secret.plist")
+    ids = sense_touch.guarded_ids([home / "Downloads"])
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    with pytest.raises(FileNotFoundError):
+        os.lstat(home / "Downloads" / "missing")                         # fails, still looked inside
+    monkeypatch.undo()
+    assert at_call == [("lstat", str(home / "Downloads" / "missing"))]
+    link = root / "into"
+    for name, call in (("builtins.open", lambda: open(link, "rb").close()), ("io.open", lambda: io.open(link, "rb").close()),
+                       ("access", lambda: os.access(link, os.R_OK))):
+        seen = []
+        at_call = sense_touch.record(monkeypatch, seen, ids)
+        call()
+        monkeypatch.undo()
+        assert at_call == [(name, str(link))], name                      # a final link is followed
+        assert sense_touch.touches(seen, ids) == [(name, str(link))], name
+    seen = []
+    sense_touch.record(monkeypatch, seen, ids)
+    os.lstat(link)
+    monkeypatch.undo()
+    assert sense_touch.touches(seen, ids) == []                          # lstat does not follow it
+
+
+@pytest.mark.parametrize("mode", [0o300, 0o000])
+def test_cell_folder_repairs_a_folder_it_cannot_read(mode, tmp_path, monkeypatch):
+    home = Home(tmp_path / "gatehome")
+    folder = safety.cell_folder(home)
+    os.chmod(folder, mode)
+    try:
+        assert safety.cell_folder(home) == folder
+    finally:
+        if folder.stat().st_mode & 0o777 != 0o700:
+            os.chmod(folder, 0o700)
+    assert folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_cell_folder_works_under_any_umask(tmp_path):
+    for mask in (0o477, 0o777, 0o022):
+        home = Home(tmp_path / f"gatehome{mask:o}")
+        previous = os.umask(mask)
+        try:
+            folder = safety.cell_folder(home)
+        finally:
+            os.umask(previous)
+            for p in (home.root, home.root / "sense"):
+                if p.exists() and p.stat().st_mode & 0o700 != 0o700:
+                    os.chmod(p, 0o700)
+        assert (home.root.stat().st_mode & 0o777, folder.stat().st_mode & 0o777) == (0o700, 0o700), oct(mask)
+
+
+def test_cell_folder_does_not_follow_a_link_to_an_unreadable_folder(tmp_path, monkeypatch):
+    home = Home(tmp_path / "gatehome")
+    home.root.mkdir(mode=0o700)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.chmod(outside, 0o300)
+    (home.root / "sense").symlink_to(outside)
+    try:
+        with pytest.raises(safety.Refused) as e:
+            safety.cell_folder(home)
+        assert e.value.reason == "not_a_folder"
+        assert outside.stat().st_mode & 0o777 == 0o300
+    finally:
+        os.chmod(outside, 0o700)
+
+
+def test_a_prefix_that_grows_too_long_during_the_walk_is_bad_path(tmp_path):
+    home, root = _home(tmp_path)
+    long_target = "/nonexistent" + "/m" * ((safety.MAX_PATH - 20) // 2)
+    (root / "LONG").symlink_to(long_target)
+    guard = safety.Guard(home)
+    _refused("bad_path", guard.resolve, root / "LONG" / "b" / "c" / "d" / "e" / "f" / "g")
+
+
+def test_listdir_closes_its_descriptor_on_every_way_out(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    (root / "d").mkdir()
+    for name in ("a", "b"):
+        (root / "d" / name).write_bytes(b"x")
+    (root / "other").mkdir()
+    guard = safety.Guard(home)
+    opened, closed = [], []
+    real_open, real_close = os.open, os.close
+    monkeypatch.setattr(os, "open", lambda *a, **k: opened.append(real_open(*a, **k)) or opened[-1])
+    monkeypatch.setattr(os, "close", lambda fd: (closed.append(fd), real_close(fd))[1])
+    assert guard.listdir(root / "d", [root]) == ["a", "b"]
+    monkeypatch.setattr(safety, "MAX_LIST", 1)
+    _refused("too_large", guard.listdir, root / "d", [root])
+    monkeypatch.setattr(safety, "MAX_LIST", 10_000)
+    real_fstat = os.fstat
+    monkeypatch.setattr(os, "fstat", lambda fd: os.stat(root / "other"))
+    _refused("not_a_folder", guard.listdir, root / "d", [root])
+    monkeypatch.setattr(os, "fstat", real_fstat)
+    monkeypatch.setattr(os, "scandir", lambda *a: (_ for _ in ()).throw(OSError(5, "io")))
+    with pytest.raises(OSError):
+        guard.listdir(root / "d", [root])
+    monkeypatch.undo()
+    assert len(opened) == 4 and sorted(opened) == sorted(closed)
+
+
+# --- exact: follow no link below the root ----------------------------------------------------------------------------
+
+def _exact_tree(tmp_path):
+    home, root = _home(tmp_path)
+    (root / "a.plist").write_bytes(b"A")
+    (root / "sub").mkdir()
+    (root / "sub" / "b.plist").write_bytes(b"B")
+    (root / "l.plist").symlink_to("a.plist")
+    (root / "dl").symlink_to("sub")
+    return home, root
+
+
+def test_exact_refuses_a_link_at_the_last_name(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    guard = safety.Guard(home)
+    _refused("link", guard.read, root / "l.plist", [root], exact=True)
+    assert guard.read(root / "l.plist", [root]) == b"A"                  # the default is unchanged
+    assert guard.read(root / "a.plist", [root], exact=True) == b"A"
+    assert guard.read(root / "sub" / "b.plist", [root], exact=True) == b"B"
+
+
+def test_exact_refuses_a_link_in_the_middle(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    guard = safety.Guard(home)
+    _refused("link", guard.read, root / "dl" / "b.plist", [root], exact=True)
+    _refused("link", guard.listdir, root / "dl", [root], exact=True)
+    assert guard.read(root / "dl" / "b.plist", [root]) == b"B"
+
+
+def test_exact_allows_a_root_reached_through_a_link(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    alias = tmp_path / "agents"
+    alias.symlink_to(root)
+    guard = safety.Guard(home)
+    assert guard.read(alias / "a.plist", [alias], exact=True) == b"A"    # the root's given spelling
+    assert guard.read(root / "a.plist", [alias], exact=True) == b"A"     # the root's resolved spelling
+    _refused("outside_roots", guard.read, alias / "a.plist", [root], exact=True)    # text under neither spelling
+    _refused("outside_roots", guard.read, home / "src", [root], exact=True)
+    _refused("bad_path", guard.read, Path(f"{root}/sub/../a.plist"), [root], exact=True)
+    _refused("missing", guard.read, root / "none", [root], exact=True)
+    _refused("not_regular", guard.read, root / "sub", [root], exact=True)
+    _refused("bad_path", guard.read, f"{root}/a.plist/", [root], exact=True)
+
+
+def test_exact_listdir_lists_and_refuses(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    guard = safety.Guard(home)
+    assert guard.listdir(root / "sub", [root], exact=True) == ["b.plist"]
+    assert guard.listdir(root, [root], exact=True) == ["a.plist", "dl", "l.plist", "sub"]
+    _refused("not_a_folder", guard.listdir, root / "a.plist", [root], exact=True)
+    (root / "into").symlink_to(home / "Downloads")
+    with pytest.raises(safety.Refused) as e:
+        guard.listdir(root / "into", [root, home], exact=True)
+    assert e.value.reason in ("link", "guarded")
+
+
+@needs_nofollow
+def test_exact_refuses_a_link_swapped_in_after_the_walk(tmp_path, monkeypatch):
+    home, root = _exact_tree(tmp_path)
+    (root / "sub2").mkdir()
+    (root / "sub2" / "b.plist").write_bytes(b"other")
+    guard = safety.Guard(home)
+    real_open = os.open
+
+    def swapping_open(path, flags, *args, **kwargs):
+        if os.fsdecode(path) == str(root / "sub" / "b.plist"):
+            (root / "sub").rename(root / "sub.old")
+            (root / "sub").symlink_to("sub2")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapping_open)
+    _refused("link", guard.read, root / "sub" / "b.plist", [root], exact=True)
+
+
+def test_link_is_a_reason():
+    assert "link" in safety.REASONS and safety.Refused("link").reason == "link"
+
+
+def test_kernel_nofollow_is_a_read_only_property(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    guard = safety.Guard(home)
+    assert guard.kernel_nofollow is (sys.platform == "darwin")
+    with pytest.raises(AttributeError):
+        guard.kernel_nofollow = False
+    monkeypatch.setattr(safety, "_nofollow_works", lambda: False)
+    assert safety.Guard(home).kernel_nofollow is False
+
+
+def test_cell_folder_repair_never_follows_a_link_swapped_in(tmp_path, monkeypatch):
+    home = Home(tmp_path / "gatehome")
+    folder = safety.cell_folder(home)
+    os.chmod(folder, 0o000)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.chmod(outside, 0o300)
+    real_lstat = os.lstat
+    swapped = []
+
+    def swapping_lstat(path, *args, **kwargs):
+        result = real_lstat(path, *args, **kwargs)
+        if os.fsdecode(path) == str(folder) and not swapped:
+            swapped.append(True)
+            os.rename(folder, home.root / "sense.old")           # swapped for a link right after it was looked at
+            os.symlink(outside, folder)
+        return result
+
+    monkeypatch.setattr(os, "lstat", swapping_lstat)
+    try:
+        with pytest.raises(safety.Refused) as e:
+            safety.cell_folder(home)
+        assert swapped and e.value.reason == "not_a_folder"
+        assert outside.stat().st_mode & 0o777 == 0o300
+    finally:
+        monkeypatch.undo()
+        os.chmod(outside, 0o700)
+        if (home.root / "sense.old").exists():
+            os.chmod(home.root / "sense.old", 0o700)
