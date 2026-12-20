@@ -4,6 +4,7 @@ import contextlib
 import errno
 import fcntl
 import hashlib
+import json
 import os
 import signal
 import sqlite3
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -144,19 +146,70 @@ def test_a_wider_folder_and_file_are_narrowed(folder):
     assert mode(folder / "sense.db") == 0o600
 
 
-def test_narrowing_never_adds_a_bit(folder):
-    Store.open(folder).close()
-    os.chmod(folder / "sense.db", 0o440)
+def test_the_writer_sets_its_own_files_to_0600(folder):
+    record = Store.open(folder)
+    record.add_event(event(1))
+    record.close()
+    lock = store.run_lock(folder)
+    os.close(lock)
+    for name, bits in (("sense.db", 0o440), ("create.lock", 0o400), ("run.lock", 0o640)):
+        os.chmod(folder / name, bits)
+    reader = Store.open_readonly(folder)         # a reader of a 0440 record leaves 0440 side files
+    assert [e.ts for e in reader.events()] == [1]
+    reader.close()
+    assert mode(folder / "sense.db-shm") == 0o440 and (folder / "sense.db-shm").stat().st_size > 0
+    record = Store.open(folder)
+    record.add_event(event(2))                   # healed: the record can be written again
+    for name in ("sense.db", "sense.db-shm", "sense.db-wal", "create.lock"):
+        assert mode(folder / name) == 0o600, name
+    record.close()
+    lock = store.run_lock(folder)
+    assert mode(folder / "run.lock") == 0o600
+    os.close(lock)
+
+
+@pytest.mark.parametrize("mask", [0o277, 0o222])
+def test_what_the_store_creates_has_its_mode_whatever_the_umask(tmp_path, mask):
+    previous = os.umask(mask)
     try:
-        record = Store.open(folder)
-    except sqlite3.OperationalError:
-        record = None
-    assert mode(folder / "sense.db") == 0o400
-    if record is not None:                    # the record was not made writable
-        with pytest.raises(sqlite3.OperationalError):
-            record.add_event(event(1))
+        fresh = tmp_path / "fresh"               # the store makes the folder itself
+        record = Store.open(fresh)
+        record.add_event(event(1))
+        modes = {p.name: mode(p) for p in fresh.iterdir()}
         record.close()
-    os.chmod(folder / "sense.db", 0o600)
+        lock = store.run_lock(fresh)
+        modes["run.lock"] = mode(fresh / "run.lock")
+        os.close(lock)
+        given = tmp_path / "given"               # the folder exists already, as safety.cell_folder makes it
+        os.mkdir(given)
+        os.chmod(given, 0o700)
+        record = Store.open(given)
+        record.add_event(event(1))
+        record.close()
+        Store.open(given).close()
+    finally:
+        os.umask(previous)
+    assert mode(fresh) == 0o700
+    assert modes == {"sense.db": 0o600, "sense.db-wal": 0o600, "sense.db-shm": 0o600, "create.lock": 0o600,
+                     "run.lock": 0o600}
+    assert mode(given / "sense.db") == 0o600 and mode(given / "create.lock") == 0o600
+
+
+def test_the_reader_changes_no_mode(folder):
+    record = Store.open(folder)
+    record.add_event(event(1))
+    record.close()
+    os.chmod(folder, 0o750)
+    os.chmod(folder / "sense.db", 0o640)
+    reader = Store.open_readonly(folder)
+    assert [e.ts for e in reader.events()] == [1]
+    reader.close()
+    assert mode(folder) == 0o750
+    assert mode(folder / "sense.db") == 0o640
+
+
+def test_narrowing_an_existing_folder_never_adds_a_bit(folder):
+    Store.open(folder).close()
     os.chmod(folder, 0o550)
     try:
         with pytest.raises((sqlite3.OperationalError, OSError)):
@@ -385,6 +438,79 @@ def test_a_refused_record_is_not_changed(folder):
     assert peek(folder, "PRAGMA journal_mode") == [("delete",)]
 
 
+CRASH = r"""
+import os, sys
+from pathlib import Path
+from tesseract_gate.sense.model import Event
+from tesseract_gate.sense.store import Store
+record = Store.open(Path(sys.argv[1]))
+for ts in range(20):
+    record.add_event(Event(ts, "exec_start", "program:x", {"n": ts}))
+record._conn.execute(f"PRAGMA user_version = {int(sys.argv[2])}")
+os._exit(0)                                        # no close: the log keeps the record's newest pages
+"""
+
+
+def test_a_refused_record_in_wal_mode_with_its_log_is_not_changed(folder):
+    Store.open(folder).close()
+    subprocess.run([sys.executable, "-c", CRASH, str(folder), str(store.SCHEMA + 1)], check=True, timeout=10)
+    assert (folder / "sense.db-wal").stat().st_size > 0
+    before = (digest(folder / "sense.db"), digest(folder / "sense.db-wal"))
+    with pytest.raises(StoreBroken):
+        Store.open(folder)
+    assert (digest(folder / "sense.db"), digest(folder / "sense.db-wal")) == before
+
+
+def test_a_reader_during_the_set_up_gets_none(folder, monkeypatch):
+    seen = []
+
+    def create_and_look(conn):
+        seen.append(Store.open_readonly(folder))
+        store._create_tables(conn)
+
+    monkeypatch.setitem(store.MIGRATIONS, 1, create_and_look)
+    record = Store.open(folder)
+    record.close()
+    assert seen == [None]
+
+
+def test_a_failed_set_up_leaves_no_file(folder, monkeypatch):
+    connect = sqlite3.connect
+    with monkeypatch.context() as patch:
+        patch.setattr(store.sqlite3, "connect", lambda *a, **k: RefusesWal(connect(*a, **k)))
+        for _ in range(2):                         # the same cause at every start, never "broken"
+            with pytest.raises(sqlite3.OperationalError, match="WAL") as caught:
+                Store.open(folder)
+            assert not isinstance(caught.value, StoreBroken)
+            assert records(folder) == []
+
+    def fail(conn):
+        raise RuntimeError("the first step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setitem(store.MIGRATIONS, 1, fail)
+        with pytest.raises(RuntimeError):
+            Store.open(folder)
+    assert records(folder) == []
+    record = Store.open(folder)
+    record.add_event(event(1))
+    record.close()
+
+
+def test_a_record_set_up_is_kept_when_a_later_step_fails(folder, monkeypatch):
+    settings = store._settings
+
+    def fails_after_the_set_up(conn, busy):
+        if busy == 7.0:                            # only the settings applied after the record was committed
+            raise sqlite3.OperationalError("planted failure after the set-up")
+        return settings(conn, busy)
+
+    monkeypatch.setattr(store, "_settings", fails_after_the_set_up)
+    with pytest.raises(sqlite3.OperationalError, match="planted"):
+        Store.open(folder, wait=7.0)
+    assert peek(folder, "PRAGMA application_id") == [(store.APPLICATION_ID,)]
+
+
 def test_the_record_has_an_identity(folder):
     Store.open(folder).close()
     assert peek(folder, "PRAGMA application_id") == [(store.APPLICATION_ID,)]
@@ -529,6 +655,54 @@ def test_move_aside_without_the_main_file_takes_the_side_files(folder):
     record.close()
 
 
+def test_a_record_malformed_below_its_first_page_is_moved_aside(folder):
+    record = Store.open(folder)
+    for ts in range(3000):
+        record.add_event(event(ts, path=f"/usr/bin/tool-{ts:05d}"))
+    record.close()
+    data = bytearray((folder / "sense.db").read_bytes())
+    pages = len(data) // 4096
+    assert pages > 60
+    for page in range(45, 51):                    # data pages of the events table; page 1 is untouched
+        data[page * 4096:(page + 1) * 4096] = b"\xa5" * 4096
+    (folder / "sense.db").write_bytes(bytes(data))
+    record = Store.open(folder)                    # the schema page is fine, so it opens
+    with pytest.raises(StoreBroken):
+        list(record.events())
+    record.close()
+    moved = store.move_aside(folder, 1_000)
+    assert moved == folder / "sense.db.broken-1000"
+    record = Store.open(folder)
+    assert list(record.events()) == []
+    record.close()
+
+
+def test_move_aside_holds_the_creation_lock(folder, monkeypatch):
+    folder.mkdir(mode=0o700)
+    (folder / "sense.db").write_bytes(b"not a database")
+    fd = os.open(folder / "create.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    monkeypatch.setattr(store, "WAIT", 0.2)
+    try:
+        with alarm(5), pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.move_aside(folder, 1)
+    finally:
+        os.close(fd)
+    assert records(folder) == ["sense.db"]
+    assert store.move_aside(folder, 1) == folder / "sense.db.broken-1"
+
+
+@pytest.mark.parametrize("now", [-5, True, 1.5, "1", None])
+def test_move_aside_and_drop_old_aside_take_a_whole_non_negative_now(folder, now):
+    folder.mkdir(mode=0o700)
+    (folder / "sense.db").write_bytes(b"not a database")
+    with pytest.raises(ValueError):
+        store.move_aside(folder, now)
+    with pytest.raises(ValueError):
+        store.drop_old_aside(folder, now)
+    assert records(folder) == ["sense.db"]
+
+
 def test_move_aside_leaves_a_record_that_opens(folder):
     record = Store.open(folder)
     record.add_event(event(1))
@@ -576,10 +750,10 @@ def test_events_round_trip_in_order(folder):
     ]
     ids = [record.add_event(e) for e in given]
     assert ids == sorted(ids) and len(set(ids)) == 4
-    in_order = [given[1], given[3], given[0], given[2]]
+    in_order = given                               # stored order, whatever the clock said
     assert list(record.events()) == in_order
-    assert list(record.events(since=20)) == in_order[1:]
-    assert list(record.events(until=30)) == in_order[:2]
+    assert list(record.events(since=20)) == [given[0], given[2], given[3]]
+    assert list(record.events(until=30)) == [given[1], given[3]]
     assert list(record.events(since=20, until=30)) == [given[3]]
     assert list(record.events(kinds=["exec_start"])) == [given[0], given[2]]
     assert list(record.events(kinds=["connection", "organ_failure"])) == [given[1], given[3]]
@@ -588,7 +762,7 @@ def test_events_round_trip_in_order(folder):
     reopened = Store.open(folder)
     got = list(reopened.events())
     assert got == in_order
-    assert got[2].attrs["names"] == ["a", "ü"] and got[2].attrs["ok"] is True and got[2].attrs["gone"] is None
+    assert got[0].attrs["names"] == ["a", "ü"] and got[0].attrs["ok"] is True and got[0].attrs["gone"] is None
     reopened.close()
 
 
@@ -698,6 +872,54 @@ def test_prune_removes_old_events_and_keeps_entities(folder):
     record.close()
 
 
+def test_prune_keeps_the_newest_startup_item_of_every_subject(folder):
+    record = Store.open(folder)
+    now = 100 * DAY
+    old = now - RETAIN_DAYS * DAY - 1
+    a1 = record.add_event(event(old - 10, kind="startup_item", subject="startup:/a.plist", change="new"))
+    a2 = record.add_event(event(old - 20, kind="startup_item", subject="startup:/a.plist", change="changed"))
+    b1 = record.add_event(event(old, kind="startup_item", subject="startup:/b.plist", change="new"))
+    b2 = record.add_event(event(now, kind="startup_item", subject="startup:/b.plist", change="changed"))
+    record.add_event(event(old))
+    assert record.prune(now) == 3                  # a1, b1 and the old execution
+    kept = list(record.events())
+    assert [(e.subject, e.attrs["change"]) for e in kept] == [("startup:/a.plist", "changed"),
+                                                              ("startup:/b.plist", "changed")]
+    assert a1 < a2 and b1 < b2
+    assert record.prune(now) == 0
+    record.close()
+
+
+def test_pruned_events_leave_no_trace_while_the_store_stays_open(folder):
+    record = Store.open(folder)
+    for ts in range(50):
+        record.add_event(event(ts, secret=f"SECRET-{ts:04d}-pruned"))
+    record.add_event(event(100 * DAY, secret="KEPT-recent"))
+    assert record.prune(100 * DAY) == 50
+    files = b"".join(p.read_bytes() for p in folder.iterdir() if p.is_file())
+    assert b"SECRET-" not in files
+    assert record.add_event(event(100 * DAY + 1)) > 0
+    record.close()
+
+
+def test_prune_beside_a_busy_reader_is_not_an_error(folder):
+    record = Store.open(folder, wait=3)
+    for ts in range(300):
+        record.add_event(event(ts))
+    record.add_event(event(100 * DAY))
+    reader = Store.open_readonly(folder)
+    reading = reader.events()
+    next(reading)                                  # 256 rows fetched of 301: the reader's statement holds the log
+    with alarm(5):
+        started = time.monotonic()
+        assert record.prune(100 * DAY) == 300
+        assert time.monotonic() - started < 2.0     # the checkpoint does not wait for the reader
+    assert (folder / "sense.db-wal").stat().st_size > 0
+    reading.close()
+    reader.close()
+    record.close()
+
+
 def test_pruned_events_leave_no_trace_in_the_folder(folder):
     record = Store.open(folder)
     for ts in range(50):
@@ -715,13 +937,55 @@ def test_a_row_that_cannot_be_read_is_skipped_and_counted(folder):
     record.add_event(event(1))
     conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
     for ts, kind, attrs in ((2, "future_kind", "{}"), (3, "exec_start", "not json"), (4, "exec_start", "[1]"),
-                            (5, "exec_start", '{"nested": {"a": 1}}')):
+                            (5, "exec_start", '{"nested": {"a": 1}}'), (6, "exec_start", "[" * 100_000 + "]" * 100_000),
+                            (7, "exec_start", 5)):
         conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, ?, 'program:x', ?)", (ts, kind, attrs))
     conn.close()
-    record.add_event(event(6))
+    record.add_event(event(8))
     assert record.bad_rows == 0
-    assert [e.ts for e in record.events()] == [1, 6]
-    assert record.bad_rows == 4
+    assert [e.ts for e in record.events()] == [1, 8]
+    assert record.bad_rows == 6
+    assert [e.ts for e in record.events()] == [1, 8]
+    assert record.bad_rows == 12                   # counted each time one is read
+    record.close()
+
+
+def test_a_row_the_decoder_fails_on_in_any_way_is_skipped(folder, monkeypatch):
+    record = Store.open(folder)
+    for marker in ("recursion", "type", "value"):
+        record.add_event(event(1, marker=marker))
+    record.add_event(event(2))
+    failures = {"recursion": RecursionError, "type": TypeError, "value": ValueError}
+    loads = json.loads
+
+    def failing_loads(text):
+        value = loads(text)
+        if "marker" in value:
+            raise failures[value["marker"]]("planted")
+        return value
+
+    monkeypatch.setattr(store, "json", types.SimpleNamespace(loads=failing_loads, dumps=json.dumps))
+    assert [e.ts for e in record.events()] == [2]
+    assert record.bad_rows == 3
+    record.close()
+
+
+def test_text_that_is_not_utf8_is_skipped_and_counted(folder):
+    record = Store.open(folder)
+    for ts in range(300):
+        record.add_event(event(ts))
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (300, 'exec_start', CAST(X'41FF42' AS TEXT),"
+                 " '{}')")
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (301, 'exec_start', 'program:x',"
+                 " CAST(X'7BFF7D' AS TEXT))")
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (301, CAST(X'657865FF' AS TEXT), 'program:x',"
+                 " '{}')")
+    conn.close()
+    for ts in range(302, 305):
+        record.add_event(event(ts))
+    assert [e.ts for e in record.events()] == list(range(300)) + [302, 303, 304]
+    assert record.bad_rows == 3
     record.close()
 
 
@@ -743,6 +1007,49 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         record.meta_set("started", "\ud800")
     with pytest.raises(ValueError):
         record.meta_set("started", 5)
+    bad_int, bad_text = 2 ** 63, "\ud800"
+    calls = [
+        lambda: record.add_verdict(bad_int, "s", 1, "quiet", [], "r"),
+        lambda: record.add_verdict(1, bad_text, 1, "quiet", [], "r"),
+        lambda: record.add_verdict(1, "s", 1, bad_text, [], "r"),
+        lambda: record.add_verdict(1, "s", 1, "quiet", [], bad_text),
+        lambda: record.touch("program:a", bad_text, 1),
+        lambda: record.snapshot_set(bad_text, {"a": "1"}),
+        lambda: record.snapshot_set("startup", {bad_text: "1"}),
+        lambda: record.meta_set(bad_text, "1"),
+        lambda: record.prune(bad_int),
+        lambda: list(record.events(since=bad_int)),
+        lambda: list(record.events(until=bad_int)),
+        lambda: list(record.events(kinds=[bad_text])),
+        lambda: record.first_seen(bad_text),
+        lambda: record.entities_before(bad_int),
+        lambda: record.verdicts(bad_int, 1),
+        lambda: record.verdicts(1, bad_int),
+        lambda: record.snapshot_get(bad_text),
+        lambda: record.meta_get(bad_text),
+        lambda: record.warmup(bad_int, 10),
+        lambda: record.warmup(100, bad_int),
+    ]
+    not_text = 5                                   # sqlite would store it silently
+    calls += [
+        lambda: record.add_verdict(1, not_text, 1, "quiet", [], "r"),
+        lambda: record.add_verdict(1, "s", 1, not_text, [], "r"),
+        lambda: record.add_verdict(1, "s", 1, "quiet", [not_text], "r"),
+        lambda: record.add_verdict(1, "s", 1, "quiet", [], not_text),
+        lambda: record.touch(not_text, "program", 1),
+        lambda: record.touch("program:a", not_text, 1),
+        lambda: record.snapshot_set(not_text, {"a": "1"}),
+        lambda: record.snapshot_set("startup", {not_text: "1"}),
+        lambda: record.snapshot_set("startup", {"a": not_text}),
+        lambda: record.meta_set(not_text, "1"),
+        lambda: list(record.events(kinds=[not_text])),
+        lambda: record.first_seen(not_text),
+        lambda: record.snapshot_get(not_text),
+        lambda: record.meta_get(not_text),
+    ]
+    for number, call in enumerate(calls):
+        with pytest.raises(ValueError):
+            call()
     assert list(record.events()) == []
     assert record.verdicts(-2 ** 63, 2 ** 63 - 1) == []
     assert record.first_seen("program:a") is None
@@ -965,3 +1272,35 @@ def test_temporary_storage_stays_in_memory(folder):
         assert record._conn.execute("PRAGMA secure_delete").fetchone()[0] == 1
     reader.close()
     writer.close()
+
+
+def test_warmup_gives_what_an_engine_needs_to_start(folder):
+    record = Store.open(folder)
+    at, window = 100 * DAY, DAY
+    start = at - window
+    record.touch("program:old", "program", start - 5)
+    record.touch("program:edge", "program", start)
+    record.add_event(event(start - 300, kind="startup_item", subject="startup:/a.plist", change="new"))
+    record.add_event(event(start - 200, kind="startup_item", subject="startup:/a.plist", change="changed"))
+    record.add_event(event(start - 100, kind="startup_item", subject="startup:/b.plist", change="new"))
+    record.add_event(event(start + 10, kind="startup_item", subject="startup:/b.plist", change="changed"))
+    record.add_event(event(start - 50, kind="startup_item", subject="startup:/c.plist", change="new"))
+    record.add_event(event(start - 1))                                  # outside the window, not a startup item
+    record.add_event(event(start + 20, subject="program:second"))
+    record.add_event(event(start, subject="program:first"))             # stored later, earlier ts: a clock step back
+    record.add_event(event(at - 1, subject="program:last"))
+    record.add_event(event(at, subject="program:too-late"))
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, 'exec_start', 'program:bad', 'not json')",
+                 (start + 30,))
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, 'startup_item', 'startup:/d.plist', '[')",
+                 (start - 30,))
+    conn.close()
+    entities, startup, recent = record.warmup(at, window)
+    assert entities == {"program:old": start - 5}
+    assert [(e.subject, e.attrs["change"]) for e in startup] == [("startup:/a.plist", "changed"),
+                                                                 ("startup:/c.plist", "new")]
+    assert [(e.ts, e.subject) for e in recent] == [(start + 10, "startup:/b.plist"), (start + 20, "program:second"),
+                                                   (start, "program:first"), (at - 1, "program:last")]
+    assert record.bad_rows == 2
+    record.close()

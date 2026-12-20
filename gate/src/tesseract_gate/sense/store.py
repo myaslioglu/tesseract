@@ -57,6 +57,15 @@ SCHEMA = 1
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _create_tables}
 
 
+_NEWEST_STARTUP = "SELECT max(id) FROM events WHERE kind = 'startup_item' GROUP BY subject"
+
+
+def _decode(value: object) -> str:
+    if not isinstance(value, bytes):
+        raise ValueError("a stored text column holds no text")
+    return value.decode("utf-8")
+
+
 def _code(error: sqlite3.Error) -> int:
     return getattr(error, "sqlite_errorcode", 0) & 0xFF
 
@@ -93,10 +102,22 @@ def _text(value: object, what: str) -> str:
 
 
 def _narrow(path: Path, st: os.stat_result) -> None:
-    """Clear the group and other bits; never add one. chmod opens nothing, so no lock SQLite holds is dropped."""
+    """For a folder found in place: clear the group and other bits, never add one."""
     bits = stat.S_IMODE(st.st_mode)
     if bits & 0o077:
         os.chmod(path, bits & ~0o077)
+
+
+def _own_file(path: Path | str, st: os.stat_result) -> None:
+    """One of the record's own files: exactly 0600. chmod opens nothing, so no lock SQLite holds is dropped."""
+    if stat.S_IMODE(st.st_mode) != 0o600:
+        os.chmod(path, 0o600)
+
+
+def _now(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _INT_MAX:
+        raise ValueError("now must be a whole number of seconds, not negative")
+    return value
 
 
 def _folder_is_real(folder: Path) -> os.stat_result:
@@ -108,24 +129,32 @@ def _folder_is_real(folder: Path) -> os.stat_result:
 
 
 def _make_folder(folder: Path) -> None:
-    """Create the folder (one level, 0700) when missing; narrow an existing one."""
+    """Create the folder (one level) with exactly 0700, whatever the umask; narrow one that is already there."""
     try:
         os.mkdir(folder, 0o700)
     except FileExistsError:
-        pass
-    _narrow(folder, _folder_is_real(folder))
+        _narrow(folder, _folder_is_real(folder))
+        return
+    if stat.S_IMODE(_folder_is_real(folder).st_mode) != 0o700:
+        os.chmod(folder, 0o700)
 
 
 def _lock_file(path: Path) -> int:
-    """Open (or create, 0600) a lock file without following a link and without blocking on a FIFO."""
+    """Open (or create) a lock file, exactly 0600, without following a link and without blocking on a FIFO."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISREG(st.st_mode):
+            _own_file(path, st)                  # a lock that lost its owner bits could not be opened
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, 0o600)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise OSError(errno.EINVAL, "the lock is not a regular file", str(path))
-        bits = stat.S_IMODE(st.st_mode)
-        if bits & 0o077:
-            os.fchmod(fd, bits & ~0o077)
+        if stat.S_IMODE(st.st_mode) != 0o600:
+            os.fchmod(fd, 0o600)
     except BaseException:
         os.close(fd)
         raise
@@ -168,18 +197,32 @@ def _file_is_regular(path: Path) -> os.stat_result | None:
 
 
 def _prepare_file(path: Path) -> bool:
-    """Under the creation lock: create the file 0600 (True), or narrow an existing regular file (False)."""
+    """Under the creation lock: create the file with exactly 0600 (True), or set an existing record's file and its
+    side files to exactly 0600 (False). The new file is a new inode: no lock of this process can be on it."""
     st = _file_is_regular(path)
     if st is None:
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
         return True
-    _narrow(path, st)
+    _own_file(path, st)
+    for suffix in SIDE_SUFFIXES:
+        try:
+            _own_file(f"{path}{suffix}", os.lstat(f"{path}{suffix}"))
+        except FileNotFoundError:
+            continue
     return False
+
+
+def _set_busy_timeout(conn: sqlite3.Connection, busy: float) -> None:
+    conn.execute(f"PRAGMA busy_timeout = {max(0, int(busy * 1000))}")
 
 
 def _settings(conn: sqlite3.Connection, busy: float) -> None:
     """Connection settings only; none of them writes to the file."""
-    conn.execute(f"PRAGMA busy_timeout = {max(0, int(busy * 1000))}")
+    _set_busy_timeout(conn, busy)
     conn.execute("PRAGMA temp_store = MEMORY")       # no temporary file anywhere outside the cell's folder
     conn.execute("PRAGMA secure_delete = ON")        # a pruned row leaves no bytes behind
 
@@ -187,6 +230,11 @@ def _settings(conn: sqlite3.Connection, busy: float) -> None:
 def _header(conn: sqlite3.Connection) -> tuple[int, int]:
     conn.execute("SELECT count(*) FROM sqlite_master").fetchone()     # loads the schema: a malformed one fails here
     return conn.execute("PRAGMA application_id").fetchone()[0], conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _unset(conn: sqlite3.Connection) -> bool:
+    """A file that is being set up, or whose set-up failed: no identity, no version, no schema."""
+    return _header(conn) == (0, 0) and conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
 
 
 def _check(conn: sqlite3.Connection) -> int:
@@ -201,9 +249,64 @@ def _check(conn: sqlite3.Connection) -> int:
     return version
 
 
+def _connect_readonly(path: Path, busy: float) -> sqlite3.Connection | None:
+    """A mode=ro connection to a checked record; None while the file is not set up. SQLite may create sense.db-shm
+    and an empty sense.db-wal. A read-only connection never checkpoints, so it changes neither file."""
+    uri = f"file:{urllib.parse.quote(str(path))}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=busy, isolation_level=None)
+    try:
+        with _broken_is_store_broken():
+            _settings(conn, busy)
+            if _unset(conn):
+                conn.close()
+                return None
+            _check(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _accept_readonly(path: Path, busy: float) -> None:
+    """Decide through a read-only connection whether an existing file is the record, before a writing connection
+    touches it: a refused record is not changed (a writing connection would checkpoint its log on close)."""
+    try:
+        probe = _connect_readonly(path, busy)
+    except sqlite3.OperationalError as error:
+        if _code(error) != _SQLITE_READONLY:
+            raise
+        return                                   # a rollback journal waits: the writer recovers it, then checks
+    if probe is None:
+        raise StoreBroken("the file was never set up as the cell's record")
+    probe.close()
+
+
+def _remove_unset(path: Path) -> None:
+    """After a failed set-up of a file this call created: remove it and its side files, but only while it is still
+    empty of the record's identity. Any doubt leaves everything in place."""
+    with contextlib.suppress(sqlite3.Error, OSError, StoreBroken):
+        conn = sqlite3.connect(f"file:{urllib.parse.quote(str(path))}?mode=ro", uri=True, timeout=0,
+                               isolation_level=None)
+        try:
+            unset = _unset(conn)
+        finally:
+            conn.close()
+        if not unset:
+            return
+        for suffix in (*SIDE_SUFFIXES, ""):
+            name = f"{path}{suffix}"
+            try:
+                if stat.S_ISREG(os.lstat(name).st_mode):
+                    os.unlink(name)
+            except FileNotFoundError:
+                continue
+
+
 def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.Connection:
-    """Connect for writing. An existing file is checked before anything is written; only a file this code has just
-    created empty, under the creation lock, is set up as a new record."""
+    """Connect for writing. An existing file is accepted through a read-only connection first and checked again
+    before anything is written; only a file this code has just created empty, under the creation lock, is set up."""
+    if not created:
+        _accept_readonly(path, timeout)
     conn = sqlite3.connect(str(path), timeout=timeout, isolation_level=None)
     try:
         with _broken_is_store_broken():
@@ -235,28 +338,16 @@ def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.C
     return conn
 
 
-def _connect_readonly(path: Path) -> sqlite3.Connection:
-    """A mode=ro connection to a checked record. SQLite may create sense.db-shm and an empty sense.db-wal."""
-    uri = f"file:{urllib.parse.quote(str(path))}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=WAIT, isolation_level=None)
-    try:
-        with _broken_is_store_broken():
-            _settings(conn, WAIT)
-            _check(conn)
-    except BaseException:
-        conn.close()
-        raise
-    return conn
-
-
 class Store:
     """An open record. Writes go through short transactions; reads see what is committed.
 
-    `bad_rows` counts the stored events that could not be read back as an Event and were skipped."""
+    `bad_rows` counts the stored events that could not be read back as an Event and were skipped, each time one is
+    read: take the difference around one pass."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, busy: float = WAIT) -> None:
         conn.row_factory = sqlite3.Row
         self._conn = conn
+        self._busy = busy
         self.bad_rows = 0
 
     @classmethod
@@ -273,28 +364,33 @@ class Store:
             _take(lock, deadline)
             path = folder / DB_NAME
             created = _prepare_file(path)
-            while True:
-                try:
-                    conn = _connect_and_migrate(path, created, max(0.0, deadline - time.monotonic()))
-                    break
-                except sqlite3.OperationalError as error:
-                    if not _busy(error) or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(_POLL)
+            conn = None
+            try:
+                while True:
+                    try:
+                        conn = _connect_and_migrate(path, created, max(0.0, deadline - time.monotonic()))
+                        break
+                    except sqlite3.OperationalError as error:
+                        if not _busy(error) or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(_POLL)
+                _settings(conn, wait)
+            except BaseException:
+                if conn is not None:
+                    conn.close()
+                if created:                      # a failed first start must not look like a broken record
+                    _remove_unset(path)
+                raise
         finally:
             os.close(lock)                       # closing the descriptor releases the flock
-        try:
-            _settings(conn, wait)
-        except BaseException:
-            conn.close()
-            raise
-        return cls(conn)
+        return cls(conn, wait)
 
     @classmethod
     def open_readonly(cls, folder: Path) -> Store | None:
-        """Open an existing record with mode=ro. Never creates, migrates or locks.
+        """Open an existing record with mode=ro. Never creates, migrates, locks or changes a mode.
 
-        None when there is no record: no folder, no file, or a file created and never set up (0 bytes). The main
+        None when there is no record: no folder, no file, or a file not set up yet (0 bytes, or no identity, version
+        or schema: a writer is setting it up). The main
         file's bytes never change. To read a WAL database safely SQLite may create the shared-memory index
         (sense.db-shm) and an empty log (sense.db-wal) beside it, with the main file's mode.
         """
@@ -307,7 +403,8 @@ class Store:
         st = _file_is_regular(path)
         if st is None or st.st_size == 0:
             return None
-        return cls(_connect_readonly(path))
+        conn = _connect_readonly(path, WAIT)
+        return None if conn is None else cls(conn)
 
     def close(self) -> None:
         self._conn.close()
@@ -338,11 +435,32 @@ class Store:
                                   (ts, event.kind, event.subject, attrs))
             return cursor.lastrowid
 
+    def _read_events(self, where: str, params: Sequence[object]) -> Iterator[Event]:
+        """Events matching `where`, in stored order. The text columns are read as bytes and decoded per row, so a row
+        that cannot be read as an Event (bad UTF-8, bad JSON, an unknown kind) is skipped and counted in bad_rows."""
+        sql = ("SELECT ts, CAST(kind AS BLOB), CAST(subject AS BLOB), CAST(attrs AS BLOB) FROM events"
+               f"{' WHERE ' + where if where else ''} ORDER BY id")
+        with _broken_is_store_broken():
+            cursor = self._conn.execute(sql, params)
+        while True:
+            with _broken_is_store_broken():
+                rows = cursor.fetchmany(256)
+            if not rows:
+                return
+            for ts, kind, subject, attrs in rows:
+                try:
+                    event = Event(ts, _decode(kind), _decode(subject), json.loads(_decode(attrs)))
+                except (ValueError, TypeError, RecursionError):
+                    self.bad_rows += 1
+                    continue
+                yield event
+
     def events(self, since: int | None = None, until: int | None = None,
                kinds: Sequence[str] | None = None) -> Iterator[Event]:
-        """Events with since <= ts < until (either bound optional), of the given kinds, in (ts, id) order.
+        """Events with since <= ts < until (either bound optional), of the given kinds, in the order they were stored.
 
-        A stored row that cannot be read as an Event is skipped and counted in bad_rows."""
+        After the clock stepped back, stored order is the order the live engine saw. A stored row that cannot be read
+        as an Event is skipped and counted in bad_rows."""
         where, params = [], []
         if since is not None:
             where.append("ts >= ?")
@@ -356,24 +474,24 @@ class Store:
                 return
             where.append(f"kind IN ({', '.join('?' for _ in kinds)})")
             params.extend(kinds)
-        sql = "SELECT ts, kind, subject, attrs FROM events"
-        if where:
-            sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY ts, id"
+        yield from self._read_events(" AND ".join(where), params)
+
+    def warmup(self, at: int, window: int) -> tuple[dict[str, int], list[Event], list[Event]]:
+        """What an engine needs to start at `at`, read in one snapshot: the entities first seen before at - window;
+        the newest startup_item event of every subject whose newest one has ts < at - window; and every event with
+        at - window <= ts < at. Both lists are in stored order; unreadable rows are skipped and counted."""
+        at, window = _int(at, "at"), _int(window, "window")
+        start = _int(at - window, "at - window")
         with _broken_is_store_broken():
-            cursor = self._conn.execute(sql, params)
-        while True:
-            with _broken_is_store_broken():
-                rows = cursor.fetchmany(256)
-            if not rows:
-                return
-            for row in rows:
-                try:
-                    event = Event(row["ts"], row["kind"], row["subject"], json.loads(row["attrs"]))
-                except (ValueError, TypeError, RecursionError):
-                    self.bad_rows += 1
-                    continue
-                yield event
+            self._conn.execute("BEGIN")
+            try:
+                entities = self.entities_before(start)
+                startup = list(self._read_events(f"id IN ({_NEWEST_STARTUP}) AND ts < ?", (start,)))
+                recent = list(self._read_events("ts >= ? AND ts < ?", (start, at)))
+            finally:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.execute("COMMIT")
+        return entities, startup, recent
 
     # entities
 
@@ -448,22 +566,46 @@ class Store:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", values)
 
     def prune(self, now: int) -> int:
-        """Delete events and verdicts older than RETAIN_DAYS; entities are kept. Returns the number of rows removed."""
+        """Delete events and verdicts older than RETAIN_DAYS, except the newest startup_item event of every subject
+        (the startup map is rebuilt from the record); entities are kept. Returns the number of rows removed.
+
+        Ends with a truncating checkpoint, so pruned text does not stay in the log; when a reader holds the log the
+        checkpoint cannot truncate, and that is not an error."""
         cutoff = max(_INT_MIN, _int(now, "now") - RETAIN_DAYS * DAY)
         with self._transaction() as conn:
-            removed = conn.execute("DELETE FROM events WHERE ts < ?", (cutoff,)).rowcount
+            removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id NOT IN ({_NEWEST_STARTUP})",
+                                   (cutoff,)).rowcount
             removed += conn.execute("DELETE FROM verdicts WHERE ts < ?", (cutoff,)).rowcount
+        self._checkpoint()
         return removed
+
+    def _checkpoint(self) -> None:
+        with _broken_is_store_broken():
+            _set_busy_timeout(self._conn, 0)     # never wait for a reader
+            try:                                 # a busy log answers with a row, not an error
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            finally:
+                _set_busy_timeout(self._conn, self._busy)
 
 
 def _record_opens(path: Path) -> bool:
-    """Whether the record at path passes the readers' checks now, read only. A record that cannot be checked without
-    writing (a rollback journal waiting beside it) does not count as opening. Busy and other errors are raised."""
+    """Whether the record at path passes the readers' checks and the integrity check now, read only. A record not
+    set up, or one that cannot be checked without writing (a rollback journal waiting beside it), does not count as
+    opening. Busy and other errors are raised."""
     try:
         st = _file_is_regular(path)
         if st is None or st.st_size == 0:
             return False
-        _connect_readonly(path).close()
+        conn = _connect_readonly(path, WAIT)
+        if conn is None:
+            return False
+        try:
+            with _broken_is_store_broken():
+                answer = conn.execute("PRAGMA integrity_check(1)").fetchall()
+        finally:
+            conn.close()
+        if answer != [("ok",)]:
+            return False
     except StoreBroken:
         return False
     except sqlite3.OperationalError as error:
@@ -477,9 +619,11 @@ def move_aside(folder: Path, now: int) -> Path | None:
     """Rename whichever of sense.db, -wal, -shm and -journal exist to sense.db.broken-<now> (adding .1, .2, ... when
     taken), and return the new main path.
 
-    Done under the creation lock, so no open starts in between, and only when the record still fails to open: if it
-    opens, another process has recovered it already. None when nothing was moved. Nothing is overwritten or deleted.
+    Done under the creation lock, so no open starts in between, and only when the record still fails to open or to
+    pass the integrity check: if it passes, another process has recovered it already. None when nothing was moved.
+    Nothing is overwritten or deleted.
     """
+    now = _now(now)
     folder = Path(folder)
     _folder_is_real(folder)
     lock = _lock_file(folder / CREATE_LOCK)
@@ -511,6 +655,7 @@ def drop_old_aside(folder: Path, now: int) -> int:
     """Remove the moved-aside copies (sense.db.broken-<t>, any .N, and their -wal, -shm, -journal) whose <t> is more
     than RETAIN_DAYS before now. Only regular files with exactly those names; a link is never followed or removed,
     the live record is never touched, and a <t> in the future is kept. Returns the number of files removed."""
+    now = _now(now)
     folder = Path(folder)
     _folder_is_real(folder)
     cutoff = now - RETAIN_DAYS * DAY
