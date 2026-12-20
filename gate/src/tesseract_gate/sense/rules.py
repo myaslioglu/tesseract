@@ -1,0 +1,121 @@
+"""The draft rule set: a weight per fact and the two levels. The shipped default, or the owner's `rules.json`."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import os
+import stat
+from collections.abc import Mapping
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from types import MappingProxyType
+
+from .model import FACTS
+
+MAX_BYTES = 65_536
+MAX_WEIGHT = 1000
+KEYS = frozenset({"v", "weights", "alert_at", "act_at"})
+
+
+@dataclass(frozen=True)
+class Rules:
+    """`id` is the SHA-256 of the canonical JSON, so a verdict can name the rule set that made it."""
+    id: str
+    weights: Mapping[str, int]
+    alert_at: int
+    act_at: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "weights", MappingProxyType(dict(self.weights)))
+
+
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate key")
+        obj[key] = value
+    return obj
+
+
+def _no_constant(name: str) -> object:
+    raise ValueError("NaN and Infinity are not numbers here")
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def parse(data: bytes) -> Rules:
+    """Raises only `ValueError`, whatever the bytes."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_BYTES:
+        raise ValueError("rules must be at most 64 KiB of bytes")
+    try:
+        text = bytes(data).decode("utf-8")
+        obj = json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+    except RecursionError:
+        raise ValueError("rules are nested too deeply") from None
+    except ValueError as exc:
+        raise ValueError(f"rules are not valid JSON: {exc}") from None
+    if not isinstance(obj, dict):
+        raise ValueError("rules must be a JSON object")
+    if set(obj) != KEYS:
+        raise ValueError(f"rules must have exactly the keys {sorted(KEYS)}")
+    if not _is_int(obj["v"]) or obj["v"] != 1:
+        raise ValueError("rules version must be 1")
+    weights = obj["weights"]
+    if not isinstance(weights, dict):
+        raise ValueError("weights must be an object")
+    if set(weights) != set(FACTS):
+        raise ValueError(f"weights must name exactly the facts {list(FACTS)}")
+    for fact, weight in weights.items():
+        if not _is_int(weight) or not 0 <= weight <= MAX_WEIGHT:
+            raise ValueError(f"weight of {fact} must be an integer from 0 to {MAX_WEIGHT}")
+    alert_at, act_at = obj["alert_at"], obj["act_at"]
+    if not _is_int(alert_at) or not _is_int(act_at) or not 0 < alert_at < act_at:
+        raise ValueError("levels must be integers with 0 < alert_at < act_at")
+    canonical = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return Rules(hashlib.sha256(canonical).hexdigest(), weights, alert_at, act_at)
+
+
+def _packaged() -> bytes:
+    return resources.files("tesseract_gate.sense").joinpath("rules.json").read_bytes()
+
+
+def load(folder: Path | None) -> Rules:
+    """`folder/rules.json` when it exists, else the packaged default. A link, anything but a regular file, more
+    than 64 KiB or content that does not parse raises `ValueError`; nothing falls back silently."""
+    if folder is None:
+        return parse(_packaged())
+    path = Path(folder) / "rules.json"
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return parse(_packaged())
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("rules.json is a link") from None
+        raise ValueError(f"rules.json cannot be opened: {errno.errorcode.get(exc.errno, 'error')}") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("rules.json is not a regular file")
+        if info.st_size > MAX_BYTES:
+            raise ValueError("rules.json is larger than 64 KiB")
+        chunks = []
+        size = 0
+        while size <= MAX_BYTES:
+            chunk = os.read(fd, MAX_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as exc:
+        raise ValueError(f"rules.json cannot be read: {errno.errorcode.get(exc.errno, 'error')}") from None
+    finally:
+        os.close(fd)
+    return parse(b"".join(chunks))
