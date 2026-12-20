@@ -22,7 +22,7 @@
 **Nothing changes the machine (spec anti-goals)**
 - No signal is ever sent: no `os.kill`, `os.killpg` or `signal.pthread_kill` anywhere in `sense/`.
 - Commands start only through `safety.run_tool`, which knows three tools by absolute path: `/usr/sbin/lsof`, `/usr/bin/last`, `/bin/launchctl`. `subprocess` is imported in `safety.py` only.
-- Files are opened for reading only through `safety.open_allowed`. Files are written only inside the cell's folder, plus the one LaunchAgent plist that `install` writes and `uninstall` removes.
+- Files are read only through `safety.Guard.read`, and folders listed only through `safety.Guard.listdir`. Files are written only inside the cell's folder, plus the one LaunchAgent plist that `install` writes and `uninstall` removes.
 - Sense never imports `tesseract_gate.alerts`, `tesseract_gate.log`, `tesseract_gate.quarantine`, `tesseract_gate.feed` or `tesseract_gate.advise`, and opens no network connection.
 
 **Identity (spec 5.2)**
@@ -32,7 +32,7 @@
 
 **Privacy**
 - Arguments are never stored: not in an event, a log line, an exception text or a test fixture taken from a real machine.
-- No guarded touch: nothing inside a folder the system guards is opened, listed or asked for its metadata. `safety.resolve` decides from the path's text before each file-system call.
+- No guarded touch: nothing inside a folder the system guards is opened, listed or asked for its metadata. `safety.Guard.resolve` decides from the path's text before each file-system call.
 - Stored events hold paths, names and addresses as hints. Nothing in this stage leaves the machine.
 
 **Safe side (spec rule 5)**
@@ -98,6 +98,13 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 
 **Not tested, on purpose:** whether asking for a file's metadata inside a guarded folder shows a privacy prompt. The cell never does it.
 
+**Paths have more than one spelling** (measured during Task 1's review):
+- macOS resolves `/.vol/<device>/<inode>`, `/.nofollow/<path>` and `/.resolve/<n>/<path>` to ordinary files.
+- The file system treats letter case and Unicode normalisation forms as the same name. `NFD(casefold(NFD(x)))` matched it on every pair tried; NFC followed by casefold did not.
+- `os.O_NOFOLLOW_ANY` exists on macOS: the open fails with `ELOOP` when any component is a link, and with `EINVAL` when it is combined with `O_NOFOLLOW`.
+- A running process whose executable was removed has no kernel path.
+- The kernel reports a program's path in the file system's own letter case, whatever case it was started with.
+
 **A terminal that holds Full Disk Access passes it to everything started from it.** A test run from such a terminal cannot show a guarded read. Only the opener's own refusal, tested directly, proves the rule.
 
 ## Decisions this plan makes
@@ -108,7 +115,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
    - `program:platform:<identifier>`
    - `program:team:<team>:<identifier>`
    - `program:code:<cdhash>` for `local`, and for `unsigned` when a code hash exists
-   - `program:exec:<pid>.<start_us>.<gen>` when nothing else names it
+   - `program:exec:<pid>.<start_us>.<gen>` when nothing else names it, which includes a `platform` or `team` identity that lacks its signing identifier or its team
    - `script:sha256:<hex>` or `script:path:<path>`
    - `startup:<plist path>`
    - `signin:<user>@<source>`
@@ -121,14 +128,31 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 9. **`gate sense` needs no enrolled gate.** It creates `<gate home>/sense/` (and the home, 0700) if missing and reads no key.
 10. **The first days are baseline.** Verdicts are computed from the first event, and reports and `eval` label the first `BASELINE_DAYS` days.
 
+## Amendments (2026-12-20, after Task 1's review)
+
+Task 1's independent review broke the safety layer's guarantee and found that four later tasks relied on calls that are not safe. Task 1's text below is already rewritten. For the later tasks, **this section overrides the task text wherever they differ**; each task's text is brought in line when it is dispatched.
+
+1. **One guard object.** The safety layer is `safety.Guard(home_dir)`. Organs receive a `Guard` where a task's text says `home_dir`, `opener` or `safety.open_allowed`:
+   - `ExecutionOrgan(kernel, guard, my_uid, known)`; `recognise_script(identity, exe_path, argv, cwd, guard)`;
+   - `StartupOrgan(guard, previous)`; `startup.read_item(path, scope, guard)`;
+   - `SelfOrgan(home, guard, previous)`;
+   - `observer.live_organs` builds one `Guard(Path.home())`.
+2. **Reading returns bytes.** `guard.read(path, roots)` returns at most 1 MiB of bytes, or raises. Callers catch `(safety.Refused, OSError)`.
+3. **Task 4, scripts.** No `os.path.isfile`: it follows links. A candidate is the script when `guard.is_guarded(candidate)` is true (taken at the process's word, unchecked), or when `guard.resolve(candidate, must_exist=True)` succeeds (checked). It is hashed only when its name ends in one of `SCRIPT_EXTS`, through `guard.read(candidate, SCRIPT_ROOTS)`, where `SCRIPT_ROOTS` is the home folder, `/private/tmp`, `/private/var/folders`, `/opt/homebrew`, `/usr/local` and `/Users/Shared`.
+4. **Task 6, startup folders.** A folder is listed with `guard.listdir(folder, [folder])`, and each item is read with `guard.read(path, [folder])`.
+5. **Decision 6, the join.** Both sides are compared as `safety.join_key(path)`. The startup organ first resolves the item's program path with `guard.resolve(program)` when that does not refuse, so a link or another letter case still joins the path the kernel reports.
+6. **Task 8, locations.** `model.LOCATIONS` has `volume` (under `/Volumes`) and `unknown` (no path). The fact `user_writable_start` also holds for these two: a program whose file is gone, or that runs from a mounted image, is not quiet.
+7. **Task 11, launchctl.** `safety.run_tool` allows only the cell's own label and plist; `install` uses exactly those shapes.
+8. **Task 12, planted defects.** Defect 5 becomes "`Guard.read` checks the path's text before following links". Defect 15 becomes "a missing name makes `resolve` fall back to `os.path.realpath`". A 16th is added: "`..` after a missing name is accepted".
+
 ## Review Focus
 
 1. **A process that execs.** A wrapper that becomes another program keeps its pid and start time.
    - Expected: two executions, the second with the new identity.
    - Test: Task 4 `test_exec_inside_one_process_is_two_executions`.
 2. **A link from an allowed root into a guarded folder.**
-   - Expected: `open_allowed` resolves first and refuses.
-   - Test: Task 1 `test_open_allowed_refuses_a_link_into_a_guarded_folder`.
+   - Expected: `Guard.read` follows the link in text first and refuses, though the home itself is among the roots.
+   - Test: Task 1 `test_read_refuses_a_link_into_a_guarded_folder`.
 3. **Two processes creating the store, a busy store, a malformed store.**
    - Expected: both creators succeed; busy is waited for; only malformed is moved aside, with its side files, and reported.
    - Test: Task 2.
@@ -149,7 +173,7 @@ New package `gate/src/tesseract_gate/sense/`:
 |---|---|
 | `__init__.py` | constants from Global Constraints |
 | `model.py` | `Identity`, `ExecKey`, `ScriptRef`, `Event`, the closed name sets |
-| `safety.py` | `open_allowed`, `is_guarded`, `location_class`, `run_tool`, `cell_folder` |
+| `safety.py` | `Guard` (`resolve`, `is_guarded`, `read`, `listdir`, `location_class`), the text helpers, `run_tool`, `cell_folder` |
 | `store.py` | the SQLite record: creation, waiting, migrations, recovery, the run lock |
 | `organs/kernel.py` | `ctypes` calls: process list, process row, exec generation, path, identity, arguments, responsible process |
 | `organs/executions.py` | execution start and end events; script recognition |
@@ -177,73 +201,153 @@ Tests: `gate/tests/test_sense_*.py`; helpers in `gate/tests/sense_helpers.py`; r
 - Test: `tests/test_sense_safety.py`, `tests/test_sense_model.py`
 
 **Interfaces — Produces:**
+
+*Constants and types*
 - `sense.RETAIN_DAYS = 30`, `WINDOW = 86_400`, `BASELINE_DAYS = 3`, `INTERVALS` (as in Global Constraints), `BUDGET = 0.02`.
 - `model.CLASSES = ("platform", "team", "local", "unsigned", "unknown")`
-- `model.LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "other")`
+- `model.LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "volume", "other", "unknown")`
 - `model.EVENT_KINDS = ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure", "gap", "clock_back")`
 - `model.FACTS = ("new_identity", "new_code", "user_writable_start", "new_destination", "startup_new", "startup_changed", "started_by_startup", "new_signin_source", "gate_file_changed")`
 - `model.ExecKey(pid: int, start_us: int, gen: int)`, frozen; `str(key)` is `"<pid>.<start_us>.<gen>"`.
 - `model.Identity(cls: str, signer: str | None, identifier: str | None, cdhash: str | None)`, frozen; `subject(exec_key: ExecKey) -> str` per Decision 3. `Identity.unknown()` returns the `unknown` identity.
 - `model.ScriptRef(path: str, sha256: str | None, how: str)`, frozen, `how` in `("identifier", "name")`; `subject() -> str`.
-- `model.Event(ts: int, kind: str, subject: str, attrs: Mapping[str, object])`, frozen. `attrs` holds only `str`, `int`, `bool`, `None` and lists of `str`.
-- `safety.cell_folder(home: Home) -> Path`: `<home>/sense`, created 0700 (and the home 0700) if missing.
-- `safety.GUARDED`: the folders under the user's home that the system guards: `Desktop`, `Documents`, `Downloads`, `Library/Mail`, `Library/Messages`, `Library/Safari`, `Library/Mobile Documents`, `Library/CloudStorage`, `Library/Containers`, `Library/Group Containers`, `Library/Application Support/AddressBook`, `Library/Calendars`, `Pictures`, `Movies`, `Music`; and anything under `/Volumes`.
-- `safety.lexically_guarded(path: str, home_dir: Path) -> bool`: decided from the path's text alone (through `canonical_hint`, ignoring case): true when it is one of `GUARDED` or below it. It makes no file-system call.
-- `safety.resolve(path: Path, home_dir: Path) -> Path`: follows symbolic links one component at a time, at most 40 hops. Before every file-system call it checks the prefix it is about to touch with `lexically_guarded`, and raises `safety.Refused` when that prefix is guarded. So nothing inside a guarded folder is ever touched, not even for its metadata. It never calls `os.path.realpath`.
-- `safety.is_guarded(path: Path, home_dir: Path) -> bool`: true when `lexically_guarded` says so or `resolve` refuses.
-- `safety.open_allowed(path: Path, roots: Sequence[Path], home_dir: Path) -> BinaryIO`: resolves the path with `resolve`, raises `safety.Refused` unless the result lies under a root (each root resolved the same way); opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, requires a regular file of at most 1 MiB (`MAX_READ`), then clears non-blocking.
-- `safety.location_class(path: str | None, home_dir: Path) -> str`, one of `LOCATIONS`, for a kernel-reported path:
+- `model.Event(ts: int, kind: str, subject: str, attrs: Mapping[str, object])`, frozen. `attrs` must be a mapping whose values are `str`, `int`, `bool`, `None` or lists of `str`, and every string must encode as UTF-8; anything else raises `ValueError`.
+
+*Text helpers (no file-system call in any of them)*
+- `safety.norm(text: str) -> str`: `NFD(casefold(NFD(text)))`, the form in which names are compared.
+- `safety.canonical_hint(path: str) -> str`: a claimed path made comparable with a kernel-reported one: a leading `/System/Volumes/Data` removed; `/tmp`, `/var` and `/etc` mapped to `/private/tmp`, `/private/var`, `/private/etc`; `.` and `..` segments folded. It works component by component, compares components through `norm`, and keeps the original spelling of everything it does not replace.
+- `safety.join_key(path: str) -> str`: `norm(canonical_hint(path))`.
+
+*The guard*
+- `safety.Refused(Exception)` with `reason: str`, one of `"guarded"`, `"missing"`, `"outside_roots"`, `"not_regular"`, `"not_a_folder"`, `"too_large"`, `"loop"`, `"bad_path"`, `"bad_arguments"`, `"unknown_tool"`. Its text never holds a path.
+- `safety.GUARDED_HOME = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")`, `safety.MAX_READ = 1_048_576`, `safety.MAX_HOPS = 40`, `safety.MAX_LIST = 10_000`.
+- `safety.Guard(home_dir: Path)`: `home_dir` must be absolute and not empty, else `ValueError`. It resolves the home once and guards both spellings, the one given and the resolved one.
+- `Guard.lexically_guarded(path: str) -> bool`, decided from the text alone, through `canonical_hint` and `norm`. True when:
+  - the first component is `.vol`, `.nofollow` or `.resolve`;
+  - the path is under `/Volumes`;
+  - the path is under the home, in one of `GUARDED_HOME` or below it;
+  - the path is under the home's `Library`, except `Library/LaunchAgents` and below;
+  - the path is under `/Users/<name>` for a name that is neither the home's nor `Shared`;
+  - the text is not a valid path (a NUL, a lone surrogate, not absolute).
+- `Guard.resolve(path: Path, *, must_exist: bool = False) -> Path`: follows symbolic links one component at a time, at most `MAX_HOPS` hops (`reason="loop"` past that).
+  - Before every file-system call it checks the prefix it is about to touch with `lexically_guarded` and raises `Refused("guarded")` when it is guarded. Nothing inside a guarded folder is touched, not even for its metadata.
+  - A component that does not exist: with `must_exist`, `Refused("missing")`. Otherwise the rest is appended as text, each prefix still checked; a `..` after a missing component raises `Refused("bad_path")`.
+  - An `lstat` error other than "does not exist" raises `Refused("bad_path")`. It is never treated as missing.
+  - It never calls `os.path.realpath`.
+- `Guard.is_guarded(path: Path) -> bool`: false only when `resolve(path)` succeeds and its result is not `lexically_guarded`.
+- `Guard.read(path: Path, roots: Sequence[Path]) -> bytes`:
+  - `roots` given as a `str` raises `Refused("bad_arguments")`;
+  - resolves with `must_exist=True`; the result must lie under a root (each root resolved the same way), else `Refused("outside_roots")`;
+  - the walk's last `lstat` must show a regular file before anything is opened, else `Refused("not_regular")`: a FIFO, a device or a folder is never opened;
+  - opens with `O_RDONLY | O_NONBLOCK` and `os.O_NOFOLLOW_ANY` where `os` has it, else `os.O_NOFOLLOW`;
+  - `fstat` must show the same device and inode as that `lstat`, and a regular file;
+  - reads at most `MAX_READ + 1` bytes and raises `Refused("too_large")` when it got more than `MAX_READ`;
+  - returns the bytes. No file object leaves the function.
+- `Guard.listdir(folder: Path, roots: Sequence[Path]) -> list[str]`: the same resolution and root rule for a folder (`Refused("not_a_folder")` for anything else); opens it with `O_RDONLY | O_DIRECTORY` and the same no-follow flag; lists through the descriptor; returns at most `MAX_LIST` names, sorted.
+- `Guard.location_class(path: str | None) -> str`, one of `model.LOCATIONS`, from the text alone:
+  - `None` → `unknown`;
+  - under `/Volumes` → `volume`;
   - `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/Library/Apple` → `system`;
   - `/Applications`, `~/Applications` → `applications`;
   - `/opt/homebrew`, `/usr/local`, `/nix` → `package_store`;
   - `~/Downloads` → `downloads`;
-  - `/private/tmp`, `/tmp`, `/private/var/folders`, `/var/folders`, `/private/var/tmp` → `temporary`;
+  - `/private/tmp`, `/private/var/folders`, `/private/var/tmp` (and their `/tmp`, `/var` spellings) → `temporary`;
   - anywhere else under the home, or under `/Users/Shared` → `user_writable`;
-  - everything else, and `None` → `other`.
-  A leading `/System/Volumes/Data` is removed first, and comparison ignores case.
-- `safety.canonical_hint(path: str) -> str`: a claimed path made comparable with a kernel-reported one, without touching the file: a leading `/System/Volumes/Data` removed; `/tmp`, `/var` and `/etc` mapped to `/private/tmp`, `/private/var`, `/private/etc`; `.` and `..` segments folded.
-- `safety.run_tool(name: str, args: Sequence[str], *, env: Mapping[str, str] | None = None, timeout: int = 20) -> tuple[int, bytes]`: `name` must be `"lsof"`, `"last"` or `"launchctl"`; otherwise `safety.Refused`. It runs the tool's absolute path with `check=False`, no shell, and returns `(returncode, stdout)`; a timeout or start failure returns `(-1, b"")`. For `launchctl` the first argument must be `bootstrap`, `bootout` or `print`, and the second must start with `gui/`.
+  - everything else → `other`.
+
+*The cell's folder and the command runner*
+- `safety.cell_folder(home: Home) -> Path`: `<home>/sense`, created 0700 (and the home 0700) if missing. An existing `sense` that is a link or not a folder raises `Refused("not_a_folder")`; a wider mode is narrowed to 0700.
+- `safety.AGENT_LABEL = "local.tesseract-gate.sense"`.
+- `safety.run_tool(name: str, args: Sequence[str], *, env: Mapping[str, str] | None = None, timeout: int = 20) -> tuple[int, bytes]`:
+  - `name` must be `"lsof"` (`/usr/sbin/lsof`), `"last"` (`/usr/bin/last`) or `"launchctl"` (`/bin/launchctl`), else `Refused("unknown_tool")`;
+  - `args` must be a list or tuple of `str`; a bare `str` raises `Refused("bad_arguments")`;
+  - for `launchctl` only these three shapes pass, anything else raises `Refused("bad_arguments")`:
+    - `["bootstrap", "gui/<digits>", <a path ending in "/Library/LaunchAgents/local.tesseract-gate.sense.plist">]`
+    - `["bootout", "gui/<digits>/local.tesseract-gate.sense"]`
+    - `["print", "gui/<digits>/local.tesseract-gate.sense"]`
+  - every refusal happens before anything is started;
+  - it runs the absolute path with no shell and `check=False`, and returns `(returncode, stdout)`; a timeout or a start failure returns `(-1, b"")`.
+
+**Rules for the tests of this task**
+- Guarded folders are built under `tmp_path` as a stand-in home. No test reads, lists or stats the real `~/Downloads`, `~/Desktop` or `~/Documents`.
+- "Not touched" is judged by inode, not by the function under test: before the calls, the test collects `(st_dev, st_ino)` of everything inside the stand-in guarded folders; it wraps `os.lstat`, `os.stat`, `os.readlink`, `os.open`, `os.scandir` and `os.listdir` to record their path arguments; afterwards no recorded path may name one of those inodes (checked with the unwrapped functions).
+- A test that could hang (a FIFO) runs under a 5-second alarm and fails when it fires.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_open_allowed_reads_inside_a_root(tmp_path): ...            # returns the bytes
-def test_open_allowed_refuses_outside_roots(tmp_path): ...          # Refused
-def test_open_allowed_refuses_a_link_into_a_guarded_folder(tmp_path):
+# --- resolve and the guard ---
+def test_read_inside_a_root(tmp_path): ...                           # returns the bytes
+def test_read_refuses_outside_roots(tmp_path): ...                   # Refused, reason "outside_roots"
+def test_read_refuses_a_link_into_a_guarded_folder(tmp_path):
     home = tmp_path / "home"; (home / "Downloads").mkdir(parents=True); root = home / "Library" / "LaunchAgents"; root.mkdir(parents=True)
-    (home / "Downloads" / "secret.plist").write_bytes(b"x"); (root / "a.plist").symlink_to(home / "Downloads" / "secret.plist")
-    with pytest.raises(safety.Refused): safety.open_allowed(root / "a.plist", [root], home)
-def test_open_allowed_refuses_fifo_folder_and_oversize(tmp_path): ...   # a FIFO does not block; each raises Refused
-def test_nothing_inside_a_guarded_folder_is_touched(tmp_path, monkeypatch):
-    # os.lstat, os.stat, os.readlink, os.open and os.scandir are wrapped to record every path they are given; then is_guarded,
-    # resolve and open_allowed are called on a guarded path, on a link into a guarded folder, and on a chain of two links:
-    # no recorded path lies in a guarded folder
-@pytest.mark.parametrize("rel", ["Desktop/x", "Documents/a/b", "Downloads/x", "Library/Mail/x", "Library/Mobile Documents/x"])
-def test_is_guarded(rel, tmp_path): assert safety.is_guarded(tmp_path / rel, tmp_path)
-def test_is_guarded_false_for_ordinary_places(tmp_path): ...       # ~/src, ~/.local/bin, ~/Library/LaunchAgents
-@pytest.mark.parametrize("path,cls", [("/usr/bin/python3", "system"), ("/usr/local/bin/x", "package_store"),
-    ("/opt/homebrew/bin/git", "package_store"), ("/Applications/X.app/Contents/MacOS/X", "applications"),
-    ("/private/tmp/x", "temporary"), ("/System/Volumes/Data/private/tmp/x", "temporary"), ("/TMP/x", "temporary"),
-    ("/private/var/folders/ab/cd/T/x", "temporary"), ("HOME/Downloads/x", "downloads"), ("HOME/downloads/x", "downloads"),
-    ("HOME/src/x", "user_writable"), ("/Users/Shared/x", "user_writable"), ("/Library/Foo/x", "other"), (None, "other")])
-def test_location_class(path, cls, tmp_path): ...                  # "HOME" stands for the test home
-def test_canonical_hint():
-    assert safety.canonical_hint("/tmp/a/../x") == "/private/tmp/x" and safety.canonical_hint("/System/Volumes/Data/Users/a/x") == "/Users/a/x"
-def test_run_tool_refuses_unknown_tools_and_launchctl_verbs():
-    for bad in (("sudo", ["x"]), ("launchctl", ["kickstart", "gui/501/x"]), ("launchctl", ["bootout", "system/x"])):
-        with pytest.raises(safety.Refused): safety.run_tool(*bad)
-def test_run_tool_reports_a_timeout_as_failure(monkeypatch): ...   # (-1, b"")
+    (home / "Downloads" / "secret.plist").write_bytes(b"GUARDED"); (root / "a.plist").symlink_to(home / "Downloads" / "secret.plist")
+    with pytest.raises(safety.Refused) as e: safety.Guard(home).read(root / "a.plist", [root, home])   # home is a root too: only the guard refuses
+    assert e.value.reason == "guarded"
+def test_missing_name_then_dotdot_is_refused(tmp_path): ...          # root/nope/../Downloads/secret.plist: is_guarded True, read raises, the bytes never returned
+def test_a_link_hiding_dotdot_after_a_missing_name_is_refused(tmp_path): ...   # root/x.plist -> "nope/../../../Downloads/secret.plist"
+def test_read_refuses_a_missing_file(tmp_path): ...                  # reason "missing"
+@pytest.mark.parametrize("spelling", ["nofollow", "vol", "resolve", "ligature_system_volumes_data", "upper_case", "nfd_home", "trailing_slash", "dotdot_into_guarded"])
+def test_alternate_spellings_are_guarded(spelling, tmp_path): ...    # each reaches the stand-in Downloads by another spelling: lexically_guarded or is_guarded is True, read raises
+def test_a_home_reached_through_a_link_guards_both_spellings(tmp_path): ...
+def test_nothing_inside_a_guarded_folder_is_touched(tmp_path, monkeypatch): ...   # the inode rule above, over: a guarded path, a link into it, a chain of two links, a relative link, both missing-name forms, every alternate spelling
+def test_relative_link_targets_resolve_like_the_kernel(tmp_path): ...   # unguarded fixtures: resolve(p) == Path(os.path.realpath(p))
+def test_an_lstat_error_other_than_missing_is_refused(tmp_path, monkeypatch): ...   # PermissionError on one component -> Refused "bad_path", nothing further touched
+def test_resolve_never_calls_realpath(tmp_path, monkeypatch): ...    # os.path.realpath replaced by a function that fails the test
+def test_a_link_loop_is_refused(tmp_path): ...                       # reason "loop"
+def test_bad_text_is_refused_not_raised(tmp_path): ...               # NUL, a lone surrogate, a relative path: is_guarded True; read raises Refused "bad_path" or "guarded"
+def test_guard_rejects_an_empty_or_relative_home(): ...              # ValueError
+# --- read and listdir ---
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW_ANY"), reason="needs O_NOFOLLOW_ANY")
+def test_read_refuses_when_a_folder_is_swapped_for_a_link_after_resolving(tmp_path, monkeypatch): ...   # os.open wrapped: just before the real open, the parent folder becomes a link into the stand-in Downloads -> an error is raised and the guarded bytes are never returned
+def test_the_no_follow_flag_is_passed_to_open(tmp_path, monkeypatch): ...   # os.O_NOFOLLOW_ANY where it exists, else os.O_NOFOLLOW
+def test_read_is_bounded_even_when_the_file_grows(tmp_path, monkeypatch): ...   # os.fstat reports 10 bytes for a 3 MiB file -> Refused "too_large"; exactly MAX_READ bytes passes
+def test_read_never_opens_a_fifo_a_folder_or_a_device(tmp_path, monkeypatch): ...   # under a 5 s alarm; os.open not called for them; reason "not_regular"
+def test_listdir_lists_an_allowed_folder_sorted(tmp_path): ...
+def test_listdir_refuses_a_guarded_folder_a_link_into_one_and_a_file(tmp_path): ...
+def test_roots_given_as_a_string_are_refused(tmp_path): ...          # reason "bad_arguments"
+# --- lists and limits ---
+def test_guarded_list_is_pinned(tmp_path):
+    assert safety.GUARDED_HOME == ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")
+    # and: Library/LaunchAgents/x is not guarded; Library/Mail/x, "Library/Application Support/x", .Trash/x, /Volumes/X/y and /Users/other/x are; /Users/Shared/x is not
+def test_limits_are_pinned(): assert (safety.MAX_READ, safety.MAX_HOPS, safety.MAX_LIST) == (1_048_576, 40, 10_000)
+# --- text helpers ---
+@pytest.mark.parametrize("path,cls", [("/usr/bin/python3", "system"), ("/bin/ls", "system"), ("/sbin/ping", "system"), ("/Library/Apple/x", "system"),
+    ("/usr/local/bin/x", "package_store"), ("/opt/homebrew/bin/git", "package_store"), ("/nix/store/x", "package_store"),
+    ("/Applications/X.app/Contents/MacOS/X", "applications"), ("HOME/Applications/X.app/x", "applications"),
+    ("/private/tmp/x", "temporary"), ("/tmp/x", "temporary"), ("/System/Volumes/Data/private/tmp/x", "temporary"), ("/TMP/x", "temporary"),
+    ("/private/var/folders/ab/cd/T/x", "temporary"), ("/private/var/tmp/x", "temporary"), ("HOME/Downloads/x", "downloads"), ("HOME/downloads/x", "downloads"),
+    ("HOME/src/x", "user_writable"), ("HOME/Library/Application Support/X/x", "user_writable"), ("/Users/Shared/x", "user_writable"),
+    ("/Volumes/Image/x", "volume"), ("/Library/Foo/x", "other"), (None, "unknown")])
+def test_location_class(path, cls, tmp_path): ...                    # "HOME" stands for the test home; no file-system call is made
+def test_canonical_hint_and_join_key():
+    assert safety.canonical_hint("/tmp/a/../x") == "/private/tmp/x" and safety.canonical_hint("/var/x") == "/private/var/x" and safety.canonical_hint("/etc/x") == "/private/etc/x"
+    assert safety.canonical_hint("/System/Volumes/Data/Users/A/x") == "/Users/A/x"            # the rest keeps its spelling
+    assert safety.canonical_hint("/Syﬆem/Volumes/Data/Users/a/x") == "/Users/a/x"       # a ligature spelling is not mis-sliced
+    assert safety.join_key("/BIN/Sleep") == safety.join_key("/bin/sleep")
+# --- the cell's folder and the runner ---
+def test_cell_folder_is_private_and_refuses_a_link_or_file(tmp_path): ...   # 0700; a wide mode narrowed; a link or a file -> Refused "not_a_folder"
+def test_run_tool_refuses_before_starting(monkeypatch):               # subprocess.run replaced by a function that fails the test
+    for name, args in (("sudo", ["x"]), ("launchctl", ["kickstart", "gui/501/local.tesseract-gate.sense"]), ("launchctl", ["bootout", "system/local.tesseract-gate.sense"]),
+                       ("launchctl", ["bootout", "gui/501/com.other.agent"]), ("launchctl", ["bootstrap", "gui/501", "/tmp/other.plist"]),
+                       ("launchctl", ["print", "gui/501/local.tesseract-gate.sense", "extra"]), ("lsof", "-nP")):
+        with pytest.raises(safety.Refused): safety.run_tool(name, args)
+def test_run_tool_allows_the_three_launchctl_shapes(monkeypatch): ...  # recorder: the argv starts with /bin/launchctl
+def test_run_tool_reports_a_timeout_and_a_missing_tool_as_failure(monkeypatch): ...   # (-1, b"")
+# --- model ---
 def test_identity_subjects():
     k = ExecKey(7, 1_700_000_000_000_000, 3)
     assert Identity("platform", "platform", "com.apple.ls", "aa").subject(k) == "program:platform:com.apple.ls"
     assert Identity("team", "ABCDE12345", "com.x.app", "bb").subject(k) == "program:team:ABCDE12345:com.x.app"
     assert Identity("local", None, "com.apple.zsh", "cc").subject(k) == "program:code:cc"       # a borrowed identifier names nothing
     assert Identity("unsigned", None, None, None).subject(k) == "program:exec:7.1700000000000000.3"
+    assert Identity("platform", "platform", None, "aa").subject(k) == "program:exec:7.1700000000000000.3"   # no identifier: named by the execution
+    assert Identity("team", None, "com.x.app", "bb").subject(k) == "program:exec:7.1700000000000000.3"      # no team: named by the execution
     assert Identity.unknown().subject(k) == "program:exec:7.1700000000000000.3"
-def test_event_attrs_reject_nested_and_bytes(): ...                # ValueError for a dict, bytes or float in attrs
+def test_event_attrs_are_checked(): ...                               # ValueError for: not a mapping, a nested dict, bytes, a float, a string with a lone surrogate
 ```
 
-- [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/test_sense_safety.py tests/test_sense_model.py -q`. Expected: FAIL with `ModuleNotFoundError: No module named 'tesseract_gate.sense'`.
+- [ ] **Step 2: Run** `.venv/bin/python -m pytest tests/test_sense_safety.py tests/test_sense_model.py -q`. Expected: FAIL.
 - [ ] **Step 3: Implement** the four files.
 - [ ] **Step 4: Run** the task's tests, then the full suite. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(gate): sense package, model and the safety layer`
