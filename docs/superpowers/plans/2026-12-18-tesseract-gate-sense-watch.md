@@ -835,8 +835,11 @@ def test_a_busy_store_is_not_moved_aside(tmp_path): ...      # another connectio
 def test_ten_failing_ticks_end_the_loop_with_23(tmp_path, monkeypatch): ...
 def test_live_equals_replay(tmp_path): ...                   # the stored verdicts equal Engine over store.events() with the same seeds
 def test_arguments_never_reach_the_store(tmp_path):          # macOS, real organs
-    child = subprocess.Popen(["/bin/sleep", "30", "--token=SECRETMARKER-7f3a"]); observer.run(home, once=True)
-    blob = b"".join(p.read_bytes() for p in (home.root / "sense").iterdir() if p.is_file())
+    # `/bin/sleep 30 --token=…` exits at once on this macOS, so the child is a Python that keeps its arguments and dies when terminated
+    child = subprocess.Popen(["/usr/bin/python3", "-c", "import time; time.sleep(30)", "--token=SECRETMARKER-7f3a"])
+    assert any("SECRETMARKER-7f3a" in a for a in kernel.args_cwd(child.pid)[0])     # the kernel really holds the marker
+    observer.run(home, once=True)
+    blob = b"".join(p.read_bytes() for p in (home.root / "sense").iterdir() if p.is_file())   # every file: the log (-wal) holds the newest events
     assert b"SECRETMARKER-7f3a" not in blob
 def test_restart_closes_what_ended_and_keeps_what_runs(tmp_path):   # macOS, real organs
     # two children; run once; kill one; run once again: exactly one exec_end (while_down true) and no second exec_start for the survivor
