@@ -82,6 +82,10 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def not_a_plist(data: bytes) -> str:
+    return "unreadable:not_a_plist:" + hashlib.sha256(data).hexdigest()
+
+
 # --- the folders and the roots --------------------------------------------------------------------------------------
 
 def test_the_real_folders_and_roots():
@@ -100,7 +104,7 @@ def test_the_real_folders_and_roots():
 def test_program_wins_over_program_arguments(guard, agents):
     path = plist(agents / "a.plist", Label="a", Program="/private/tmp/.h/implant", ProgramArguments=["/usr/bin/true"])
     item = read_item(path, "user-agent", guard)
-    assert item == Item(str(path), "user-agent", sha(path), True, "a", "/private/tmp/.h/implant", None)
+    assert item == Item(str(path), "user-agent", sha(path), True, "a", "/private/tmp/.h/implant", None, "temporary")
 
 
 def test_program_arguments_zero_when_there_is_no_program(guard, agents):
@@ -152,14 +156,14 @@ def test_a_program_reached_through_a_link_is_stored_with_links_followed(guard, t
 ])
 def test_a_value_of_the_wrong_type_makes_the_item_unreadable(guard, agents, values):
     path = plist(agents / "a.plist", **values)
-    assert read_item(path, "user-agent", guard) == Item(str(path), "user-agent", "unreadable:not_a_plist", False,
-                                                        None, None, None)
+    assert read_item(path, "user-agent", guard) == Item(str(path), "user-agent", not_a_plist(path.read_bytes()),
+                                                        False, None, None, None, "unknown")
 
 
 def test_a_plist_that_is_not_a_dictionary_is_unreadable(guard, agents):
     path = agents / "a.plist"
     path.write_bytes(plistlib.dumps(["/bin/sh"]))
-    assert read_item(path, "user-agent", guard).fingerprint == "unreadable:not_a_plist"
+    assert read_item(path, "user-agent", guard).fingerprint == not_a_plist(path.read_bytes())
 
 
 def test_text_that_is_not_utf8_is_stored_with_escapes(guard, agents, monkeypatch):
@@ -205,7 +209,7 @@ def test_read_item_never_raises(data):
     assert isinstance(item, Item)
     assert item.path == "/x/a.plist" and item.scope == "daemon"
     if not item.readable:
-        assert item.fingerprint == "unreadable:not_a_plist"
+        assert item.fingerprint == not_a_plist(data)
         assert (item.label, item.program, item.script) == (None, None, None)
     else:
         assert item.fingerprint == hashlib.sha256(data).hexdigest()
@@ -223,7 +227,7 @@ def test_read_item_never_raises_on_deep_binary_nesting():
     data += bytes(6) + bytes([4, 2]) + (count + 1).to_bytes(8, "big") + (0).to_bytes(8, "big") \
         + offsets_at.to_bytes(8, "big")
     item = read_item(Path("/x/a.plist"), "daemon", GarbageGuard(bytes(data)))
-    assert item.fingerprint == "unreadable:not_a_plist"
+    assert item.fingerprint == not_a_plist(bytes(data))
 
 
 # --- polls: new, changed, removed ----------------------------------------------------------------------------------
@@ -236,7 +240,7 @@ def test_first_ever_poll_reports_existing_items_as_new(guard, folders):
     assert set(found) == {subject(a), subject(d)} and len(events) == 2
     ev = found[subject(d)]
     assert ev.ts == NOW and ev.kind == "startup_item"
-    assert dict(ev.attrs) == {"change": "new", "scope": "daemon", "readable": True, "label": "d",
+    assert dict(ev.attrs) == {"change": "new", "scope": "daemon", "readable": True, "why": None, "label": "d",
                               "program": "/private/tmp/.h/implant", "program_location": "temporary", "script": None}
     assert found[subject(a)].attrs["scope"] == "user-agent"
     assert found[subject(a)].attrs["program_location"] == guard.location_class(str(guard.resolve(Path("/usr/bin/true"))))
@@ -296,12 +300,15 @@ def test_an_item_that_cannot_be_read_is_still_reported(guard, agents):
         events = StartupOrgan(guard, {}).poll(NOW)
     found = items_of(events)
     assert len(events) == 4
-    why = {k.rsplit("/", 1)[1]: (e.attrs["change"], e.attrs["readable"], e.attrs["program"], e.attrs["label"])
-           for k, e in found.items()}
-    assert why == {name: ("new", False, None, None)
-                   for name in ("broken.plist", "fifo.plist", "folder.plist", "large.plist")}
+    why = {k.rsplit("/", 1)[1]: (e.attrs["change"], e.attrs["readable"], e.attrs["program"], e.attrs["label"],
+                                 e.attrs["why"]) for k, e in found.items()}
+    assert why == {"broken.plist": ("new", False, None, None, "not_a_plist"),
+                   "fifo.plist": ("new", False, None, None, "not_regular"),
+                   "folder.plist": ("new", False, None, None, "not_regular"),
+                   "large.plist": ("new", False, None, None, "too_large")}
     with alarm(5):
-        assert read_item(agents / "broken.plist", "user-agent", guard).fingerprint == "unreadable:not_a_plist"
+        assert read_item(agents / "broken.plist", "user-agent", guard).fingerprint \
+            == not_a_plist((agents / "broken.plist").read_bytes())
         assert read_item(agents / "fifo.plist", "user-agent", guard).fingerprint == "unreadable:not_regular"
         assert read_item(agents / "folder.plist", "user-agent", guard).fingerprint == "unreadable:not_regular"
         assert read_item(agents / "large.plist", "user-agent", guard).fingerprint == "unreadable:too_large"
@@ -314,7 +321,7 @@ def test_an_io_error_is_unreadable_io(guard, agents, monkeypatch):
         raise OSError(5, "Input/output error")
     monkeypatch.setattr(safety.Guard, "read", broken)
     assert read_item(path, "user-agent", guard) == Item(str(path), "user-agent", "unreadable:io", False, None, None,
-                                                        None)
+                                                        None, "unknown")
 
 
 def test_a_name_that_is_not_utf8_is_an_unreadable_item(guard, agents, monkeypatch):
@@ -354,7 +361,8 @@ def test_a_link_to_a_plist_under_an_item_root_is_read(guard, tmp_path, folders, 
     link = folders[1][0] / "tool.plist"
     link.symlink_to(target)
     item = read_item(link, "system-agent", guard)
-    assert item == Item(str(link), "system-agent", sha(target), True, "tool", "/private/tmp/.h/implant", None)
+    assert item == Item(str(link), "system-agent", sha(target), True, "tool", "/private/tmp/.h/implant", None,
+                        "temporary")
 
 
 def test_a_link_to_a_plist_in_another_startup_folder_is_read(guard, folders):
@@ -396,7 +404,7 @@ def test_an_unreadable_item_that_becomes_readable_is_changed(guard, agents):
     organ = StartupOrgan(guard, {})
     (ev,) = organ.poll(NOW)
     assert ev.attrs["readable"] is False
-    assert organ.snapshot() == {str(path): "unreadable:not_a_plist"}
+    assert organ.snapshot() == {str(path): not_a_plist(b"not a plist")}
     plist(path, Label="a", ProgramArguments=["/usr/bin/true"])
     (ev,) = organ.poll(NOW + 60)
     assert ev.attrs["change"] == "changed" and ev.attrs["readable"] is True and ev.attrs["label"] == "a"
@@ -468,32 +476,150 @@ def test_a_listing_failure_keeps_items_known_only_from_the_record(guard, agents,
     assert organ.snapshot() == previous
 
 
-# --- programs for the join (Decision 6) ----------------------------------------------------------------------------
-
-def test_programs_maps_the_join_key_to_the_subject(guard, tmp_path, agents):
-    real = tmp_path / "bin" / "Tool"
-    real.parent.mkdir()
-    real.write_bytes(b"")
-    (tmp_path / "alias").symlink_to(tmp_path / "bin")
-    linked = plist(agents / "linked.plist", Program=f"{tmp_path}/alias/Tool")
-    cased = plist(agents / "cased.plist", ProgramArguments=[f"{tmp_path}/bin/TOOL2", "x"])
-    relative = plist(agents / "relative.plist", ProgramArguments=["tool"])
-    plist(agents / "none.plist", Label="none")
-    organ = StartupOrgan(guard, {})
-    assert organ.programs() == {}
-    organ.poll(NOW)
-    programs = organ.programs()
-    resolved = str(guard.resolve(real))
-    assert programs == {safety.join_key(resolved): subject(linked),
-                        safety.join_key(str(guard.resolve(Path(f"{tmp_path}/bin/TOOL2")))): subject(cased)}
-    assert safety.join_key(f"{tmp_path}/bin/tool") in programs                 # another letter case joins
-    assert resolved not in programs                                              # never the raw path
-    assert subject(relative) not in programs.values()
-
-
 def test_the_organ_makes_no_file_system_call_of_its_own():
     source = Path(startup.__file__).read_text()
     for call in ("os.stat", "os.lstat", "os.path", "open(", "readlink", "read_bytes", "iterdir", "scandir",
                  "exists(", "subprocess", "socket", "import os"):
         assert call not in source, call
     assert source.count("listdir(") == source.count("guard.listdir(")
+
+
+# --- fix round 1 ----------------------------------------------------------------------------------------------------
+
+def test_a_change_behind_an_item_that_is_not_understood_is_changed(guard, agents):
+    path = agents / "a.plist"
+    path.write_bytes(b"{ Label = a; ProgramArguments = (/usr/bin/true); }")      # the old plain-text form
+    organ = StartupOrgan(guard, {})
+    (ev,) = organ.poll(NOW)
+    assert ev.attrs["readable"] is False and ev.attrs["why"] == "not_a_plist"
+    assert organ.poll(NOW + 60) == []
+    path.write_bytes(b"{ Label = a; ProgramArguments = (/private/tmp/.h/implant); }")
+    (ev,) = organ.poll(NOW + 120)
+    assert ev.attrs["change"] == "changed" and ev.attrs["readable"] is False and ev.attrs["why"] == "not_a_plist"
+    assert organ.snapshot() == {str(path): not_a_plist(path.read_bytes())}
+
+
+@pytest.mark.parametrize("before, after", [
+    (b"\n", b""), (b"  \t\r\n", b""), (b"\xef\xbb\xbf", b""), (b"\xef\xbb\xbf\n\n", b""),
+    (b"", b"\ntrailing bytes"), (b"", b"\0\0\0"), (b"\n ", b"<plist><dict></dict></plist>"),
+])
+def test_what_the_system_reader_tolerates_is_understood(guard, agents, before, after):
+    data = before + plistlib.dumps({"Label": "a", "Program": "/private/tmp/.h/implant"}) + after
+    path = agents / "a.plist"
+    path.write_bytes(data)
+    item = read_item(path, "user-agent", guard)
+    assert item.readable and item.label == "a" and item.program == "/private/tmp/.h/implant"
+    assert item.fingerprint == hashlib.sha256(data).hexdigest()
+
+
+def test_a_binary_plist_after_blank_space_is_not_understood(guard, agents):
+    data = b"\n" + plistlib.dumps({"Label": "a"}, fmt=plistlib.FMT_BINARY)
+    path = agents / "a.plist"
+    path.write_bytes(data)
+    assert read_item(path, "user-agent", guard).fingerprint == not_a_plist(data)
+
+
+@pytest.mark.parametrize("name", ["UPPER.PLIST", "Mixed.Plist", "x.pLiSt"])
+def test_the_suffix_is_matched_without_regard_to_letter_case(guard, agents, name):
+    path = plist(agents / name, Label="x", Program="/private/tmp/.h/implant")
+    organ = StartupOrgan(guard, {})
+    (ev,) = organ.poll(NOW)
+    assert ev.subject == subject(path) and ev.attrs["readable"] is True
+    assert organ.snapshot() == {str(path): sha(path)}
+
+
+def test_a_program_the_guard_refused_has_location_unknown(guard, home, agents):
+    documents = home / "Documents"
+    documents.mkdir()
+    (documents / "implant").write_bytes(b"")
+    fake = home / "Applications" / "Fake.app" / "Contents" / "MacOS"
+    fake.mkdir(parents=True)
+    (fake / "run").symlink_to(documents / "implant")
+    path = plist(agents / "a.plist", Program=str(fake / "run"))
+    item = read_item(path, "user-agent", guard)
+    assert item.program == safety.canonical_hint(str(fake / "run")) and item.program_location == "unknown"
+    (ev,) = StartupOrgan(guard, {}).poll(NOW)
+    assert ev.attrs["program_location"] == "unknown"
+    assert guard.location_class(str(fake / "run")) == "applications"          # what the claimed text would give
+
+
+def test_a_program_under_a_file_has_location_unknown(guard, agents, tmp_path):
+    (tmp_path / "file").write_bytes(b"")
+    path = plist(agents / "a.plist", Program=f"{tmp_path}/file/x")
+    item = read_item(path, "user-agent", guard)
+    with pytest.raises(safety.Refused):
+        guard.resolve(Path(f"{tmp_path}/file/x"))
+    assert item.program_location == "unknown"
+
+
+def test_a_followed_program_has_the_location_of_its_real_path(guard, home, agents, tmp_path):
+    real = tmp_path / "pkg" / "tool"
+    real.parent.mkdir()
+    real.write_bytes(b"")
+    apps = home / "Applications"
+    apps.mkdir()
+    (apps / "tool").symlink_to(real)
+    path = plist(agents / "a.plist", Program=str(apps / "tool"))
+    item = read_item(path, "user-agent", guard)
+    assert item.program == str(guard.resolve(real))
+    assert item.program_location == guard.location_class(item.program) != "applications"
+
+
+def test_the_interpreter_is_also_recognised_by_the_resolved_name(guard, tmp_path, agents):
+    real = tmp_path / "real" / "python3"
+    real.parent.mkdir()
+    real.write_bytes(b"")
+    (tmp_path / "runner").symlink_to(real)
+    path = plist(agents / "a.plist", ProgramArguments=[f"{tmp_path}/runner", "/tmp/x.py"])
+    item = read_item(path, "user-agent", guard)
+    assert item.program == str(guard.resolve(real)) and item.script == "/tmp/x.py"
+
+
+@pytest.mark.parametrize("arguments", [
+    ["/bin/sh", "evil.sh"],                                  # relative: not a path the join can use
+    ["/usr/bin/python3", "x.py"],
+    ["/bin/sh", "/" + "a" * safety.MAX_PATH],                # longer than MAX_PATH bytes
+    ["/bin/sh", "/tmp/a\0b.sh"],                             # not a path
+    ["/usr/bin/perl", "-E", "print 1"],                      # inline code
+])
+def test_a_script_that_is_not_an_absolute_path_is_not_stored(guard, agents, arguments):
+    path = agents / "a.plist"
+    path.write_bytes(plistlib.dumps({"ProgramArguments": arguments}, fmt=plistlib.FMT_BINARY))
+    item = read_item(path, "user-agent", guard)
+    assert item.readable and item.script is None
+
+
+def test_a_script_of_exactly_max_path_bytes_is_stored(guard, agents):
+    script = "/" + "a" * (safety.MAX_PATH - 1)
+    path = plist(agents / "a.plist", ProgramArguments=["/bin/sh", script])
+    assert read_item(path, "user-agent", guard).script == script
+
+
+def test_bash_with_an_option_reports_its_script(guard, agents):
+    path = plist(agents / "a.plist", ProgramArguments=["/bin/bash", "-e", "/x/run.sh"])
+    assert read_item(path, "user-agent", guard).script == "/x/run.sh"
+
+
+def test_a_removed_item_known_from_the_record_says_why_from_its_fingerprint(guard, agents):
+    organ = StartupOrgan(guard, {str(agents / "a.plist"): "unreadable:too_large", str(agents / "b.plist"): "0" * 64})
+    found = items_of(organ.poll(NOW))
+    assert found[subject(agents / "a.plist")].attrs["why"] == "too_large"
+    assert found[subject(agents / "a.plist")].attrs["readable"] is False
+    assert found[subject(agents / "b.plist")].attrs["why"] is None
+
+
+def test_a_name_with_a_surrogate_that_is_not_an_escaped_byte_does_not_raise(guard, agents, monkeypatch):
+    real = safety.Guard.listdir
+
+    def listdir(self, folder, roots):
+        names = real(self, folder, roots)
+        return names + ["bad\ud800.plist"] if Path(folder) == agents else names
+    monkeypatch.setattr(safety.Guard, "listdir", listdir)
+    item = read_item(agents / "bad\ud800.plist", "user-agent", guard)
+    assert item.path == f"{agents}/bad\\ud800.plist" and item.readable is False
+    (ev,) = StartupOrgan(guard, {}).poll(NOW)
+    assert ev.subject == f"startup:{agents}/bad\\ud800.plist"
+
+
+def test_the_organ_has_no_programs_map():
+    assert not hasattr(StartupOrgan, "programs")
