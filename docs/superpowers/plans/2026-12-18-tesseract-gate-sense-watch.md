@@ -72,21 +72,22 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 - `proc_pidinfo(pid, 3, 0, buf, 136)` (`PROC_PIDTBSDINFO`) returns 136 for the caller's own processes only. For another user's process it fails with `EPERM`. Little-endian fields: `pid` at offset 12, `ppid` at 16, `uid` at 20 (each `uint32`); start time seconds at 120 and microseconds at 128 (each `uint64`).
   - **Corrected on 2026-12-21.** This plan first said the call answered for every process. Task 3's probe showed otherwise, and a second probe confirmed it: 248 of 759 processes refused, all of them another user's.
 - `sysctl({1, 14, 1, pid})` (`KERN_PROC_PID`, a `kinfo_proc` of 648 bytes) answers for every process: start time seconds at offset 0 (`int64`) and microseconds at 8 (`int32`); `pid` at 40 (`int32`); effective `uid` at 420 (`uint32`); `ppid` at 560 (`int32`). `kernel.proc` asks it when the first call is refused.
-- `proc_pidinfo(pid, 17, 0, buf, 56)` (`PROC_PIDUNIQIDENTIFIERINFO`) returns 56 for every process. The exec generation is the `int32` at offset 32. When a process execs, its pid and start time stay the same and this value changes.
-- `proc_pidpath(pid, buf, 4096)` works for every process.
+- `proc_pidinfo(pid, 17, 0, buf, 56)` (`PROC_PIDUNIQIDENTIFIERINFO`) returns 56 for every live process, other users' included. It fails for a zombie, which is still listed and still has a row. The exec generation is the `int32` at offset 32. When a process execs, its pid and start time stay the same and this value changes.
+- `proc_pidpath(pid, buf, 4096)` works for other users' processes too. It gives nothing for pid 0, for a zombie, for a program whose file was removed, and for a path longer than 1023 bytes. It follows a file that was moved.
 
 **Code signing** (`csops(pid, op, buf, size)` in libc; returns 0 on success):
 - op 0: status flags, `uint32`. `0x1` valid, `0x4000000` platform binary, `0x20000000` signed.
 - op 5: the code hash, 20 bytes.
 - op 11: the signing identifier; op 14: the team identifier. Both return a blob: 8 bytes of big-endian header (type, total length), then a NUL-terminated string. Op 14 fails with `ENOENT` when there is no team.
 - op 17: the validation category, `uint32`: 1 platform; 2–6 developer-team kinds (6 is Developer ID); 7 local signing; 8 Rosetta; 10 none.
-- All ops work for every process, other users' included.
+- All ops work for other users' processes too. For unsigned code only op 0 answers. With pid 0, `csops` answers for the caller itself, so pid 0 is never asked.
+- A signing identifier may hold any character, a newline and a colon included. One longer than 1015 bytes does not fit the read and counts as missing.
 - A valid, signed process with no team reports category 10. The "ad hoc" status bit is not set for running processes.
 - A binary ad hoc signed with another vendor's team identifier is killed at launch. A borrowed signing identifier alone runs, with category 10.
 
 **The owner's processes only** (each fails for another user's process):
-- arguments: `sysctl({1, 49, pid})` (`KERN_PROCARGS2`); layout `int32 argc`, the executable path, NUL padding, then `argc` NUL-terminated arguments;
-- working directory: `proc_pidinfo(pid, 9, 0, buf, 2352)` (`PROC_PIDVNODEPATHINFO`), the path starts at offset 152;
+- arguments: `sysctl({1, 49, pid})` (`KERN_PROCARGS2`); layout `int32 argc`, the executable path, NUL padding that aligns the first argument to 8 bytes, then `argc` NUL-terminated arguments, then the environment. `argc` can be 0 and the first argument can be empty. A request above `kern.argmax + 4` bytes is refused; a buffer that is too small gets `argc` and zeros, with success;
+- working directory: `proc_pidinfo(pid, 9, 0, buf, 2352)` (`PROC_PIDVNODEPATHINFO`), the path starts at offset 152. A directory longer than 1023 bytes comes back cut from the head, with success, so a result of 768 bytes or more is not trusted;
 - responsible process: `responsibility_get_pid_responsible_for_pid(pid)` in libc, returns −1 for others.
 
 **Arguments and working directory are the process's own word.** A process can rewrite them after it starts.
@@ -118,7 +119,7 @@ Measured on a real Mac (macOS 26, Apple silicon) before this plan was written. U
 ## Decisions this plan makes
 
 1. **One event record, one engine.** Organs emit `Event`s; the store appends them; `evidence.Engine` consumes them in time order and yields verdicts. The observer and `gate sense eval` both use the engine, so replay equals live by construction. Cost if wrong: a second code path to keep in step.
-2. **Class from the kernel**, in this order: `csops` status fails → `unknown`; category 1 or the platform flag → `platform`; a team identifier present → `team`; the valid flag set → `local`; otherwise `unsigned`.
+2. **Class from the kernel**, in this order: `csops` status fails → `unknown`; the valid flag not set → `unsigned`, with no signer, identifier or code hash; category 1 or the platform flag → `platform`; a team identifier present → `team`; otherwise `local`. All reads of one identity belong to one execution: the exec generation is read before and after, and a change gives `unknown`. (Amended on 2026-12-21: the first order gave `team` to a process whose signature no longer held.)
 3. **Subject keys** (strings):
    - `program:platform:<identifier>`
    - `program:team:<team>:<identifier>`
@@ -147,7 +148,7 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
    - `observer.live_organs` builds one `Guard(Path.home())`.
 2. **Reading returns bytes.** `guard.read(path, roots)` returns at most 1 MiB of bytes, or raises. Callers catch `(safety.Refused, OSError)`.
 3. **Task 4, scripts.** No `os.path.isfile`: it follows links. A candidate is the script when `guard.is_guarded(candidate)` is true (taken at the process's word, unchecked), or when `guard.resolve(candidate, must_exist=True)` succeeds (checked). It is hashed only when its name ends in one of `SCRIPT_EXTS`, through `guard.read(candidate, SCRIPT_ROOTS)`, where `SCRIPT_ROOTS` is the home folder, `/private/tmp`, `/private/var/folders`, `/opt/homebrew`, `/usr/local` and `/Users/Shared`.
-4. **Task 6, startup folders.** A folder is listed with `guard.listdir(folder, [folder])`, and each item is read with `guard.read(path, [folder])`.
+4. **Task 6, startup folders.** A folder is listed with `guard.listdir(folder, [folder])`. Each item is read under `startup.item_roots` (item 18 below replaced the first wording, which read under the folder alone).
 5. **Decision 6, the join.** Both sides are compared as `safety.join_key(path)`. The startup organ first resolves the item's program path with `guard.resolve(program)` when that does not refuse, so a link or another letter case still joins the path the kernel reports.
 6. **Task 8, locations.** `model.LOCATIONS` has `volume` (under `/Volumes`) and `unknown` (no path). The fact `user_writable_start` also holds for these two: a program whose file is gone, or that runs from a mounted image, is not quiet.
 7. **Task 11, launchctl.** `safety.run_tool` allows only the cell's own label and plist; `install` uses exactly those shapes.
@@ -168,6 +169,8 @@ Task 1's independent review broke the safety layer's guarantee and found that fo
 19. **The record (Task 2).** `move_aside` returns `Path | None`; `Store.bad_rows` counts rows that could not be read; `store.drop_old_aside` removes moved-aside copies after 30 days; the record carries an `application_id`; pruned text is erased (`secure_delete`).
 20. **The observer (Task 9).** It takes the run lock before it opens the record, and only the lock holder moves a record aside. It keeps the highest wall time seen, does not prune on the first day after a jump of more than a day, and falls back to the packaged rules, visibly, when the local rule file does not parse.
 21. **Connections (Task 5), after its review.** The listing is split only at newlines and the tool runs with `LC_ALL=C`: a program's name could otherwise put its connection under another process. A TCP socket with a remote end counts in every state except `LISTEN` and `CLOSED`. Loopback connections are not reported. Inbound peers are remembered by address alone. At most 50 new connections per process per poll, with one `more` event for the rest, and the memory holds at most 20,000 entries. Lines that cannot be read give an `organ_failure`, so a change of the tool's format cannot silence the organ.
+22. **The kernel organ (Task 3), after its review.** Decision 2 checks the valid flag first, and one identity is read within one execution. `args_cwd` gives `None` for a working directory it cannot trust and never returns a byte of the environment. `list_pids` leaves out pid 0. The platform facts above carry the review's corrections.
+23. **Executions (Task 4) bind every read to one execution:** after reading the row, the identity, the path and the arguments of a new execution, the key is read again; when it changed, nothing is emitted and the next poll announces the new execution.
 
 ## Review Focus
 
