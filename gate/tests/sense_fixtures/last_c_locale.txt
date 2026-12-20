@@ -1,0 +1,12 @@
+alice      ttys003  192.0.2.17             Mon Dec 21 09:14   still logged in
+alice      console                         Mon Dec 21 08:02   still logged in
+bob        ttys001  host7.example.net      Sun Dec 20 22:40 - 23:05  (00:25)
+reboot time                                Sun Dec 20 08:00
+alice      console                         Sat Dec 19 07:55 - crash (1+00:05)
+carol      ttys002  198.51.100.4           Fri Dec 18 13:00 - 13:30  (00:30)
+shutdown time                              Fri Dec  4 18:00
+dave       console                         Thu Dec  3 09:00 - shutdown  (09:00)
+maintenance-01 ttys004                         Thu Dec  3 10:00 - 11:00  (01:00)
+eve        ttys005  203.0.113.250          Wed Dec  2 23:59 - 00:10  (00:11)
+
+wtmp begins Tue Dec  1 08:00:00 +03 2026
