@@ -4,76 +4,219 @@ An execution is `(pid, start time, exec generation)`, so an `exec` inside one pr
 owner's own processes it also names the script an interpreter runs (Decision 4), so that a script does not hide behind
 its interpreter. Arguments are read once, used to find the script, and dropped: none is kept or put in an event.
 
-The script's path is the process's own claim. Whether it exists is asked through `Guard.resolve` alone, and its bytes
-are read only through `Guard.read`, only for a checked file with a script extension under `script_roots`.
+The script's path is the process's own claim, and the one piece of argument text that may be stored. It is stored
+only when it is a path: the resolved path of a claim that `Guard.resolve` found, or the claimed text of a script with
+a script extension inside a guarded folder. Any other claim is known only by a digest of its text. Bytes are read only
+through `Guard.read`, only for a checked file with a script extension under `script_roots`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.model import Event, ExecKey, Identity, ScriptRef
 
 ORGAN = "organ:executions"
 
-INTERPRETER_IDS = frozenset({
-    "com.apple.python3", "com.apple.python2", "com.apple.bash", "com.apple.zsh", "com.apple.sh", "com.apple.dash",
-    "com.apple.ksh", "com.apple.tcsh", "com.apple.perl", "com.apple.ruby", "com.apple.osascript", "node",
+# Signing identifiers of platform and team interpreters, probed on macOS 26 unless marked.
+INTERPRETER_FAMILY: Mapping[str, str] = MappingProxyType({
+    "com.apple.python3": "python",
+    "com.apple.python2": "python",          # older macOS; nothing reports it on macOS 26
+    "com.apple.bash": "bash",               # also what /bin/sh becomes
+    "com.apple.sh": "sh",                   # older macOS; nothing reports it on macOS 26
+    "com.apple.zsh": "zsh",
+    "com.apple.dash": "dash",
+    "com.apple.ksh": "ksh",
+    "com.apple.csh": "tcsh",                # /bin/tcsh and /bin/csh, one program
+    "com.apple.tcsh": "tcsh",               # from the plan; nothing reports it on macOS 26
+    "com.apple.perl": "perl",
+    "com.apple.ruby": "ruby",
+    "com.apple.osascript": "osascript",
+    "node": "node",                         # team code
+    "bun": "bun",                           # team code
 })
+INTERPRETER_IDS = frozenset(INTERPRETER_FAMILY)
+
 FAMILIES = frozenset({"python", "node", "bash", "sh", "zsh", "dash", "ksh", "tcsh", "fish", "perl", "ruby",
                       "osascript", "php", "lua", "deno", "bun"})
-_SHELL_OPTIONS = frozenset({"-o", "-O"})
-OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = {
-    "python": frozenset({"-W", "-X", "-Q"}),
-    "bash": _SHELL_OPTIONS, "sh": _SHELL_OPTIONS, "zsh": _SHELL_OPTIONS, "dash": _SHELL_OPTIONS,
-    "ksh": _SHELL_OPTIONS,
-    "perl": frozenset({"-I", "-M", "-m", "-x"}),
-    "ruby": frozenset({"-I", "-r", "-C"}),
-    "node": frozenset({"-r", "--require", "--import", "--loader"}),
-}
-STOP_OPTIONS: frozenset[str] = frozenset({"-c", "-e", "-m", "-p", "--eval", "--print", "-"})
-SCRIPT_EXTS = (".py", ".sh", ".bash", ".zsh", ".command", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
-
+_ALIASES = {"csh": "tcsh"}
 _VERSION = re.compile(r"-?[0-9]+(?:\.[0-9]+)*$", re.ASCII)
+
+SCRIPT_EXTS = (".py", ".sh", ".bash", ".zsh", ".command", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
+SCRIPT_HOW = ("identifier", "name", "unreadable")
+CLAIM_HEX = 32
+
+
+def _f(*names: str) -> frozenset[str]:
+    return frozenset(names)
+
+
+_SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
+_HELP = ("--help", "--version")
+
+# Options after which there is no script: inline code, a module, standard input, help or version.
+STOP_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
+    "python": _f("-c", "-m", "-", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all", "-V",
+                 "--version"),
+    **{shell: _f("-c", "-s", *_HELP) for shell in _SHELLS},
+    "tcsh": _f("-c", "-s", "--", *_HELP),                 # tcsh refuses `--`
+    "fish": _f("-c", "--command", "-v", "--version", "-h", "--help", "-"),
+    "perl": _f("-e", "-E", "-v", "-V", "-h", "-"),
+    "ruby": _f("-e", "-h", "--help", "--version", "--copyright", "-"),
+    "node": _f("-e", "--eval", "-p", "--print", "-i", "--interactive", "-h", "--help", "-v", "--version", "--run",
+               "-"),
+    "deno": _f("-h", "--help", "-V", "--version"),
+    "bun": _f("-e", "--eval", "-p", "--print", "-h", "--help", "-v", "--version", "--revision"),
+    "php": _f("-r", "-a", "-h", "-v", "-i", "-m", "-B", "-R", "-E", "-", "--help", "--version"),
+    "lua": _f("-e", "-"),
+    "osascript": _f("-e", "-i", "-"),
+})
+
+# Options whose value is the next argument, or for a short option also the rest of the same argument.
+OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = MappingProxyType({
+    "python": _f("-W", "-X", "-Q", "--check-hash-based-pycs"),
+    "bash": _f("-o", "-O", "+o", "+O", "--rcfile", "--init-file"),
+    "sh": _f("-o", "-O", "+o", "+O", "--rcfile", "--init-file"),
+    "zsh": _f("-o", "+o"),
+    "dash": _f("-o", "+o"),
+    "ksh": _f("-o", "+o"),
+    "tcsh": _f(),
+    "fish": _f("-C", "--init-command", "-d", "--debug", "-o", "--debug-output", "--features", "-p", "--profile",
+               "--profile-startup"),
+    "perl": _f("-I"),
+    "ruby": _f("-I", "-r", "-C", "-E", "--encoding", "--external-encoding", "--internal-encoding", "--disable",
+               "--enable", "--dump", "--backtrace-limit"),
+    "node": _f("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file",
+               "--env-file-if-exists", "--title", "--input-type", "-C", "--conditions", "--inspect-port",
+               "--redirect-warnings", "--diagnostic-dir", "--icu-data-dir", "--openssl-config", "--watch-path",
+               "--report-dir", "--report-directory", "--report-filename", "--dns-result-order", "--disable-warning",
+               "--localstorage-file", "--unhandled-rejections", "--cpu-prof-dir", "--cpu-prof-name",
+               "--heap-prof-dir", "--heap-prof-name", "--experimental-default-type", "--trace-event-categories",
+               "--trace-event-file-pattern", "--test-reporter", "--test-reporter-destination", "--stack-size"),
+    "deno": _f("-c", "--config", "-L", "--log-level", "--import-map", "--location", "--seed", "--cert", "--ext"),
+    "bun": _f("-r", "--preload", "--require", "--import", "-c", "--config", "--cwd", "--env-file",
+              "--tsconfig-override", "--port", "--main-fields", "--extension-order", "--conditions", "-d",
+              "--define", "-l", "--loader"),
+    "php": _f("-c", "-d", "-z", "-t", "-S"),
+    "lua": _f("-l"),
+    "osascript": _f("-l", "-s"),
+})
+
+# Short options whose value is only the rest of the same argument, possibly empty; never the next argument.
+_ATTACHED: Mapping[str, frozenset[str]] = {
+    "perl": _f("-M", "-m", "-x", "-i", "-C", "-d", "-D", "-F", "-V"),
+    "ruby": _f("-K", "-T", "-W", "-x", "-F", "-i"),
+}
+# Short options followed by optional digits in the same argument, after which the cluster goes on (`perl -l0e`).
+_DIGITS: Mapping[str, Mapping[str, re.Pattern[str]]] = {
+    "perl": {"-l": re.compile(r"[0-7]*"), "-0": re.compile(r"x[0-9a-fA-F]+|[0-7]*")},
+    "ruby": {"-0": re.compile(r"[0-7]*")},
+}
+# Options whose value is the script itself.
+_SCRIPT_VALUE: Mapping[str, frozenset[str]] = {"php": _f("-f")}
+# Arguments that end the options: the next argument is the script.
+_END: Mapping[str, frozenset[str]] = {
+    **{shell: _f("--", "-") for shell in _SHELLS},
+    "zsh": _f("--", "-", "-b"),
+    "tcsh": _f("-b"),
+}
+_PLUS = frozenset(_SHELLS)                                 # `+x` is an option for the shells
+# Subcommands: the words stepped over before the script, and the words after which there is none.
+_RUN_WORDS: Mapping[str, frozenset[str]] = {"deno": _f("run", "serve"), "bun": _f("run")}
+_OTHER_WORDS: Mapping[str, frozenset[str]] = {
+    "deno": _f("bench", "bundle", "cache", "check", "clean", "compile", "completions", "coverage", "doc", "eval",
+               "fmt", "info", "init", "install", "jupyter", "lint", "lsp", "publish", "add", "remove", "repl", "task",
+               "test", "types", "uninstall", "upgrade", "vendor", "outdated", "x", "update", "help"),
+    "bun": _f("test", "x", "repl", "exec", "install", "i", "add", "a", "remove", "rm", "update", "outdated", "link",
+              "unlink", "pm", "build", "init", "create", "c", "upgrade", "completions", "publish", "patch", "audit",
+              "info", "why", "help"),
+}
+_NONE: frozenset[str] = frozenset()
 
 
 def interpreter_family(name: str) -> str | None:
     """The interpreter family of an executable name: lower-cased, a trailing version removed."""
     base = _VERSION.sub("", name.lower())
+    base = _ALIASES.get(base, base)
     return base if base in FAMILIES else None
 
 
+def _claim(argv: Sequence[str], index: int) -> str | None:
+    """The argument at `index` as a claim: an empty argument (a blanked argument area) is none."""
+    if index >= len(argv) or not argv[index]:
+        return None
+    return argv[index]
+
+
 def script_argument(family: str, argv: Sequence[str]) -> str | None:
-    """The first argument after the options, or None when inline code or a module stops the search. No file is asked."""
-    with_value = OPTIONS_WITH_VALUE.get(family, frozenset())
+    """The script an interpreter of `family` is asked to run, read from `argv` alone; None when there is none.
+
+    Options are read per family: an option that means inline code, a module, standard input, help or version ends
+    the search with None; an option that takes a value skips it; short options may be clustered. An option the
+    tables do not know is a plain flag. No file is asked."""
+    stop = STOP_OPTIONS.get(family, _f("-"))
+    with_value = OPTIONS_WITH_VALUE.get(family, _NONE)
+    attached = _ATTACHED.get(family, _NONE)
+    digits = _DIGITS.get(family, {})
+    script_value = _SCRIPT_VALUE.get(family, _NONE)
+    end = _END.get(family, _f("--"))
+    run_words = _RUN_WORDS.get(family, _NONE)
+    other_words = _OTHER_WORDS.get(family, _NONE)
+    subcommand_done = not run_words
     index = 1
     while index < len(argv):
         arg = argv[index]
         index += 1
-        if arg == "--":
-            return argv[index] if index < len(argv) else None
-        if not arg.startswith("-") or arg == "-":
-            return None if arg in STOP_OPTIONS else arg
+        if arg in end:
+            return _claim(argv, index)
+        if arg in stop:
+            return None
         if arg.startswith("--"):
-            name, attached = arg.partition("=")[0], "=" in arg
-            if name in with_value and not attached:
+            name, equals, value = arg.partition("=")
+            if name in stop:
+                return None
+            if name in script_value:
+                return (value or None) if equals else _claim(argv, index)
+            if name in with_value and not equals:
                 index += 1
-            elif name in STOP_OPTIONS:
-                return None
             continue
-        # one dash: a cluster of short options, of which one may take a value (attached or the next argument)
-        for at in range(1, len(arg)):
-            option = "-" + arg[at]
-            if option in with_value:
-                if at == len(arg) - 1:
-                    index += 1
-                break
-            if option in STOP_OPTIONS:
+        if len(arg) > 1 and (arg[0] == "-" or (arg[0] == "+" and family in _PLUS)):
+            at = 1
+            while at < len(arg):
+                option, rest = arg[0] + arg[at], arg[at + 1:]
+                if option in stop:
+                    return None
+                if option in script_value:
+                    return rest or _claim(argv, index)
+                if option in with_value:
+                    if not rest:
+                        index += 1
+                    break
+                if option in attached:
+                    break
+                if option in end and not rest:
+                    return _claim(argv, index)
+                if option in digits:
+                    at += 1 + digits[option].match(rest).end()
+                    continue
+                at += 1
+            continue
+        if not arg:
+            return None
+        if not subcommand_done:
+            subcommand_done = True
+            if arg in run_words:
+                continue
+            if arg in other_words:
                 return None
+        return arg
     return None
 
 
@@ -86,37 +229,60 @@ def script_roots(home_dir: Path) -> list[Path]:
 def _family(identity: Identity, exe_path: str | None) -> tuple[str | None, str]:
     """By signing identifier for platform and team code, by the executable's name otherwise (Decision 4)."""
     if identity.cls in ("platform", "team"):
-        if identity.identifier in INTERPRETER_IDS:
-            return interpreter_family(identity.identifier.removeprefix("com.apple.")), "identifier"
-        return None, "identifier"
+        return INTERPRETER_FAMILY.get(identity.identifier or ""), "identifier"
     if not exe_path:
         return None, "name"
     return interpreter_family(exe_path.rsplit("/", 1)[-1]), "name"
 
 
-def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str,
-                     guard: safety.Guard) -> tuple[ScriptRef, bool] | None:
-    """The script an interpreter runs and whether its file was checked; None when there is none."""
+@dataclass(frozen=True)
+class Script:
+    """A script an interpreter runs, as the organ knows it. `path` is None for a claim known only by its digest."""
+    subject: str
+    path: str | None
+    how: str
+    checked: bool
+    location: str
+
+
+def _has_script_ext(name: str) -> bool:
+    return name.lower().endswith(SCRIPT_EXTS)
+
+
+def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str | None,
+                     guard: safety.Guard) -> Script | None:
+    """The script an interpreter runs; None when there is none."""
     family, how = _family(identity, exe_path)
     if family is None:
         return None
     claim = script_argument(family, argv)
-    if claim is None:
+    if not claim:
         return None
-    candidate = claim if claim.startswith("/") else f"{cwd}/{claim}"     # joined as text, never folded
-    try:
-        real = guard.resolve(candidate, must_exist=True)
-    except safety.Refused as refused:
-        if refused.reason == "missing":
-            return None
-        return ScriptRef(safety.canonical_hint(candidate), None, how), False
-    digest = None
-    if real.name.lower().endswith(SCRIPT_EXTS):
+    if claim.startswith("/"):
+        candidate: str | None = claim
+    else:
+        candidate = f"{cwd}/{claim}" if cwd else None            # joined as text, never folded
+    if candidate is not None:
         try:
-            digest = hashlib.sha256(guard.read(real, script_roots(guard.home_dir))).hexdigest()
-        except (safety.Refused, OSError):
+            real = guard.resolve(candidate, must_exist=True)
+        except safety.Refused as refused:
+            if refused.reason == "missing":
+                return None
+            if refused.reason == "guarded" and _has_script_ext(candidate.rsplit("/", 1)[-1]):
+                ref = ScriptRef(safety.canonical_hint(candidate), None, how)
+                return Script(ref.subject(), ref.path, how, False, "unknown")
+        else:
             digest = None
-    return ScriptRef(str(real), digest, how), True
+            if _has_script_ext(real.name):                     # the file that would be opened, not the claim
+                try:
+                    digest = hashlib.sha256(guard.read(real, script_roots(guard.home_dir))).hexdigest()
+                except (safety.Refused, OSError):
+                    digest = None
+            ref = ScriptRef(str(real), digest, how)
+            return Script(ref.subject(), ref.path, how, True, guard.location_class(ref.path))
+    text = candidate if candidate is not None else claim
+    hexdigest = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:CLAIM_HEX]
+    return Script(f"script:claim:{hexdigest}", None, how, False, "unknown")
 
 
 def _pid_of(exec_text: str) -> int | None:
@@ -124,20 +290,32 @@ def _pid_of(exec_text: str) -> int | None:
     return int(head) if head.isascii() and head.isdigit() else None
 
 
-class ExecutionOrgan:
-    """Turns the kernel organ's answers into exec_start and exec_end events."""
+@dataclass(frozen=True)
+class _Draft:
+    subject: str                     # the program's
+    evidence: str                    # what subject_of answers: the script's when there is one
+    attrs: dict
+    ppid: int | None
+    responsible: int | None
 
-    def __init__(self, kernel, guard: safety.Guard, my_uid: int, known: Mapping[str, str]) -> None:
+
+class ExecutionOrgan:
+    """Turns the kernel organ's answers into exec_start and exec_end events.
+
+    `cell_pid` is the cell's own process (default: this one). Its own execution is marked `self`; its children, the
+    tools it runs, are not announced and not kept."""
+
+    def __init__(self, kernel, guard: safety.Guard, my_uid: int, known: Mapping[str, str], *,
+                 cell_pid: int | None = None) -> None:
         self._kernel = kernel
         self._guard = guard
         self._my_uid = my_uid
-        self._open: dict[str, str] = dict(known)
+        self._cell_pid = os.getpid() if cell_pid is None else cell_pid
+        self._open: dict[str, str] = {k: v for k, v in known.items() if isinstance(k, str) and isinstance(v, str)}
+        self._evidence: dict[str, str] = dict(self._open)
         self._unseen = set(self._open)                   # from the snapshot and not yet seen by this instance
-        self._pids: dict[int, str] = {}
-        for exec_text, subject in self._open.items():
-            pid = _pid_of(exec_text)
-            if pid is not None:
-                self._pids[pid] = subject
+        self._programs: dict[int, str] = {}              # pid -> program subject, after the last good poll
+        self._pids: dict[int, str] = {}                  # pid -> subject_of's answer, after the last good poll
 
     def poll(self, now: int) -> list[Event]:
         present: dict[str, ExecKey] = {}
@@ -148,56 +326,73 @@ class ExecutionOrgan:
         if not present:                                  # an empty or unreadable list: a failure, not an absence
             return [Event(now, "organ_failure", ORGAN, {"why": "the process list is empty or unreadable"})]
 
-        events: list[Event] = []
-        for exec_text in [k for k in self._open if k not in present]:
-            subject = self._open.pop(exec_text)
-            events.append(Event(now, "exec_end", subject,
-                                {"exec": exec_text, "while_down": exec_text in self._unseen}))
-            self._unseen.discard(exec_text)
-        self._unseen.difference_update(present)
+        events = [Event(now, "exec_end", subject, {"exec": text, "while_down": text in self._unseen})
+                  for text, subject in self._open.items() if text not in present]
+        drafts: dict[str, _Draft] = {}
+        for text, key in present.items():
+            if text not in self._open:
+                draft = self._identify(key)
+                if draft is not None:
+                    drafts[text] = draft
 
-        new = [(text, key) for text, key in present.items() if text not in self._open]
-        drafts = [self._identify(key) for _, key in new]
-        for (text, key), (subject, _, _) in zip(new, drafts):
-            self._open[text] = subject
-        self._pids = {key.pid: self._open[text] for text, key in present.items()}
-        for (text, key), (subject, attrs, responsible_pid) in zip(new, drafts):
-            ppid = attrs["ppid"]
-            attrs["parent"] = self._pids.get(ppid) if ppid is not None else None
-            attrs["responsible"] = self._pids.get(responsible_pid) if responsible_pid is not None else None
-            events.append(Event(now, "exec_start", subject, attrs))
+        opened = {t: s for t, s in self._open.items() if t in present}
+        evidence = {t: s for t, s in self._evidence.items() if t in present}
+        for text, draft in drafts.items():
+            opened[text] = draft.subject
+            evidence[text] = draft.evidence
+        programs = {key.pid: opened[text] for text, key in present.items() if text in opened}
+        pids = {key.pid: evidence[text] for text, key in present.items() if text in evidence}
+        for draft in drafts.values():
+            attrs = dict(draft.attrs)
+            attrs["parent"] = programs.get(draft.ppid) if draft.ppid is not None else None
+            attrs["responsible"] = programs.get(draft.responsible) if draft.responsible is not None else None
+            events.append(Event(now, "exec_start", draft.subject, attrs))
+
+        self._open, self._evidence, self._programs, self._pids = opened, evidence, programs, pids
+        self._unseen.clear()
         return events
 
-    def _identify(self, key: ExecKey) -> tuple[str, dict, int | None]:
+    def _identify(self, key: ExecKey) -> _Draft | None:
+        """One new execution's answers, or None for the cell's own child or when the process changed meanwhile."""
         kernel = self._kernel
         row = kernel.proc(key.pid)
+        ppid = row.ppid if row is not None else None
+        if ppid is not None and ppid == self._cell_pid:
+            return None
         identity = kernel.identity(key.pid)
         path = kernel.path(key.pid)
-        ppid = row.ppid if row is not None else None
-        own = row is not None and row.uid == self._my_uid
+        own = None if row is None else row.uid == self._my_uid
         script = None
+        unreadable = False
         responsible_pid = None
-        if own:
+        if own is True:
             responsible_pid = kernel.responsible(key.pid)
             read = kernel.args_cwd(key.pid)
             if read is not None:
                 script = recognise_script(identity, path, read[0], read[1], self._guard)
+            else:
+                unreadable = _family(identity, path)[0] is not None
             del read
+        if kernel.exec_gen(key.pid) != key.gen:           # answers from another execution: the next poll sees it
+            return None
+        subject = identity.subject(key)
         attrs = {
             "exec": str(key), "cls": identity.cls, "location": self._guard.location_class(path), "path": path,
-            "ppid": ppid, "parent": None, "own": own, "launchd_child": ppid == 1, "responsible": None,
-            "script": None, "script_how": None, "script_location": None, "script_checked": False,
+            "ppid": ppid, "parent": None, "own": own, "launchd_child": None if ppid is None else ppid == 1,
+            "responsible": None, "self": key.pid == self._cell_pid,
+            "script": None, "script_how": "unreadable" if unreadable else None, "script_path": None,
+            "script_location": None, "script_checked": False,
         }
         if script is not None:
-            ref, checked = script
-            attrs.update(script=ref.subject(), script_how=ref.how, script_checked=checked,
-                         script_location=self._guard.location_class(ref.path) if checked else "unknown")
-        return identity.subject(key), attrs, responsible_pid
+            attrs.update(script=script.subject, script_how=script.how, script_path=script.path,
+                         script_checked=script.checked, script_location=script.location)
+        return _Draft(subject, script.subject if script is not None else subject, attrs, ppid, responsible_pid)
 
     def snapshot(self) -> dict[str, str]:
-        """The open executions, for the store."""
+        """The open executions, for the store: each execution's program subject."""
         return dict(self._open)
 
     def subject_of(self, pid: int) -> str | None:
-        """The subject of the execution now running as `pid`, for the connection organ."""
+        """For the connection organ: the script's subject when the execution runs one, else the program's. None
+        until a poll has succeeded: after a restart the snapshot's pids may belong to other programs."""
         return self._pids.get(pid)

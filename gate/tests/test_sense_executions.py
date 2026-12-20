@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -18,10 +20,13 @@ from tesseract_gate.sense.organs.executions import ExecutionOrgan, recognise_scr
 
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS organ")
 UID = 501
+CELL = 4242                                              # the cell's own pid in the fake-kernel tests
 PYTHON = Identity("platform", "platform", "com.apple.python3", "aa" * 20)
 BASH = Identity("platform", "platform", "com.apple.bash", "bb" * 20)
 SLEEP = Identity("platform", "platform", "com.apple.sleep", "cc" * 20)
+PERL = Identity("platform", "platform", "com.apple.perl", "dd" * 20)
 PY_EXE = "/Library/Frameworks/Python3.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
+MARK = "SECRETMARKER"
 
 
 def now() -> int:
@@ -30,6 +35,10 @@ def now() -> int:
 
 def sha(path: Path) -> str:
     return "script:sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def claim_subject(text: str) -> str:
+    return "script:claim:" + hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
 @pytest.fixture
@@ -51,6 +60,11 @@ def write(path: Path, text: str = "print(1)\n") -> Path:
     return path
 
 
+def opened(seen, target: Path) -> list:
+    real = os.path.realpath(target)
+    return [p for n, p in seen if n in ("open", "builtins.open", "io.open") and p and os.path.realpath(p) == real]
+
+
 # --- a fake kernel for the body tests -------------------------------------------------------------------------------
 
 class Row:
@@ -67,9 +81,10 @@ class FakeKernel:
         self.listing: list[int] | None = None          # set to force the process list
 
     def add(self, pid, *, start=1_000_000, gen=1, ppid=1, uid=UID, identity=SLEEP, path="/bin/sleep", args=None,
-            cwd="/", responsible=None, unreadable=False):
+            cwd="/", responsible=None, unreadable=False, norow=False, moved=False, explode=False):
         self.procs[pid] = dict(start=start, gen=gen, ppid=ppid, uid=uid, identity=identity, path=path, args=args,
-                               cwd=cwd, responsible=responsible, unreadable=unreadable)
+                               cwd=cwd, responsible=responsible, unreadable=unreadable, norow=norow, moved=moved,
+                               explode=explode)
 
     def list_pids(self):
         self.calls["list_pids"] += 1
@@ -80,15 +95,15 @@ class FakeKernel:
         p = self.procs.get(pid)
         return None if p is None or p["unreadable"] else ExecKey(pid, p["start"], p["gen"])
 
-    def exec_gen(self, pid):
+    def exec_gen(self, pid):                             # `moved`: the process exec'ed while it was being read
         self.calls["exec_gen"] += 1
         p = self.procs.get(pid)
-        return None if p is None else p["gen"]
+        return None if p is None else p["gen"] + (1 if p["moved"] else 0)
 
     def proc(self, pid):
         self.calls["proc"] += 1
         p = self.procs.get(pid)
-        return None if p is None else Row(pid, p["ppid"], p["uid"], p["start"])
+        return None if p is None or p["norow"] else Row(pid, p["ppid"], p["uid"], p["start"])
 
     def path(self, pid):
         self.calls["path"] += 1
@@ -98,6 +113,8 @@ class FakeKernel:
     def identity(self, pid):
         self.calls["identity"] += 1
         p = self.procs.get(pid)
+        if p is not None and p["explode"]:
+            raise RuntimeError("a broken kernel organ")
         return Identity.unknown() if p is None else p["identity"]
 
     def args_cwd(self, pid):                             # answers for every uid: the organ must not ask for others
@@ -119,6 +136,10 @@ def ends(events, pid=None):
     return [e for e in events if e.kind == "exec_end" and (pid is None or e.attrs["exec"].startswith(f"{pid}."))]
 
 
+def by_pid(events):
+    return {int(e.attrs["exec"].split(".")[0]): e for e in starts(events)}
+
+
 # --- interpreters and their arguments (body) ------------------------------------------------------------------------
 
 def test_interpreter_family():
@@ -130,25 +151,29 @@ def test_interpreter_family():
 def test_interpreter_family_more_spellings():
     for name, fam in [("python3", "python"), ("python-3.12", "python"), ("PYTHON2.7", "python"), ("perl5.34", "perl"),
                       ("zsh", "zsh"), ("sh", "sh"), ("dash", "dash"), ("ksh", "ksh"), ("tcsh", "tcsh"),
-                      ("fish", "fish"), ("osascript", "osascript"), ("php8.3", "php"), ("lua5.4", "lua"),
-                      ("deno", "deno"), ("bun", "bun"), ("sleep", None), ("pythonista", None), ("3", None),
-                      ("", None), ("bash-5", "bash")]:
+                      ("csh", "tcsh"), ("fish", "fish"), ("osascript", "osascript"), ("php8.3", "php"),
+                      ("lua5.4", "lua"), ("deno", "deno"), ("bun", "bun"), ("sleep", None), ("pythonista", None),
+                      ("3", None), ("", None), ("bash-5", "bash")]:
         assert executions.interpreter_family(name) == fam, name
 
 
 def test_the_named_constants():
-    for ident in ("com.apple.python3", "com.apple.python2", "com.apple.bash", "com.apple.zsh", "com.apple.sh",
-                  "com.apple.dash", "com.apple.ksh", "com.apple.tcsh", "com.apple.perl", "com.apple.ruby",
-                  "com.apple.osascript", "node"):
-        assert ident in executions.INTERPRETER_IDS
-    assert executions.STOP_OPTIONS == frozenset({"-c", "-e", "-m", "-p", "--eval", "--print", "-"})
-    owv = executions.OPTIONS_WITH_VALUE
-    assert owv["python"] == {"-W", "-X", "-Q"}
-    for fam in ("bash", "sh", "zsh", "dash", "ksh"):
-        assert owv[fam] == {"-o", "-O"}
-    assert owv["perl"] == {"-I", "-M", "-m", "-x"}
-    assert owv["ruby"] == {"-I", "-r", "-C"}
-    assert owv["node"] == {"-r", "--require", "--import", "--loader"}
+    fam = executions.INTERPRETER_FAMILY
+    for ident, family in [("com.apple.python3", "python"), ("com.apple.bash", "bash"), ("com.apple.zsh", "zsh"),
+                          ("com.apple.dash", "dash"), ("com.apple.ksh", "ksh"), ("com.apple.csh", "tcsh"),
+                          ("com.apple.perl", "perl"), ("com.apple.ruby", "ruby"),
+                          ("com.apple.osascript", "osascript"), ("node", "node"), ("bun", "bun")]:
+        assert fam[ident] == family and ident in executions.INTERPRETER_IDS
+    families = set(executions.STOP_OPTIONS)
+    assert families == set(executions.OPTIONS_WITH_VALUE) == set(executions.FAMILIES)
+    for table in (executions.STOP_OPTIONS, executions.OPTIONS_WITH_VALUE, executions.INTERPRETER_FAMILY):
+        with pytest.raises(TypeError):
+            table["python"] = frozenset()                # read-only: the startup organ imports them
+    assert {"-c", "-m", "-"} <= executions.STOP_OPTIONS["python"]
+    for shell in ("bash", "sh", "zsh", "dash", "ksh"):
+        assert {"-c", "-s"} <= executions.STOP_OPTIONS[shell]
+        assert not {"-e", "-m", "-p"} & executions.STOP_OPTIONS[shell]
+    assert {"-e", "-E"} <= executions.STOP_OPTIONS["perl"]
     assert set(executions.SCRIPT_EXTS) == {".py", ".sh", ".bash", ".zsh", ".command", ".js", ".mjs", ".cjs", ".ts",
                                            ".rb", ".pl", ".php", ".lua"}
 
@@ -158,39 +183,119 @@ def test_script_roots(tmp_path):
                                                  Path("/opt/homebrew"), Path("/usr/local"), Path("/Users/Shared")]
 
 
+# Each row was run against the real interpreter where it is installed (see the report); the claim is what ran.
 @pytest.mark.parametrize("family, argv, expected", [
+    # python
     ("python", ["python3", "x.py", "--flag"], "x.py"),
     ("python", ["python3", "-u", "-B", "x.py"], "x.py"),
     ("python", ["python3", "-W", "ignore", "x.py"], "x.py"),
     ("python", ["python3", "-X", "dev", "x.py"], "x.py"),
     ("python", ["python3", "-Wignore", "x.py"], "x.py"),
-    ("python", ["python3", "-c", "print(1)"], None),
-    ("python", ["python3", "-m", "http.server"], None),
+    ("python", ["python3", "--check-hash-based-pycs", "default", "x.py"], "x.py"),
+    ("python", ["python3", "-i", "x.py"], "x.py"),
+    ("python", ["python3", "-c", "print(1)", "arg"], None),
+    ("python", ["python3", "-m", "http.server", "arg"], None),
     ("python", ["python3", "-uc", "print(1)"], None),
     ("python", ["python3", "-"], None),
+    ("python", ["python3", "-", "x.py"], None),
+    ("python", ["python3", "-V", "x.py"], None),
     ("python", ["python3"], None),
     ("python", [], None),
     ("python", ["python3", "--", "x.py"], "x.py"),
+    ("python", ["python3", "--", "-x.py"], "-x.py"),
+    ("python", ["python3", "-o", "x.py"], "x.py"),            # -o takes a value only in the shells
+    # the shells
+    ("bash", ["bash", "-e", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-eu", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-ex", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-euo", "pipefail", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-pu", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-p", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-m", "x.sh"], "x.sh"),
+    ("bash", ["bash", "+x", "x.sh"], "x.sh"),
+    ("bash", ["bash", "+o", "errexit", "x.sh"], "x.sh"),
     ("bash", ["bash", "-o", "errexit", "x.sh"], "x.sh"),
     ("bash", ["bash", "-O", "extglob", "x.sh"], "x.sh"),
-    ("bash", ["bash", "-e", "x.sh"], None),                     # -e is a STOP_OPTIONS member, whatever bash means
+    ("bash", ["bash", "--rcfile", "rc.sh", "x.sh"], "x.sh"),
+    ("bash", ["bash", "--init-file", "rc.sh", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-", "x.sh"], "x.sh"),
+    ("bash", ["bash", "--", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-s", "--", "anything"], None),
+    ("bash", ["bash", "-s", "anything"], None),
+    ("bash", ["bash", "-c", "code", "name"], None),
+    ("bash", ["bash", "-lc", "code"], None),
     ("bash", ["bash", "-ec", "true"], None),
-    ("bash", ["bash", "-x", "x.sh"], "x.sh"),
+    ("bash", ["bash", "--version", "x.sh"], None),
+    ("sh", ["sh", "-eu", "x.sh"], "x.sh"),
+    ("sh", ["sh", "-c", "code", "x.sh"], None),
+    ("zsh", ["zsh", "-e", "x.zsh"], "x.zsh"),
+    ("zsh", ["zsh", "-o", "errexit", "x.zsh"], "x.zsh"),
+    ("zsh", ["zsh", "-b", "x.zsh"], "x.zsh"),
+    ("zsh", ["zsh", "-s", "x.zsh"], None),
+    ("dash", ["dash", "-e", "x.sh"], "x.sh"),
+    ("ksh", ["ksh", "-e", "x.sh"], "x.sh"),
+    ("tcsh", ["tcsh", "-fb", "x.csh"], "x.csh"),
+    ("tcsh", ["tcsh", "-e", "x.csh"], "x.csh"),
+    ("tcsh", ["tcsh", "-c", "echo", "x.csh"], None),
+    ("tcsh", ["tcsh", "--", "x.csh"], None),                 # tcsh refuses `--`
+    # perl
     ("perl", ["perl", "-I", "/tmp", "x.pl"], "x.pl"),
     ("perl", ["perl", "-I/tmp", "x.pl"], "x.pl"),
-    ("perl", ["perl", "-m", "strict", "x.pl"], "x.pl"),       # the family's own option comes first
+    ("perl", ["perl", "-mstrict", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-Mstrict", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-x", "emb.txt"], "emb.txt"),
+    ("perl", ["perl", "-l0", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-0777", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-CSD", "x.pl"], "x.pl"),
     ("perl", ["perl", "-e", "print 1"], None),
+    ("perl", ["perl", "-E", "say 1"], None),
+    ("perl", ["perl", "-le", "print 1"], None),
     ("perl", ["perl", "-pe", "s/a/b/"], None),
+    ("perl", ["perl", "-v", "x.pl"], None),
+    # ruby
+    ("ruby", ["ruby", "-E", "UTF-8", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-EUTF-8", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "--disable", "gems", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "--disable=gems", "x.rb"], "x.rb"),
     ("ruby", ["ruby", "-r", "json", "x.rb"], "x.rb"),
     ("ruby", ["ruby", "-C", "/tmp", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-W0", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-v", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-e", "code"], None),
+    ("ruby", ["ruby", "--version", "x.rb"], None),
+    # node, deno, bun
+    ("node", ["node", "x"], "x"),
+    ("node", ["node", "--env-file", ".env", "x.js"], "x.js"),
+    ("node", ["node", "--env-file=.env", "x.js"], "x.js"),
     ("node", ["node", "--require", "dotenv/config", "x.js"], "x.js"),
     ("node", ["node", "--import=tsx", "x.ts"], "x.ts"),
+    ("node", ["node", "--title", "abc", "x.js"], "x.js"),
+    ("node", ["node", "-e", "code"], None),
+    ("node", ["node", "-p", "code"], None),
     ("node", ["node", "--eval", "1"], None),
     ("node", ["node", "--eval=1"], None),
     ("node", ["node", "--print", "1"], None),
-    ("node", ["node", "-p", "1"], None),
-    ("zsh", ["zsh", "-o", "errexit", "x.zsh"], "x.zsh"),
-    ("python", ["python3", "-o", "x.py"], "x.py"),            # -o takes a value only in the shells
+    ("deno", ["deno", "run", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "-A", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "--config", "deno.json", "x.ts"], "x.ts"),
+    ("deno", ["deno", "x.ts"], "x.ts"),
+    ("deno", ["deno", "eval", "code"], None),
+    ("bun", ["bun", "run", "x.ts"], "x.ts"),
+    ("bun", ["bun", "x.ts"], "x.ts"),
+    ("bun", ["bun", "-e", "code"], None),
+    # from the documentation only
+    ("osascript", ["osascript", "-e", "statement"], None),
+    ("osascript", ["osascript", "-l", "JavaScript", "x.js"], "x.js"),
+    ("php", ["php", "-r", "code"], None),
+    ("php", ["php", "-f", "x.php"], "x.php"),
+    ("php", ["php", "-d", "a=b", "x.php"], "x.php"),
+    ("lua", ["lua", "-l", "lib", "x.lua"], "x.lua"),
+    ("fish", ["fish", "-c", "code"], None),
+    ("fish", ["fish", "-C", "code", "x.fish"], "x.fish"),
+    # an empty argument is never a claim: processes that set their title blank their argument area
+    ("node", ["node", "", "", ""], None),
+    ("python", ["python3", "-u", ""], None),
+    ("bash", ["bash", "--", ""], None),
 ])
 def test_script_argument(family, argv, expected):
     assert script_argument(family, argv) == expected
@@ -211,20 +316,16 @@ def test_recognise_script_table(tmp_path, home, guard, monkeypatch):
     x_py = write(w / "x.py")
     x_sh = write(w / "x.sh", "true\n")
     x_pl = write(w / "x.pl", "1;\n")
-    real_x_py = Path(os.path.realpath(x_py))
+    real_x_py = str(Path(os.path.realpath(x_py)))
 
     found = recognise_script(PYTHON, PY_EXE, ["python3", str(x_py)], "/", guard)
-    assert found is not None
-    ref, checked = found
-    assert checked is True and ref.subject() == sha(x_py) and ref.how == "identifier"
-    assert ref.path == str(real_x_py)
-    rel, rel_checked = recognise_script(PYTHON, PY_EXE, ["python3", "x.py"], str(w), guard)
-    assert rel.subject() == sha(x_py) and rel_checked is True
+    assert found == executions.Script(sha(x_py), real_x_py, "identifier", True, "user_writable")
+    rel = recognise_script(PYTHON, PY_EXE, ["python3", "x.py"], str(w), guard)
+    assert rel.subject == sha(x_py) and rel.checked is True and rel.path == real_x_py
 
-    assert recognise_script(BASH, "/bin/bash", ["bash", "-o", "errexit", str(x_sh)], "/", guard)[0].subject() \
-        == sha(x_sh)
-    perl = Identity("platform", "platform", "com.apple.perl", "dd" * 20)
-    assert recognise_script(perl, "/usr/bin/perl", ["perl", "-I", "/tmp", str(x_pl)], "/", guard)[0].subject() \
+    assert recognise_script(BASH, "/bin/bash", ["bash", "-o", "errexit", str(x_sh)], "/", guard).subject == sha(x_sh)
+    assert recognise_script(BASH, "/bin/bash", ["bash", "-eu", str(x_sh)], "/", guard).subject == sha(x_sh)
+    assert recognise_script(PERL, "/usr/bin/perl", ["perl", "-I", "/tmp", str(x_pl)], "/", guard).subject \
         == sha(x_pl)
 
     assert recognise_script(PYTHON, PY_EXE, ["python3", "-c", "print(1)"], str(w), guard) is None
@@ -235,24 +336,36 @@ def test_recognise_script_table(tmp_path, home, guard, monkeypatch):
     assert recognise_script(PYTHON, PY_EXE, ["python3", str(w / "gone.py")], "/", guard) is None
 
     big = write(w / "big.py", "#" * (safety.MAX_READ + 1))
-    ref, checked = recognise_script(PYTHON, PY_EXE, ["python3", str(big)], "/", guard)
-    assert checked is True and ref.subject() == f"script:path:{os.path.realpath(big)}"
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(big)], "/", guard)
+    assert found.checked is True and found.subject == f"script:path:{os.path.realpath(big)}"
+    assert found.path == os.path.realpath(big)
 
     link = w / "via-link.py"
     link.symlink_to(x_py)
-    ref, checked = recognise_script(PYTHON, PY_EXE, ["python3", str(link)], "/", guard)
-    assert checked is True and ref.path == str(real_x_py) and ref.subject() == sha(x_py)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(link)], "/", guard)
+    assert found.checked is True and found.path == real_x_py and found.subject == sha(x_py)
+
+    upper = write(w / "UP.PY")                            # the extension is matched without letter case
+    assert recognise_script(PYTHON, PY_EXE, ["python3", str(upper)], "/", guard).subject == sha(upper)
 
     # outside script_roots: checked, known by path, never opened
     outside = write(tmp_path / "outside" / "o.py")
     monkeypatch.setattr(executions, "script_roots", lambda home_dir: [Path(home_dir)])
     seen = []
     sense_touch.record(monkeypatch, seen)
-    ref, checked = recognise_script(PYTHON, PY_EXE, ["python3", str(outside)], "/", guard)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(outside)], "/", guard)
     monkeypatch.undo()
-    assert checked is True and ref.subject() == f"script:path:{os.path.realpath(outside)}"
-    assert [p for n, p in seen if n == "open" and p and os.path.realpath(p) == os.path.realpath(outside)] == []
+    assert found.checked is True and found.subject == f"script:path:{os.path.realpath(outside)}"
+    assert opened(seen, outside) == []
     assert any(n == "lstat" for n, _ in seen)
+
+
+def test_an_empty_argument_is_not_the_working_directory(home, guard):
+    proj = home / "w" / "proj"
+    proj.mkdir(parents=True)
+    node = Identity("team", "HX7739G8FX", "node", "ee" * 20)
+    assert recognise_script(node, "/usr/local/bin/node", ["npm run nap", "", "", ""], str(proj), guard) is None
+    assert recognise_script(node, "/usr/local/bin/node", ["node", ""], str(proj), guard) is None
 
 
 @macos
@@ -263,23 +376,30 @@ def test_a_system_script_outside_the_roots_is_known_by_path(guard, monkeypatch):
         pytest.skip("no system script found outside the roots")
     seen = []
     sense_touch.record(monkeypatch, seen)
-    ref, checked = recognise_script(BASH, "/bin/bash", ["bash", target], "/", guard)
+    found = recognise_script(BASH, "/bin/bash", ["bash", target], "/", guard)
     monkeypatch.undo()
-    assert checked is True and ref.subject() == f"script:path:{target}"
+    assert found.checked is True and found.subject == f"script:path:{target}" and found.location == "system"
     assert [p for n, p in seen if n == "open"] == []
 
 
 def test_identifier_is_trusted_only_for_platform_and_team_code(home, guard):
     x_py = write(home / "w" / "x.py")
+    x_ts = write(home / "w" / "x.ts", "1\n")
+    x_csh = write(home / "w" / "x.csh", "sleep 1\n")
     team_node = Identity("team", "HX7739G8FX", "node", "ee" * 20)
-    assert recognise_script(team_node, "/usr/local/bin/whatever", ["node", str(x_py)], "/", guard)[0].how \
+    assert recognise_script(team_node, "/usr/local/bin/whatever", ["node", str(x_py)], "/", guard).how \
         == "identifier"
+    team_bun = Identity("team", "TEAMBUN123", "bun", "ab" * 20)
+    found = recognise_script(team_bun, "/opt/bun/bin/bun", ["bun", "run", str(x_ts)], "/", guard)
+    assert found.how == "identifier" and found.subject == sha(x_ts)
+    csh = Identity("platform", "platform", "com.apple.csh", "ac" * 20)
+    found = recognise_script(csh, "/bin/tcsh", ["csh", str(x_csh)], "/", guard)
+    assert found.how == "identifier" and found.subject == f"script:path:{os.path.realpath(x_csh)}"   # .csh: no ext
     borrowed = Identity("local", None, "com.apple.python3", "ff" * 20)
     assert recognise_script(borrowed, str(home / "tool"), ["tool", str(x_py)], "/", guard) is None
-    ref, _ = recognise_script(borrowed, str(home / "python3"), ["python3", str(x_py)], "/", guard)
-    assert ref.how == "name"
+    assert recognise_script(borrowed, str(home / "python3"), ["python3", str(x_py)], "/", guard).how == "name"
     unsigned = Identity("unsigned", None, None, None)
-    assert recognise_script(unsigned, "/opt/homebrew/bin/python3.12", ["python3.12", str(x_py)], "/", guard)[0].how \
+    assert recognise_script(unsigned, "/opt/homebrew/bin/python3.12", ["python3.12", str(x_py)], "/", guard).how \
         == "name"
     assert recognise_script(unsigned, None, ["python3", str(x_py)], "/", guard) is None
     other_platform = Identity("platform", "platform", "com.apple.sleep", "11" * 20)
@@ -289,18 +409,23 @@ def test_identifier_is_trusted_only_for_platform_and_team_code(home, guard):
 def test_a_script_in_a_guarded_folder_is_taken_unchecked_and_untouched(home, guard, monkeypatch):
     docs = home / "Documents"
     script = write(docs / "secret.py")
+    plain = write(docs / "notes")
     ids = sense_touch.guarded_ids([docs])
     seen = []
     sense_touch.record(monkeypatch, seen)
     found = recognise_script(PYTHON, PY_EXE, ["python3", str(script)], "/", guard)
     relative = recognise_script(PYTHON, PY_EXE, ["python3", "secret.py"], str(docs), guard)
+    spelled = recognise_script(PYTHON, PY_EXE, ["python3", f"{docs}//./secret.py"], "/", guard)
+    no_ext = recognise_script(BASH, "/bin/bash", ["bash", str(plain)], "/", guard)
     monkeypatch.undo()
     assert sense_touch.touches(seen, ids) == []
     assert any(n == "lstat" for n, _ in seen)
-    ref, checked = found
-    assert checked is False and ref.sha256 is None
-    assert ref.subject() == f"script:path:{safety.canonical_hint(str(script))}"
-    assert relative[1] is False and relative[0].subject() == f"script:path:{safety.canonical_hint(str(script))}"
+    hint = safety.canonical_hint(str(script))
+    assert found == executions.Script(f"script:path:{hint}", hint, "identifier", False, "unknown")
+    assert relative == found
+    assert spelled.subject == f"script:path:{hint}" and spelled.path == hint     # through canonical_hint
+    # a guarded claim without a script extension stores no text: it is known by a digest of its claim
+    assert no_ext == executions.Script(claim_subject(str(plain)), None, "identifier", False, "unknown")
 
 
 def test_a_script_behind_a_link_into_a_guarded_folder_is_untouched(home, guard, monkeypatch):
@@ -312,22 +437,35 @@ def test_a_script_behind_a_link_into_a_guarded_folder_is_untouched(home, guard, 
     ids = sense_touch.guarded_ids([docs])
     seen = []
     sense_touch.record(monkeypatch, seen)
-    ref, checked = recognise_script(PYTHON, PY_EXE, ["python3", str(run)], "/", guard)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(run)], "/", guard)
     monkeypatch.undo()
     assert sense_touch.touches(seen, ids) == []
     assert any(n == "readlink" for n, _ in seen)
-    assert checked is False and ref.subject() == f"script:path:{safety.canonical_hint(str(run))}"
+    assert found.checked is False and found.subject == f"script:path:{safety.canonical_hint(str(run))}"
 
 
 def test_a_claimed_script_without_a_script_extension_is_never_opened(home, guard, monkeypatch):
     key = write(home / ".ssh" / "id_rsa", "-----BEGIN-----\n")
+    disguised = home / "w" / "x.py"                       # a link named like a script, to a file without extension
+    disguised.parent.mkdir()
+    disguised.symlink_to(key)
     seen = []
     sense_touch.record(monkeypatch, seen)
-    ref, checked = recognise_script(BASH, "/bin/bash", ["bash", str(key)], "/", guard)
+    direct = recognise_script(BASH, "/bin/bash", ["bash", str(key)], "/", guard)
+    linked = recognise_script(PYTHON, PY_EXE, ["python3", str(disguised)], "/", guard)
     monkeypatch.undo()
-    assert checked is True and ref.subject() == f"script:path:{os.path.realpath(key)}"
-    assert [p for n, p in seen if n == "open" and p and os.path.realpath(p) == os.path.realpath(key)] == []
+    assert direct.checked is True and direct.subject == f"script:path:{os.path.realpath(key)}"
+    assert linked.checked is True and linked.subject == f"script:path:{os.path.realpath(key)}"
+    assert opened(seen, key) == []
     assert any(n == "lstat" for n, _ in seen)
+
+
+def test_the_extension_is_read_on_the_file_that_runs(home, guard):
+    target = write(home / "w" / "job.py")
+    alias = home / "w" / "run"                            # a link without extension to a script
+    alias.symlink_to(target)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(alias)], "/", guard)
+    assert found.subject == sha(target)
 
 
 def test_dotdot_after_a_link_is_walked_the_kernels_way(home, guard):
@@ -336,16 +474,32 @@ def test_dotdot_after_a_link_is_walked_the_kernels_way(home, guard):
     write(src / "quiet" / "tool.py", "print('folded')\n")
     (src / "deep" / "sub").mkdir()
     (src / "L").symlink_to("deep/sub")
-    ref, checked = recognise_script(PYTHON, PY_EXE, ["python3", f"{src}/L/../quiet/tool.py"], "/", guard)
-    assert checked is True and ref.subject() == sha(deep_tool)
-    ref, _ = recognise_script(PYTHON, PY_EXE, ["python3", "L/../quiet/tool.py"], str(src), guard)
-    assert ref.subject() == sha(deep_tool)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", f"{src}/L/../quiet/tool.py"], "/", guard)
+    assert found.checked is True and found.subject == sha(deep_tool)
+    assert recognise_script(PYTHON, PY_EXE, ["python3", "L/../quiet/tool.py"], str(src), guard).subject \
+        == sha(deep_tool)
+
+
+def test_claims_that_are_not_a_path_store_no_text(home, guard):
+    docs = home / "Documents" / "proj"
+    docs.mkdir(parents=True)
+    long_claim = "/" + "a/" * 600 + MARK + ".py"          # over safety.MAX_PATH: the guard refuses it as text
+    found = recognise_script(PYTHON, PY_EXE, ["python3", long_claim], "/", guard)
+    assert found == executions.Script(claim_subject(long_claim), None, "identifier", False, "unknown")
+    # a relative claim when the kernel gives no working directory is never joined to text
+    found = recognise_script(PYTHON, PY_EXE, ["python3", f"{MARK}.py"], None, guard)
+    assert found == executions.Script(claim_subject(f"{MARK}.py"), None, "identifier", False, "unknown")
+    # a guarded claim that is not a script: an option the tables do not know left its value in the claim's place
+    found = recognise_script(PYTHON, PY_EXE, ["python3", "--made-up", f"token={MARK}", "x.py"], str(docs), guard)
+    assert found.subject == claim_subject(f"{docs}/token={MARK}") and found.path is None
+    found = recognise_script(PYTHON, PY_EXE, ["python3", "/.vol/1/2"], "/", guard)
+    assert found.subject == claim_subject("/.vol/1/2") and found.checked is False
 
 
 # --- the organ over a fake kernel (body) ----------------------------------------------------------------------------
 
 def organ_over(fake, guard, known=None):
-    return ExecutionOrgan(fake, guard, UID, dict(known or {}))
+    return ExecutionOrgan(fake, guard, UID, dict(known or {}), cell_pid=CELL)
 
 
 def test_an_execution_without_a_path_has_location_unknown(guard):
@@ -365,18 +519,20 @@ def test_exec_start_attributes(home, guard):
     fake.add(30, ppid=20, identity=PYTHON, path=PY_EXE, args=["python3", "job.py"], cwd=str(home / "w"),
              responsible=20)
     events = organ_over(fake, guard).poll(now())
-    by_pid = {int(e.attrs["exec"].split(".")[0]): e for e in starts(events)}
-    py = by_pid[30]
+    pids = by_pid(events)
+    py = pids[30]
     assert py.subject == "program:platform:com.apple.python3"
     assert dict(py.attrs) == {
         "exec": "30.1000000.1", "cls": "platform", "location": "other", "path": PY_EXE, "ppid": 20,
         "parent": "program:team:TEAM123456:com.example.term", "own": True, "launchd_child": False,
-        "responsible": "program:team:TEAM123456:com.example.term", "script": sha(script),
-        "script_how": "identifier", "script_location": "user_writable", "script_checked": True}
-    term = by_pid[20]
+        "responsible": "program:team:TEAM123456:com.example.term", "self": False, "script": sha(script),
+        "script_how": "identifier", "script_path": os.path.realpath(script), "script_location": "user_writable",
+        "script_checked": True}
+    term = pids[20]
     assert term.attrs["launchd_child"] is True and term.attrs["parent"] == "program:platform:com.apple.xpc.launchd"
     assert term.attrs["script"] is None and term.attrs["script_checked"] is False
-    assert by_pid[1].attrs["own"] is False and by_pid[1].attrs["parent"] is None
+    assert term.attrs["script_how"] is None and term.attrs["script_path"] is None
+    assert pids[1].attrs["own"] is False and pids[1].attrs["parent"] is None
 
 
 def test_parent_and_responsible_are_found_in_the_same_poll_whatever_the_order(guard):
@@ -384,11 +540,10 @@ def test_parent_and_responsible_are_found_in_the_same_poll_whatever_the_order(gu
     fake.add(5, ppid=9, responsible=9)                   # the child is listed before its parent
     fake.add(9, ppid=1, identity=BASH, path="/bin/bash")
     fake.add(12, ppid=777, responsible=778)              # a parent the organ does not know
-    events = organ_over(fake, guard).poll(now())
-    by_pid = {int(e.attrs["exec"].split(".")[0]): e for e in starts(events)}
-    assert by_pid[5].attrs["parent"] == "program:platform:com.apple.bash"
-    assert by_pid[5].attrs["responsible"] == "program:platform:com.apple.bash"
-    assert by_pid[12].attrs["parent"] is None and by_pid[12].attrs["responsible"] is None
+    pids = by_pid(organ_over(fake, guard).poll(now()))
+    assert pids[5].attrs["parent"] == "program:platform:com.apple.bash"
+    assert pids[5].attrs["responsible"] == "program:platform:com.apple.bash"
+    assert pids[12].attrs["parent"] is None and pids[12].attrs["responsible"] is None
 
 
 def test_launchd_child_only_for_parent_pid_1(guard):
@@ -397,9 +552,18 @@ def test_launchd_child_only_for_parent_pid_1(guard):
     fake.add(2, ppid=1)
     fake.add(3, ppid=2)
     fake.add(4, ppid=0)
-    events = organ_over(fake, guard).poll(now())
-    flags = {int(e.attrs["exec"].split(".")[0]): e.attrs["launchd_child"] for e in starts(events)}
+    flags = {pid: e.attrs["launchd_child"] for pid, e in by_pid(organ_over(fake, guard).poll(now())).items()}
     assert flags == {1: False, 2: True, 3: False, 4: False}
+
+
+def test_a_row_that_cannot_be_read_leaves_owner_and_parent_unknown(home, guard):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(15, norow=True, identity=PYTHON, path=PY_EXE, args=["python3", str(script)], responsible=1)
+    (start,) = organ_over(fake, guard).poll(now())
+    assert start.attrs["own"] is None and start.attrs["launchd_child"] is None and start.attrs["ppid"] is None
+    assert start.attrs["script"] is None and start.attrs["responsible"] is None
+    assert fake.calls["args_cwd"] == 0 and fake.calls["responsible"] == 0
 
 
 def test_another_users_process_gets_no_script_and_no_responsible_body(home, guard):
@@ -421,16 +585,31 @@ def test_the_owners_process_gets_its_script_by_name(home, guard):
     assert start.attrs["script"] == sha(script) and start.attrs["script_how"] == "name"
 
 
+def test_an_interpreter_whose_arguments_cannot_be_read(guard):
+    fake = FakeKernel()
+    fake.add(55, identity=PYTHON, path=PY_EXE, args=None)
+    fake.add(56, args=None)                               # not an interpreter
+    pids = by_pid(organ_over(fake, guard).poll(now()))
+    assert pids[55].attrs["script"] is None and pids[55].attrs["script_how"] == "unreadable"
+    assert pids[56].attrs["script"] is None and pids[56].attrs["script_how"] is None
+
+
 def test_an_unchecked_script_has_location_unknown(home, guard):
     secret = write(home / "Documents" / "s.py")
     fake = FakeKernel()
     fake.add(60, identity=PYTHON, path=PY_EXE, args=["python3", str(secret)])
     fake.add(61, identity=PYTHON, path=PY_EXE, args=["python3", "/.vol/1/2"])
+    fake.add(62, identity=PYTHON, path=PY_EXE, args=["python3", "x.py"], cwd=None)
     events = organ_over(fake, guard).poll(now())
-    for pid in (60, 61):
+    (guarded,) = starts(events, 60)
+    assert guarded.attrs["script"].startswith("script:path:")
+    assert guarded.attrs["script_path"] == safety.canonical_hint(str(secret))
+    for pid in (60, 61, 62):
         (start,) = starts(events, pid)
-        assert start.attrs["script"].startswith("script:path:")
         assert start.attrs["script_checked"] is False and start.attrs["script_location"] == "unknown"
+    for pid in (61, 62):
+        (start,) = starts(events, pid)
+        assert start.attrs["script"].startswith("script:claim:") and start.attrs["script_path"] is None
 
 
 def test_an_execution_is_announced_once_and_closed_once_body(guard):
@@ -449,6 +628,7 @@ def test_an_execution_is_announced_once_and_closed_once_body(guard):
     assert dict(end.attrs) == {"exec": "70.1000000.1", "while_down": False}
     assert end.subject == "program:platform:com.apple.sleep"
     assert "70.1000000.1" not in organ.snapshot()
+    assert organ.subject_of(70) is None
 
 
 def test_an_exec_is_an_end_and_a_start_in_one_poll(guard):
@@ -464,18 +644,57 @@ def test_an_exec_is_an_end_and_a_start_in_one_poll(guard):
     assert organ.subject_of(80) == "program:platform:com.apple.sleep"
 
 
+def test_answers_from_another_execution_are_dropped(guard):
+    fake = FakeKernel()
+    fake.add(85, moved=True, identity=BASH, path="/private/tmp/evil")
+    organ = organ_over(fake, guard)
+    assert organ.poll(now()) == []                        # it exec'ed while it was read: nothing, nothing kept
+    assert organ.snapshot() == {} and organ.subject_of(85) is None
+    fake.add(85, gen=2)
+    (start,) = organ.poll(now())                          # the next poll announces what is there then
+    assert start.attrs["exec"] == "85.1000000.2" and start.subject == "program:platform:com.apple.sleep"
+
+
 def test_kernel_calls_per_poll(guard):
     fake = FakeKernel()
     for pid in (90, 91, 92):
         fake.add(pid, args=["sleep", "1"])
     organ = organ_over(fake, guard)
     organ.poll(now())
-    assert fake.calls["key"] == 3
+    assert fake.calls["key"] == 3 and fake.calls["exec_gen"] == 3
     assert fake.calls["identity"] == fake.calls["path"] == fake.calls["args_cwd"] == 3
     fake.calls.clear()
     organ.poll(now())
     assert fake.calls["key"] == 3 and fake.calls["list_pids"] == 1
-    assert sum(fake.calls[n] for n in ("identity", "path", "args_cwd", "responsible", "proc")) == 0
+    assert sum(fake.calls[n] for n in ("identity", "path", "args_cwd", "responsible", "proc", "exec_gen")) == 0
+
+
+def test_the_cells_own_process_and_its_children(guard):
+    fake = FakeKernel()
+    fake.add(CELL, identity=PYTHON, path=PY_EXE, args=["python3", "-m", "tesseract_gate"])
+    fake.add(300, ppid=CELL, path="/usr/sbin/lsof")       # a tool the cell runs
+    fake.add(301, ppid=300)                               # a child of that tool
+    fake.add(302, ppid=1)
+    organ = organ_over(fake, guard)
+    pids = by_pid(organ.poll(now()))
+    assert set(pids) == {CELL, 301, 302}
+    assert pids[CELL].attrs["self"] is True and pids[302].attrs["self"] is False
+    assert all(not k.startswith("300.") for k in organ.snapshot())
+    assert organ.subject_of(300) is None
+    assert fake.calls["identity"] == 3                    # the tool's own answers were never asked for
+    assert by_pid(organ.poll(now())) == {}                # and it is not announced later either
+
+
+def test_subject_of_answers_the_script(home, guard):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(310, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    fake.add(311)
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    assert organ.subject_of(310) == sha(script)
+    assert organ.subject_of(311) == "program:platform:com.apple.sleep"
+    assert organ.snapshot()["310.1000000.1"] == "program:platform:com.apple.python3"
 
 
 def test_known_executions_from_the_snapshot_are_not_announced_again_body(guard):
@@ -486,8 +705,21 @@ def test_known_executions_from_the_snapshot_are_not_announced_again_body(guard):
     snap = first.snapshot()
     assert snap == {"100.1000000.1": "program:platform:com.apple.sleep"}
     second = organ_over(fake, guard, snap)
+    assert second.subject_of(100) is None                 # not before a poll has succeeded
     assert second.poll(now()) == []
     assert second.subject_of(100) == "program:platform:com.apple.sleep"
+
+
+def test_subject_of_waits_for_a_good_poll(guard):
+    fake = FakeKernel()
+    fake.add(400)
+    organ = organ_over(fake, guard, {"400.5.5": "program:platform:old"})
+    fake.listing = []
+    organ.poll(now())                                     # failed: after a reboot pid 400 may be another program
+    assert organ.subject_of(400) is None
+    fake.listing = None
+    organ.poll(now())
+    assert organ.subject_of(400) == "program:platform:com.apple.sleep"
 
 
 def test_a_snapshot_execution_that_is_gone_ends_while_down_body(guard):
@@ -496,7 +728,6 @@ def test_a_snapshot_execution_that_is_gone_ends_while_down_body(guard):
     fake.add(111)
     known = {"110.1000000.1": "program:platform:com.apple.sleep", "999.5.5": "program:code:" + "ab" * 20}
     organ = organ_over(fake, guard, known)
-    assert organ.subject_of(999) == "program:code:" + "ab" * 20      # before the first poll, from the snapshot
     events = organ.poll(now())
     (gone,) = ends(events)
     assert gone.subject == "program:code:" + "ab" * 20 and dict(gone.attrs) == {"exec": "999.5.5", "while_down": True}
@@ -506,11 +737,36 @@ def test_a_snapshot_execution_that_is_gone_ends_while_down_body(guard):
     assert later.kind == "exec_end" and later.attrs["while_down"] is False
 
 
+def test_a_snapshot_with_values_that_are_not_text_is_read_in_part(guard):
+    fake = FakeKernel()
+    fake.add(120)
+    known = {"120.1000000.1": "program:platform:com.apple.sleep", "121.1.1": 7, 5: "program:platform:x",
+             "122.1.1": None}
+    organ = organ_over(fake, guard, known)
+    assert organ.snapshot() == {"120.1000000.1": "program:platform:com.apple.sleep"}
+    assert organ.poll(now()) == []
+
+
+def test_a_poll_that_raises_loses_no_end(guard):
+    fake = FakeKernel()
+    fake.add(130)
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    del fake.procs[130]
+    fake.add(131, explode=True)
+    with pytest.raises(RuntimeError):
+        organ.poll(now())
+    fake.procs[131]["explode"] = False
+    events = organ.poll(now())
+    assert [e.attrs["exec"] for e in ends(events)] == ["130.1000000.1"]
+    assert [e.attrs["exec"] for e in starts(events)] == ["131.1000000.1"]
+
+
 @pytest.mark.parametrize("breakage", ["empty", "unreadable"])
 def test_a_failed_process_list_ends_nothing(guard, breakage):
     fake = FakeKernel()
-    fake.add(120)
-    fake.add(121)
+    fake.add(140)
+    fake.add(141)
     organ = organ_over(fake, guard, {"555.1.1": "program:platform:x"})
     organ.poll(now())
     before = organ.snapshot()
@@ -532,57 +788,88 @@ def test_a_failed_process_list_ends_nothing(guard, breakage):
 
 def test_one_unreadable_pid_is_simply_not_there(guard):
     fake = FakeKernel()
-    fake.add(130)
-    fake.add(131)
+    fake.add(150)
+    fake.add(151)
     organ = organ_over(fake, guard)
     organ.poll(now())
-    fake.procs[131]["unreadable"] = True
+    fake.procs[151]["unreadable"] = True
     events = organ.poll(now())
-    assert [(e.kind, e.attrs["exec"]) for e in events] == [("exec_end", "131.1000000.1")]
+    assert [(e.kind, e.attrs["exec"]) for e in events] == [("exec_end", "151.1000000.1")]
 
 
 def test_no_argument_text_in_any_event_body(home, guard):
     script = write(home / "w" / "job.py")
+    proj = home / "Documents" / "proj"
+    proj.mkdir(parents=True)
+    ruby = Identity("platform", "platform", "com.apple.ruby", "77" * 20)
     fake = FakeKernel()
-    fake.add(140, identity=PYTHON, path=PY_EXE, args=["python3", str(script), "--token=SECRETMARKER"],
-             cwd=str(home / "w"))
-    fake.add(141, args=["sleep", "30", "--token=SECRETMARKER"], cwd=str(home / "SECRETMARKER-dir"))
-    fake.add(142, identity=PYTHON, path=PY_EXE, args=["python3", "-c", "SECRETMARKER"], cwd=str(home / "Documents"))
+    fake.add(160, identity=PYTHON, path=PY_EXE, args=["python3", str(script), f"--token={MARK}"], cwd=str(home / "w"))
+    fake.add(161, args=["sleep", "30", f"--token={MARK}"], cwd=str(home / f"{MARK}-dir"))
+    fake.add(162, identity=PYTHON, path=PY_EXE, args=["python3", "-c", MARK], cwd=str(proj))
+    # the marker where a wrong parse would take it for the claim, from a guarded working directory
+    fake.add(163, identity=PERL, path="/usr/bin/perl", args=["perl", "-E", f"sleep 25; # {MARK}"], cwd=str(proj))
+    fake.add(164, identity=BASH, path="/bin/bash", args=["bash", "-s", "--", f"--token={MARK}"], cwd=str(proj))
+    fake.add(165, identity=BASH, path="/bin/bash", args=["bash", "-s", MARK], cwd=str(proj))
+    fake.add(166, identity=PYTHON, path=PY_EXE, args=["python3", "--made-up", "x" * 1000 + MARK + "/" * 1000],
+             cwd=str(proj))
+    fake.add(167, identity=PYTHON, path=PY_EXE, args=["python3", f"{MARK}.py"], cwd=None)
+    fake.add(168, identity=ruby, path="/usr/bin/ruby", args=["ruby", "-e", MARK], cwd=str(proj))
+    fake.add(169, identity=PYTHON, path=PY_EXE, args=["python3", "--made-up", f"{MARK}.txt"], cwd=str(proj))
     organ = organ_over(fake, guard)
     events = organ.poll(now())
-    assert len(events) == 3
-    assert all("SECRETMARKER" not in json.dumps(dict(e.attrs)) + e.subject for e in events)
-    assert "SECRETMARKER" not in repr(vars(organ))
+    assert len(events) == 10
+    assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
+    assert MARK not in repr(vars(organ))
+    pids = by_pid(events)
+    for pid in (163, 164, 165, 168):
+        assert pids[pid].attrs["script"] is None
+    for pid in (166, 167, 169):
+        assert pids[pid].attrs["script"].startswith("script:claim:")
 
 
 # --- the organ over the real kernel (macOS) -------------------------------------------------------------------------
 
 @pytest.fixture
 def children():
+    """Children in their own process group; the whole group is killed afterwards, even when the test fails."""
     procs: list[subprocess.Popen] = []
     yield procs
     for p in procs:
-        if p.poll() is None:
-            p.kill()
-        p.wait(timeout=10)
+        kill_group(p)
 
 
-def spawn(children, argv, **kwargs):
-    child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             **kwargs)
+def kill_group(child: subprocess.Popen) -> None:
+    """Kill the child's whole group until it is empty: a child that was forking when the first signal came may
+    outlive it in the group."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            break
+        if child.poll() is None:
+            child.wait(timeout=10)
+        time.sleep(0.01)
+    child.wait(timeout=10)
+
+
+def spawn(children, argv, *, stdin=subprocess.DEVNULL, **kwargs):
+    child = subprocess.Popen(argv, stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, **kwargs)
     children.append(child)
     return child
 
 
 @pytest.fixture
 def organ(guard):
-    """A real organ that has already absorbed the processes running before the test."""
-    real = ExecutionOrgan(kernel, guard, os.getuid(), {})
+    """A real organ that has already absorbed the processes running before the test. The tests' own children are
+    watched: the organ's cell is said to be no process at all."""
+    real = ExecutionOrgan(kernel, guard, os.getuid(), {}, cell_pid=-1)
     real.poll(now())
     return real
 
 
-def poll_until(organ, predicate, timeout=5.0):
+def poll_until(organ, predicate, timeout=10.0):
     events = []
 
     def step():
@@ -592,17 +879,12 @@ def poll_until(organ, predicate, timeout=5.0):
     return events
 
 
-def poll_until_seen(organ, pid, timeout=5.0):
+def poll_until_seen(organ, pid, timeout=10.0):
     return poll_until(organ, lambda events: bool(starts(events, pid)), timeout)
 
 
-def poll_for(organ, seconds):
-    events = []
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        events.extend(organ.poll(now()))
-        time.sleep(0.05)
-    return events
+def scripted(events, pid):
+    return [e.attrs["script"] for e in starts(events, pid) if e.attrs["script"]]
 
 
 def python_start(events, pid):
@@ -614,26 +896,30 @@ def python_start(events, pid):
 def test_a_real_python_child_is_recognised_with_its_script(home, organ, children):
     script = write(home / "work.py", "import time; time.sleep(30)\n")
     child = spawn(children, ["/usr/bin/python3", str(script)])
-    events = poll_until(organ, lambda ev: python_start(ev, child.pid) is not None, timeout=10.0)
+    events = poll_until(organ, lambda ev: python_start(ev, child.pid) is not None)
     start = python_start(events, child.pid)
+    if start.subject != "program:platform:com.apple.python3":
+        pytest.skip(f"the system Python here is {start.attrs['cls']} code, not com.apple.python3")
     assert start.attrs["script"] == sha(script) and start.attrs["script_how"] == "identifier"
     assert start.attrs["script_checked"] is True and start.attrs["own"] is True
+    assert start.attrs["script_path"] == os.path.realpath(script)
+    assert organ.subject_of(child.pid) == sha(script)
 
 
 @macos
 def test_a_relative_script_is_resolved_against_the_childs_directory(home, organ, children):
     script = write(home / "w" / "run.sh", "sleep 30\n")
     child = spawn(children, ["/bin/bash", "run.sh"], cwd=script.parent)
-    events = poll_until(organ, lambda ev: any(e.attrs["script"] for e in starts(ev, child.pid)))
-    assert [e.attrs["script"] for e in starts(events, child.pid) if e.attrs["script"]][-1] == sha(script)
+    events = poll_until(organ, lambda ev: bool(scripted(ev, child.pid)))
+    assert scripted(events, child.pid)[-1] == sha(script)
 
 
 @macos
 def test_an_option_with_a_value_is_skipped(home, organ, children):
     script = write(home / "w" / "opt.sh", "sleep 30\n")
-    child = spawn(children, ["/bin/bash", "-o", "errexit", str(script)])
-    events = poll_until(organ, lambda ev: any(e.attrs["script"] for e in starts(ev, child.pid)))
-    assert [e.attrs["script"] for e in starts(events, child.pid) if e.attrs["script"]][-1] == sha(script)
+    child = spawn(children, ["/bin/bash", "-euo", "pipefail", str(script)])
+    events = poll_until(organ, lambda ev: bool(scripted(ev, child.pid)))
+    assert scripted(events, child.pid)[-1] == sha(script)
 
 
 @macos
@@ -649,41 +935,67 @@ def test_a_borrowed_identifier_is_recognised_by_name(tmp_path, home, organ, chil
     assert start.attrs["script"] == sha(script) and start.attrs["script_how"] == "name"
 
 
+INTERPRETERS = [                                           # (program, script name, a script that only waits)
+    ("/bin/bash", "w.sh", "sleep 30\n"), ("/bin/sh", "w.sh", "sleep 30\n"), ("/bin/zsh", "w.zsh", "sleep 30\n"),
+    ("/bin/dash", "w.sh", "sleep 30\n"), ("/bin/ksh", "w.sh", "sleep 30\n"), ("/bin/tcsh", "w.csh", "sleep 30\n"),
+    ("/bin/csh", "w.csh", "sleep 30\n"), ("/usr/bin/perl", "w.pl", "sleep 30;\n"),
+    ("/usr/bin/ruby", "w.rb", "sleep 30\n"), ("/usr/bin/python3", "w.py", "import time\ntime.sleep(30)\n"),
+    ("/usr/bin/osascript", "w.scpt", "delay 30\n"), ("node", "w.js", "setTimeout(() => {}, 30000)\n"),
+    ("bun", "w.js", "setTimeout(() => {}, 30000)\n"),
+]
+
+
+@macos
+@pytest.mark.parametrize("program, name, text", INTERPRETERS, ids=[p.rsplit("/", 1)[-1] for p, _, _ in INTERPRETERS])
+def test_each_installed_interpreter_is_recognised(home, organ, children, program, name, text):
+    exe = program if program.startswith("/") else shutil.which(program)
+    if exe is None or not os.path.exists(exe):
+        pytest.skip(f"{program} is not installed here")
+    script = write(home / "w" / name, text)
+    child = spawn(children, [exe, str(script)])
+    events = poll_until(organ, lambda ev: bool(scripted(ev, child.pid)))
+    start = [e for e in starts(events, child.pid) if e.attrs["script"]][-1]
+    found = start.attrs["script"]
+    assert found in (sha(script), f"script:path:{os.path.realpath(script)}")       # .scpt is no script extension
+    if start.attrs["cls"] in ("platform", "team"):
+        assert start.attrs["script_how"] == "identifier"
+    else:
+        assert start.attrs["script_how"] == "name"
+
+
 @macos
 def test_exec_inside_one_process_is_two_executions(organ, children):
     child = spawn(children, ["/bin/sh", "-c", "sleep 1; exec /bin/sleep 30"])
-    time.sleep(0.3)                                       # past /bin/sh's own exec into the shell it selects
-    events = poll_for(organ, 3.0)
+    # wait until /bin/sh has become the shell it selects, then watch the one exec that follows
+    wait_for(lambda: kernel.identity(child.pid).identifier not in (None, "com.apple.sh"), timeout=10)
+    organ.poll(now())
+    events = poll_until(organ, lambda ev: any(e.subject == "program:platform:com.apple.sleep"
+                                              for e in starts(ev, child.pid)))
     mine = [e for e in events if e.attrs.get("exec", "").startswith(f"{child.pid}.")]
-    kinds = [(e.kind, e.subject) for e in mine]
-    assert ("exec_start", "program:platform:com.apple.sleep") in kinds
-    assert len({e.attrs["exec"] for e in mine if e.kind == "exec_start"}) == 2
-    assert len({e.attrs["exec"].split(".")[1] for e in mine}) == 1          # one start time: one process
-    assert len(ends(mine)) == 1
+    assert len(ends(mine)) == 1 and len(starts(mine)) == 1
+    assert ends(mine)[0].attrs["exec"].split(".")[:2] == starts(mine)[0].attrs["exec"].split(".")[:2]
+    assert ends(mine)[0].attrs["exec"] != starts(mine)[0].attrs["exec"]
 
 
 @macos
 def test_an_execution_is_announced_once_and_closed_once(organ, children):
     child = spawn(children, ["/bin/sleep", "30"])
-    time.sleep(0.3)
-    events = []
-    for _ in range(5):
+    events = poll_until_seen(organ, child.pid)
+    for _ in range(4):
         events += organ.poll(now())
-        time.sleep(0.05)
-    child.kill()
-    child.wait(timeout=10)
+    kill_group(child)
     events += poll_until(organ, lambda ev: bool(ends(ev, child.pid)))
-    events += poll_for(organ, 0.3)
+    for _ in range(3):
+        events += organ.poll(now())
     assert len(starts(events, child.pid)) == 1 and len(ends(events, child.pid)) == 1
 
 
 @macos
 def test_known_executions_from_the_snapshot_are_not_announced_again(guard, organ, children):
     child = spawn(children, ["/bin/sleep", "30"])
-    time.sleep(0.3)
     poll_until_seen(organ, child.pid)
-    again = ExecutionOrgan(kernel, guard, os.getuid(), organ.snapshot())
-    events = again.poll(now()) + poll_for(again, 0.3)
+    again = ExecutionOrgan(kernel, guard, os.getuid(), organ.snapshot(), cell_pid=-1)
+    events = again.poll(now()) + again.poll(now())
     assert starts(events, child.pid) == []
     assert again.subject_of(child.pid) == "program:platform:com.apple.sleep"
 
@@ -691,32 +1003,57 @@ def test_known_executions_from_the_snapshot_are_not_announced_again(guard, organ
 @macos
 def test_a_snapshot_execution_that_is_gone_ends_while_down(guard, organ, children):
     child = spawn(children, ["/bin/sleep", "30"])
-    time.sleep(0.3)
     poll_until_seen(organ, child.pid)
     snap = organ.snapshot()
-    child.kill()
-    child.wait(timeout=10)
-    later = ExecutionOrgan(kernel, guard, os.getuid(), snap)
+    kill_group(child)
+    later = ExecutionOrgan(kernel, guard, os.getuid(), snap, cell_pid=-1)
     (end,) = ends(later.poll(now()), child.pid)
     assert end.attrs["while_down"] is True and end.subject == "program:platform:com.apple.sleep"
 
 
 @macos
+def test_the_cells_own_children_are_not_announced(guard, children):
+    cell = ExecutionOrgan(kernel, guard, os.getuid(), {})           # this process is the cell
+    cell.poll(now())
+    tool = spawn(children, ["/bin/sh", "-c", "/bin/sleep 30 & wait"])
+    wait_for(lambda: any((kernel.proc(p) or Row(0, 0, 0, 0)).ppid == tool.pid for p in kernel.list_pids()),
+             timeout=10)
+    grandchild = next(p for p in kernel.list_pids() if (kernel.proc(p) or Row(0, 0, 0, 0)).ppid == tool.pid)
+    events = poll_until_seen(cell, grandchild)
+    events += cell.poll(now())
+    assert starts(events, tool.pid) == []
+    assert all(not k.startswith(f"{tool.pid}.") for k in cell.snapshot())
+    assert starts(events, grandchild)[0].attrs["self"] is False
+
+
+@macos
 def test_no_argument_text_in_any_event(home, organ, children):
     script = write(home / "w" / "tok.py", "import time; time.sleep(30)\n")
-    shell = spawn(children, ["/bin/sh", "-c", "sleep 30; :", "--token=SECRETMARKER"])
-    python = spawn(children, ["/usr/bin/python3", str(script), "--token=SECRETMARKER"])
-    events = poll_until(organ, lambda ev: bool(starts(ev, shell.pid)) and python_start(ev, python.pid) is not None,
-                        timeout=10.0)
-    assert "--token=SECRETMARKER" in kernel.args_cwd(shell.pid)[0]      # the organ had the marker to leak
-    assert all("SECRETMARKER" not in json.dumps(dict(e.attrs)) + e.subject for e in events)
-    assert "SECRETMARKER" not in repr(vars(organ))
+    proj = home / "Documents" / "proj"
+    proj.mkdir(parents=True)
+    shell = spawn(children, ["/bin/sh", "-c", "sleep 30; :", f"--token={MARK}"])
+    python = spawn(children, ["/usr/bin/python3", str(script), f"--token={MARK}"])
+    perl = spawn(children, ["/usr/bin/perl", "-E", f"sleep 25; # {MARK} " + "x/" * 600], cwd=proj)
+    stdin_shell = spawn(children, ["/bin/bash", "-s", "--", f"--token={MARK}"], stdin=subprocess.PIPE, cwd=proj)
+    stdin_shell.stdin.write(b"sleep 30\n")
+    stdin_shell.stdin.flush()
+    pids = (shell.pid, perl.pid, stdin_shell.pid)
+    events = poll_until(organ, lambda ev: all(starts(ev, p) for p in pids) and python_start(ev, python.pid))
+    for pid in pids:
+        assert any(MARK in a for a in kernel.args_cwd(pid)[0])           # the organ had the marker to leak
+    assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
+    assert MARK not in repr(vars(organ))
     assert python_start(events, python.pid).attrs["script"] == sha(script)
+    assert starts(events, perl.pid)[-1].attrs["script"] is None
+    assert starts(events, stdin_shell.pid)[-1].attrs["script"] is None
+    stdin_shell.stdin.close()
 
 
 @macos
 def test_another_users_process_has_no_script_and_no_responsible(guard):
-    events = ExecutionOrgan(kernel, guard, os.getuid(), {}).poll(now())
+    if os.getuid() == 0:
+        pytest.skip("run as root, pid 1 is the runner's own process")
+    events = ExecutionOrgan(kernel, guard, os.getuid(), {}, cell_pid=-1).poll(now())
     (launchd,) = starts(events, 1)
     assert launchd.attrs["own"] is False and launchd.attrs["script"] is None and launchd.attrs["responsible"] is None
     assert launchd.attrs["launchd_child"] is False
