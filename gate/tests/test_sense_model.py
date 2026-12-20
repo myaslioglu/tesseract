@@ -1,7 +1,11 @@
+import copy
+import dataclasses
+import pickle
+
 import pytest
 
 from tesseract_gate import sense
-from tesseract_gate.sense.model import CLASSES, EVENT_KINDS, Event, ExecKey, Identity, ScriptRef
+from tesseract_gate.sense.model import CLASSES, EVENT_KINDS, LOCATIONS, Event, ExecKey, Identity, ScriptRef
 
 
 def test_constants():
@@ -19,6 +23,8 @@ def test_identity_subjects():
     assert Identity("team", "ABCDE12345", "com.x.app", "bb").subject(k) == "program:team:ABCDE12345:com.x.app"
     assert Identity("local", None, "com.apple.zsh", "cc").subject(k) == "program:code:cc"       # a borrowed identifier names nothing
     assert Identity("unsigned", None, None, None).subject(k) == "program:exec:7.1700000000000000.3"
+    assert Identity("platform", "platform", None, "aa").subject(k) == "program:exec:7.1700000000000000.3"   # no identifier: named by the execution
+    assert Identity("team", None, "com.x.app", "bb").subject(k) == "program:exec:7.1700000000000000.3"      # no team: named by the execution
     assert Identity.unknown().subject(k) == "program:exec:7.1700000000000000.3"
 
 
@@ -39,10 +45,18 @@ def test_script_subjects():
         ScriptRef("/a/b.py", None, "guess")
 
 
-def test_event_attrs_reject_nested_and_bytes():
-    for bad in ({"a": {"b": 1}}, {"a": b"x"}, {"a": 1.5}, {"a": ["x", 1]}, {"a": ("x",)}, {1: "x"}):
+def test_locations_name_the_missing_and_the_mounted():
+    assert LOCATIONS == ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "volume",
+                         "other", "unknown")
+
+
+def test_event_attrs_are_checked():
+    for bad in (["a"], "a=b", None, {"a": {"b": 1}}, {"a": b"x"}, {"a": 1.5}, {"a": ["x", 1]}, {"a": ("x",)}, {1: "x"},
+                {"a": "bad\udcff"}, {"a": ["ok", "\ud800"]}, {"\ud800": "x"}):
         with pytest.raises(ValueError):
             Event(1, "exec_start", "program:code:aa", bad)
+    with pytest.raises(ValueError):
+        Event(1, "exec_start", "program:path:\udcff", {})
     with pytest.raises(ValueError):
         Event(1, "exec_begin", "program:code:aa", {})
     e = Event(1, "exec_start", "program:code:aa", {"s": "x", "n": 2, "b": True, "z": None, "l": ["a", "b"]})
@@ -58,3 +72,9 @@ def test_event_attrs_are_a_copy():
     assert dict(e.attrs) == {"l": ["a"]}
     with pytest.raises(TypeError):
         e.attrs["x"] = "y"
+
+
+def test_event_can_be_copied_and_pickled():
+    e = Event(1, "gap", "self", {"l": ["a"], "n": 1})
+    assert copy.deepcopy(e) == e and pickle.loads(pickle.dumps(e)) == e
+    assert dataclasses.asdict(e)["attrs"] == {"l": ["a"], "n": 1}

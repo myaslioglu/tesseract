@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Mapping
 
 CLASSES = ("platform", "team", "local", "unsigned", "unknown")
-LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "other")
+LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "volume", "other",
+             "unknown")
 EVENT_KINDS = ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure", "gap",
                "clock_back")
 FACTS = ("new_identity", "new_code", "user_writable_start", "new_destination", "startup_new", "startup_changed",
@@ -43,12 +43,16 @@ class Identity:
         return cls("unknown", None, None, None)
 
     def subject(self, exec_key: ExecKey) -> str:
-        if self.cls == "platform" and self.identifier:
-            return f"program:platform:{self.identifier}"
-        if self.cls == "team" and self.signer and self.identifier:
-            return f"program:team:{self.signer}:{self.identifier}"
-        if self.cls != "unknown" and self.cdhash:
-            return f"program:code:{self.cdhash}"
+        """Decision 3. A name the class needs and the kernel did not give falls back to the execution, never wider."""
+        if self.cls == "platform":
+            if self.identifier:
+                return f"program:platform:{self.identifier}"
+        elif self.cls == "team":
+            if self.signer and self.identifier:
+                return f"program:team:{self.signer}:{self.identifier}"
+        elif self.cls in ("local", "unsigned"):
+            if self.cdhash:
+                return f"program:code:{self.cdhash}"
         return f"program:exec:{exec_key}"
 
 
@@ -67,12 +71,41 @@ class ScriptRef:
         return f"script:sha256:{self.sha256}" if self.sha256 else f"script:path:{self.path}"
 
 
+def _text(value: str, what: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"{what} is not UTF-8 text") from None
+    return value
+
+
 def _check_value(name: str, value: object) -> object:
-    if value is None or isinstance(value, (str, int)):        # bool is an int
+    if isinstance(value, str):
+        return _text(value, f"attribute {name!r}")
+    if value is None or isinstance(value, int):        # bool is an int
         return value
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
-        return list(value)
+        return [_text(item, f"attribute {name!r}") for item in value]
     raise ValueError(f"attribute {name!r} must be str, int, bool, None or a list of str")
+
+
+class Attrs(Mapping):
+    """An event's attributes: a read-only copy that can still be copied, pickled and compared with a dict."""
+
+    def __init__(self, values: Mapping[str, object]) -> None:
+        self._values = dict(values)
+
+    def __getitem__(self, key: str) -> object:
+        return self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"Attrs({self._values!r})"
 
 
 @dataclass(frozen=True)
@@ -90,9 +123,12 @@ class Event:
             raise ValueError(f"unknown event kind {self.kind!r}")
         if not isinstance(self.subject, str):
             raise ValueError("subject must be a str")
+        _text(self.subject, "subject")
+        if not isinstance(self.attrs, Mapping):
+            raise ValueError("attrs must be a mapping")
         attrs = {}
         for name, value in self.attrs.items():
             if not isinstance(name, str):
                 raise ValueError("attribute names must be str")
-            attrs[name] = _check_value(name, value)
-        object.__setattr__(self, "attrs", MappingProxyType(attrs))
+            attrs[_text(name, "an attribute name")] = _check_value(name, value)
+        object.__setattr__(self, "attrs", Attrs(attrs))
