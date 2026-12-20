@@ -31,7 +31,9 @@ _PROC_PIDPATHINFO_MAXSIZE = 4096
 _CTL_KERN, _KERN_ARGMAX, _KERN_PROC, _KERN_PROC_PID, _KERN_PROCARGS2 = 1, 8, 14, 1, 49
 _KINFO_SIZE, _KINFO_START_AT, _KINFO_PID_AT, _KINFO_UID_AT, _KINFO_PPID_AT = 648, 0, 40, 420, 560
 _ARGS_SLACK, _ARGS_LIMIT_OVER_ARGMAX = 4096, 4        # the kernel refuses more than argmax + 4
-_CWD_TRUSTED_BELOW = 768      # a cwd over 1023 bytes is cut from the head; a cut one is always 768 or more
+# A cwd over 1023 bytes is reported cut from the head. The next name did not fit, and an APFS name can be 765 bytes
+# (255 three-byte characters), so a cut report can be as short as 1023 - 765 = 258 bytes.
+_CWD_TRUSTED_BELOW = 258
 
 # csops: only these read operations are ever passed to the kernel
 _CS_OPS_STATUS, _CS_OPS_CDHASH, _CS_OPS_IDENTITY, _CS_OPS_TEAMID, _CS_OPS_VALIDATION_CATEGORY = 0, 5, 11, 14, 17
@@ -288,9 +290,9 @@ def identity(pid: int) -> Identity:
 def _arguments(raw: bytes) -> tuple[str, ...] | None:
     """KERN_PROCARGS2: int32 argc, the executable path, NUL padding, then argc NUL-terminated arguments. argv[0]
     starts at byte 4 + roundup8(len(path) + 1), so an empty argument is an argument and never shifts the parse.
-    Exactly argc arguments or nothing: the bytes after them are the environment and are never looked at. The kernel
-    fills a buffer that is too small with argc and zeros, without saying so: an empty path is such a cut buffer, and a
-    buffer cut later lacks an argument's end. Both give nothing."""
+    Exactly argc arguments or nothing: the bytes after them are the environment and are never looked at. A buffer
+    the kernel cut never reaches this parse: `args_cwd` refuses a read that filled its whole request. An empty path,
+    a padding that is not padding or an argument without its end gives nothing all the same."""
     if len(raw) < 4:
         return None
     (argc,) = struct.unpack_from("<i", raw, 0)
@@ -323,18 +325,19 @@ def _cwd(pid: int) -> str | None:
 
 
 def _args_capacity(size: int) -> int:
-    """The queried size with slack, but never above what the kernel accepts (kern.argmax + 4 bytes)."""
+    """The queried size with slack, but never above what the kernel accepts (kern.argmax + 4 bytes). An area larger
+    than that cannot be held by any request; its read fills the request and is refused as cut."""
     raw = _sysctl((_CTL_KERN, _KERN_ARGMAX), 4)
     if raw is None or len(raw) != 4:
         return size + _ARGS_SLACK
     (argmax,) = struct.unpack("<i", raw)
-    return max(size, min(size + _ARGS_SLACK, argmax + _ARGS_LIMIT_OVER_ARGMAX))
+    return min(size + _ARGS_SLACK, argmax + _ARGS_LIMIT_OVER_ARGMAX)
 
 
 def args_cwd(pid: int) -> tuple[tuple[str, ...], str | None] | None:
     """The arguments and the working directory, the process's own word; the kernel gives them only for the owner's
     processes. `None` when the arguments cannot be read; the working directory alone is `None` when it cannot be
-    read or cannot be trusted (768 bytes or more: possibly cut by the kernel)."""
+    read or cannot be trusted (258 bytes or more: possibly cut by the kernel)."""
     if not _askable(pid, lowest=1):
         return None
     try:
@@ -342,8 +345,11 @@ def args_cwd(pid: int) -> tuple[tuple[str, ...], str | None] | None:
         size = _sysctl_size(mib)
         if not size:
             return None
-        raw = _sysctl(mib, _args_capacity(size))
-        argv = None if raw is None else _arguments(raw)
+        capacity = _args_capacity(size)
+        raw = _sysctl(mib, capacity)
+        if raw is None or len(raw) >= capacity:         # the kernel fills a request it cut; a whole read is shorter
+            return None
+        argv = _arguments(raw)
         if argv is None:
             return None
         return argv, _cwd(pid)

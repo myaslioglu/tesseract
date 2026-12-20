@@ -311,6 +311,23 @@ def test_identity_read_across_an_exec_is_unknown(monkeypatch):
 
 
 @macos
+def test_identity_read_across_an_exec_at_the_team_read_is_unknown(monkeypatch):
+    # The last read: a local program's identifier, then an exec before the team read puts it under another's team.
+    state = {"gen": 7}
+    fake = _fake_csops(status=VALID | SIGNED, category=10, identifier="com.example.own", team="ABCDE12345",
+                       cdhash=HASH)
+
+    def csops(pid, op, size):
+        if op == 14:
+            state["gen"] = 8
+        return fake(pid, op, size)
+
+    monkeypatch.setattr(kernel, "_csops", csops)
+    monkeypatch.setattr(kernel, "exec_gen", lambda pid: state["gen"])
+    assert kernel.identity(os.getpid()) == Identity.unknown()
+
+
+@macos
 @pytest.mark.parametrize("gens", [[None], [None, None], [7, None], [7, 8]])
 def test_identity_without_one_stable_generation_is_unknown(monkeypatch, gens):
     sequence = iter(gens)
@@ -399,6 +416,34 @@ def test_argument_parsing_takes_exactly_argc_arguments():
     assert kernel._arguments(head + b"tool\0x") is None                 # cut inside the last argument: nothing
     assert kernel._arguments(struct.pack("<i", 2) + bytes(28)) is None  # a cut buffer: argc, then zeros
     assert kernel._arguments(b"\x01\0") is None
+    # A path of 8 bytes: its own NUL makes 9, so argv[0] starts at 4 + 16 = 20, not at 4 + 8.
+    eight = struct.pack("<i", 2) + b"/bin/too".ljust(16, b"\0")
+    assert kernel._arguments(eight + b"tool\0x\0SECRET=1\0") == ("tool", "x")
+    # What lies where the padding should be is not padding: not the layout this code knows.
+    assert kernel._arguments(struct.pack("<i", 2) + b"/bin/tool\0\0\0X\0\0\0" + b"tool\0x\0") is None
+
+
+@macos
+def test_a_read_that_fills_the_whole_request_is_not_trusted(monkeypatch):
+    # A process that execs between the size query and the read grows its area; the kernel then fills the whole
+    # request with bytes that parse as empty arguments. A whole read returns less than a request with slack.
+    requested = []
+    body = struct.pack("<i", 2) + b"A" * 100
+
+    def sysctl(mib, size):
+        if tuple(mib) == (1, 8):
+            return struct.pack("<i", 1_048_576)
+        requested.append(size)
+        return (body + b"\0" * size)[:size] if fill else body + b"\0" * 4 + b"x\0y\0"  # argv[0] at 4 + roundup8(101)
+
+    monkeypatch.setattr(kernel, "_sysctl_size", lambda mib: 5_580)
+    monkeypatch.setattr(kernel, "_sysctl", sysctl)
+    monkeypatch.setattr(kernel, "_cwd", lambda pid: "/somewhere")
+    fill = True
+    assert kernel.args_cwd(os.getpid()) is None
+    fill = False
+    assert kernel.args_cwd(os.getpid()) == (("x", "y"), "/somewhere")
+    assert requested == [5_580 + 4096] * 2
 
 
 @macos
@@ -424,13 +469,27 @@ def _dir_of_length(tmp_path, length):
 
 
 @macos
-@pytest.mark.parametrize("length, trusted", [(700, True), (767, True), (768, False)])
-def test_a_working_directory_is_trusted_below_768_bytes(tmp_path, spawn, length, trusted):
+@pytest.mark.parametrize("length, trusted", [(200, True), (257, True), (258, False), (700, False)])
+def test_a_working_directory_is_trusted_below_258_bytes(tmp_path, spawn, length, trusted):
     exe = compile_c(tmp_path, "sleeper")
     folder = _dir_of_length(tmp_path, length)
     child = spawn([exe, "cwd-marker"], cwd=folder)
     _running(child, exe)
     assert kernel.args_cwd(child.pid) == ((str(exe), "cwd-marker"), folder if trusted else None)
+
+
+@macos
+def test_a_cut_working_directory_under_a_long_name_is_none(tmp_path, spawn):
+    # One folder name may be 765 bytes on APFS (255 three-byte characters). Behind it, the kernel's cut report of a
+    # directory over 1023 bytes is only the two short names: about 302 bytes, under 768, another absolute path.
+    exe = compile_c(tmp_path, "sleeper")
+    long_name, short = "\u20ac" * 255, "s" * 150
+    assert len(long_name.encode()) == 765
+    assert len(os.path.realpath(tmp_path)) + 1 + 765 + 2 * 151 > 1023
+    script = 'for d in "$1" "$2" "$3"; do mkdir "$d" && cd "$d" || exit 9; done; exec "$4" deep-marker'
+    child = spawn(["/bin/sh", "-c", script, "sh", long_name, short, short, str(exe)], cwd=tmp_path)
+    _running(child, exe)
+    assert kernel.args_cwd(child.pid) == ((str(exe), "deep-marker"), None)
 
 
 @macos
