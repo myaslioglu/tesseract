@@ -89,7 +89,9 @@ def _signin(line: str) -> SignIn | None:
         return None
     user_text, tty_text = _field(user.group()), _field(tty.group())
     host = _field(line[host_at:when_at - 1].strip(" "))
-    if not _plain(user_text) or not _plain(tty_text) or (host and not _plain(host)):
+    if not _plain(user_text) or not _plain(tty_text) or host == LOCAL:
+        return None
+    if any(c.isspace() and c != " " for c in host):        # the column is fixed: a plain space is part of the host
         return None
     return SignIn(user_text, tty_text, host or LOCAL, when.group())
 

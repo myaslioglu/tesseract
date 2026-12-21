@@ -21,7 +21,7 @@ from tesseract_gate.sense.model import Event
 ORGAN = "organ:self"
 PACKAGE = "package"
 PACKAGE_NAME = "tesseract_gate"          # release.PACKAGE: the prefix of every name in the digest
-PACKAGE_MAX_FILES = 2000
+PACKAGE_MAX_NAMES = 2000          # files and folders together
 PACKAGE_MAX_DEPTH = 8
 _DEFAULT_PACKAGE = Path(__file__).parents[2]        # organs -> sense -> tesseract_gate
 
@@ -80,13 +80,18 @@ def _value(guard: safety.Guard, path: Path, roots: list[Path]) -> str | None:
         return None if _why(error) == "missing" else f"unreadable:{_why(error)}"
 
 
-def _walk_package(guard: safety.Guard, root: Path, rel: tuple[str, ...], files: dict[str, str]) -> None:
+def _walk_package(guard: safety.Guard, root: Path, rel: tuple[str, ...], files: dict[str, str],
+                  seen: list[int]) -> None:
     """Add `tesseract_gate/<relative path>` -> SHA-256 (or `unreadable:<why>`) for the files below `rel`, as
-    release.installed_files does, without `__pycache__` folders and `.pyc` files. Raises _TooLarge past the bounds."""
-    if len(rel) > PACKAGE_MAX_DEPTH:
-        raise _TooLarge
+    release.installed_files does, without `__pycache__` folders and `.pyc` files. Every name listed, file or folder,
+    counts against PACKAGE_MAX_NAMES before it is visited, and a folder deeper than PACKAGE_MAX_DEPTH is not walked:
+    past either bound it raises _TooLarge."""
     folder = root.joinpath(*rel)
-    for item in guard.listdir(folder, [root], exact=True):
+    items = guard.listdir(folder, [root], exact=True)
+    seen[0] += len(items)
+    if seen[0] > PACKAGE_MAX_NAMES or (items and len(rel) > PACKAGE_MAX_DEPTH):
+        raise _TooLarge
+    for item in items:
         if item == "__pycache__" or item.endswith(".pyc"):
             continue
         parts = rel + (item,)
@@ -98,12 +103,10 @@ def _walk_package(guard: safety.Guard, root: Path, rel: tuple[str, ...], files: 
                 files[name] = f"unreadable:{_why(error)}"
             else:
                 try:
-                    _walk_package(guard, root, parts, files)
+                    _walk_package(guard, root, parts, files, seen)
                 except (safety.Refused, OSError) as inner:
                     why = _why(inner)
                     files[name] = "unreadable:not_regular" if why == "not_a_folder" else f"unreadable:{why}"
-        if len(files) > PACKAGE_MAX_FILES:
-            raise _TooLarge
 
 
 class SelfOrgan:
@@ -122,7 +125,7 @@ class SelfOrgan:
             if self._guard.is_guarded(self._package_root):
                 return "unreadable:guarded"
             files: dict[str, str] = {}
-            _walk_package(self._guard, self._package_root, (), files)
+            _walk_package(self._guard, self._package_root, (), files, [0])
             return code_digest(files)
         except _TooLarge:
             return "unreadable:too_large"

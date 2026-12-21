@@ -303,6 +303,58 @@ def test_a_link_elsewhere_in_the_home_is_not_read(gate_home, monkeypatch, target
     assert organ.snapshot()["keys/x"] == organ.snapshot()["config.toml"] == "unreadable:link"
 
 
+def _opens_of(seen, target) -> list:
+    """The recorded opens whose file is `target` (by identity, so a second name is caught)."""
+    want = os.stat(target)
+    found = []
+    for name, path in seen:
+        if name in ("open", "builtins.open", "io.open") and path is not None:
+            try:
+                st = sense_touch.REAL["stat"](path)
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+                found.append((name, path))
+    return found
+
+
+@pytest.mark.parametrize("name", ["keys/x", "config.toml", "trust/certs/c.json"])
+def test_a_second_name_for_the_record_is_not_read(gate_home, monkeypatch, name):
+    root = gate_home.home.root
+    record = root / "sense" / "sense.db"
+    organ = _organ(gate_home)
+    organ.poll(100)
+    (root / name).unlink(missing_ok=True)
+    os.link(record, root / name)
+    seen = []
+    sense_touch.record(monkeypatch, seen)
+    events = organ.poll(200)
+    monkeypatch.undo()
+    assert seen and _opens_of(seen, record) == []
+    assert organ.snapshot()[name] == "unreadable:link"
+    assert len(_changes(events)) == 1
+
+
+def test_a_second_name_in_the_package_is_a_part_not_a_skip(gate_home, monkeypatch):
+    for path in gate_home.package.rglob("*"):
+        assert path.is_dir() or os.lstat(path).st_nlink == 1
+    organ = _organ(gate_home)
+    organ.poll(100)
+    readable = organ.snapshot()["package"]
+    assert readable == _expected_package(gate_home.package)
+    record = gate_home.home.root / "sense" / "sense.db"
+    os.link(record, gate_home.package / "linked.py")
+    seen = []
+    sense_touch.record(monkeypatch, seen)
+    events = organ.poll(200)
+    monkeypatch.undo()
+    assert seen and _opens_of(seen, record) == []
+    value = organ.snapshot()["package"]
+    assert value == _package_with(gate_home, None, {"tesseract_gate/linked.py": "unreadable:link"})
+    assert value not in (readable, _expected_package(gate_home.package))      # neither skipped nor read
+    assert _changes(events) == [("gatefile:package", "changed")]
+
+
 def test_a_gate_file_that_cannot_be_read_is_reported_not_skipped(gate_home):
     pin = gate_home.home.pin_file
     organ = _organ(gate_home)
@@ -425,6 +477,8 @@ def test_the_cell_folder_is_never_examined(gate_home, monkeypatch):
 # --- the package -------------------------------------------------------------------------------------------------
 
 def test_the_package_digest_is_what_release_would_give(gate_home):
+    for path in gate_home.package.rglob("*"):                 # each file has exactly one name
+        assert path.is_dir() or os.lstat(path).st_nlink == 1
     organ = _organ(gate_home)
     organ.poll(100)
     assert organ.snapshot()["package"] == _expected_package(gate_home.package)
@@ -505,24 +559,101 @@ def test_odd_package_files_are_parts_of_the_value(gate_home):
     assert _changes(events) == [("gatefile:package", "changed")]
 
 
-def test_too_many_package_files_is_too_large(gate_home):
+def _names_in(package) -> int:
+    """Every name the walk lists: files and folders, caches included, without descending into `__pycache__`."""
+    count = 0
+    for folder, folders, files in os.walk(package):
+        count += len(folders) + len(files)
+        folders[:] = [f for f in folders if f != "__pycache__"]
+    return count
+
+
+def _guard_calls(monkeypatch):
+    calls = []
+    for name in ("read", "listdir"):
+        real = getattr(safety.Guard, name)
+
+        def counting(self, *args, _real=real, _name=name, **kwargs):
+            calls.append(_name)
+            return _real(self, *args, **kwargs)
+        monkeypatch.setattr(safety.Guard, name, counting)
+    return calls
+
+
+def test_too_many_package_names_is_too_large(gate_home):
     many = gate_home.package / "many"
     many.mkdir()
-    for i in range(selfwatch.PACKAGE_MAX_FILES):
+    for i in range(selfwatch.PACKAGE_MAX_NAMES - _names_in(gate_home.package) + 1):
         (many / f"f{i}").touch()
+    assert _names_in(gate_home.package) == selfwatch.PACKAGE_MAX_NAMES + 1
     organ = _organ(gate_home)
     organ.poll(100)
     assert organ.snapshot()["package"] == "unreadable:too_large"
 
 
-def test_as_many_package_files_as_allowed_is_read(gate_home):
+def test_as_many_package_names_as_allowed_is_read(gate_home):
     many = gate_home.package / "many"
     many.mkdir()
-    for i in range(selfwatch.PACKAGE_MAX_FILES - 2):          # the package already holds two counted files
+    for i in range(selfwatch.PACKAGE_MAX_NAMES - _names_in(gate_home.package)):
         (many / f"f{i}").touch()
+    assert _names_in(gate_home.package) == selfwatch.PACKAGE_MAX_NAMES
     organ = _organ(gate_home)
     organ.poll(100)
     assert organ.snapshot()["package"] == _expected_package(gate_home.package)
+
+
+def test_empty_folders_count_against_the_bound(gate_home, monkeypatch):
+    for i in range(selfwatch.PACKAGE_MAX_NAMES + 1):
+        (gate_home.package / f"d{i}").mkdir()
+    organ = _organ(gate_home, previous={"package": "x"})
+    calls = _guard_calls(monkeypatch)
+    organ.poll(100)
+    package_calls = len(calls)
+    monkeypatch.undo()
+    assert organ.snapshot()["package"] == "unreadable:too_large"
+    # the gate files cost a handful of calls; the package must not cost one call per folder
+    assert package_calls < 20
+
+
+def test_a_fifo_at_the_deepest_level_is_a_part(gate_home):
+    folder = gate_home.package
+    for i in range(selfwatch.PACKAGE_MAX_DEPTH):
+        folder = folder / f"d{i}"
+    folder.mkdir(parents=True)
+    os.mkfifo(folder / "pipe")
+    rel = "/".join(f"d{i}" for i in range(selfwatch.PACKAGE_MAX_DEPTH))
+    organ = _organ(gate_home)
+    with _bounded():
+        organ.poll(100)
+    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+        f"tesseract_gate/{rel}/pipe": "unreadable:not_regular"})
+
+
+def test_a_package_folder_swapped_for_a_link_during_the_walk_is_not_listed(gate_home, monkeypatch):
+    elsewhere = gate_home.stand_in / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "planted.py").write_text("not the package's")
+    sense = gate_home.package / "sense"
+    real = safety.Guard.read
+
+    def swapping(self, path, roots, **kwargs):
+        try:
+            return real(self, path, roots, **kwargs)
+        finally:
+            if os.fspath(path) == os.fspath(sense) and not sense.is_symlink():
+                sense.rename(gate_home.package.parent / "sense-moved")
+                sense.symlink_to(elsewhere)
+
+    monkeypatch.setattr(safety.Guard, "read", swapping)
+    ids = sense_touch.guarded_ids([elsewhere])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    organ = _organ(gate_home)
+    organ.poll(100)
+    monkeypatch.undo()
+    assert sense.is_symlink() and seen and at_call == []
+    assert organ.snapshot()["package"] == release.code_digest({
+        "tesseract_gate/__init__.py": _sha(b"__version__ = '1'\n"), "tesseract_gate/sense": "unreadable:link"})
 
 
 @pytest.mark.parametrize("levels,too_deep", [(selfwatch.PACKAGE_MAX_DEPTH, False),

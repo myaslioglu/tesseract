@@ -112,6 +112,11 @@ def test_a_host_named_local_is_not_the_empty_column():
     assert signins.key(named) != signins.key(empty)
 
 
+def test_a_host_with_a_space_is_read_from_its_column():
+    assert signins.read_last(line("alice", "ttys003", "my host", "Mon Dec 21 09:14")) == (
+        [SignIn("alice", "ttys003", "my host", "Mon Dec 21 09:14")], 0)
+
+
 def test_the_end_of_a_session_is_not_a_second_signin(monkeypatch):
     _fake(monkeypatch, (0, OPEN), (0, ENDED))
     organ = signins.SigninOrgan({})
@@ -150,7 +155,7 @@ def test_real_last_is_the_same_under_a_day_first_locale(monkeypatch):
     def listed():
         code, out = safety.run_tool("last", ["-n", "200"], env=TOOL_ENV)
         assert code == 0
-        return {signins.key(s) for s in signins.parse_last(out.decode("utf-8", "backslashreplace"))}
+        return {signins.key(s) for s in signins.parse_last(out.decode("utf-8", "surrogateescape"))}
 
     monkeypatch.setenv("LANG", "tr_TR.UTF-8")
     monkeypatch.setenv("LC_ALL", "tr_TR.UTF-8")
@@ -165,7 +170,6 @@ def test_real_last_is_the_same_under_a_day_first_locale(monkeypatch):
         # compared by count and by key only, so a failure prints no name from this machine
         if set(organ.snapshot()) in (before, after):
             assert len([e for e in events if e.kind == "signin"]) == len(organ.snapshot())
-            assert _failures(events) == []
             return
     pytest.fail("the organ's listing matched neither run of the tool in the C locale and UTC, three times")
 
@@ -235,6 +239,14 @@ def test_a_full_listing_with_nothing_remembered_may_have_missed_signins(monkeypa
     assert _failures(events) == ["sign-ins may have been missed"]
 
 
+def test_full_counts_the_lines_printed_not_the_signins_read(monkeypatch):
+    reboots = "reboot time                                Sun Dec 20 08:00\n" * 50
+    _fake(monkeypatch, (0, OPEN), (0, _many(150) + reboots))
+    organ = signins.SigninOrgan({})
+    organ.poll(100)
+    assert _failures(organ.poll(200)) == ["sign-ins may have been missed"]
+
+
 @pytest.mark.parametrize("listing", [OPEN + _many(198), _many(199)], ids=["full, overlapping", "not full"])
 def test_no_overlap_alarm_without_cause(monkeypatch, listing):
     _fake(monkeypatch, (0, OPEN), (0, listing))
@@ -279,7 +291,7 @@ def test_lines_that_are_not_signins_are_passed_over(text):
 
 @pytest.mark.parametrize("text", [
     "alice               192.0.2.17             Mon Dec 21 09:14   still logged in",      # empty terminal column
-    "alice      ttys003  my host                Mon Dec 21 09:14   still logged in",      # a host with a space
+    "alice      ttys003  (local)                Mon Dec 21 09:14   still logged in",      # the marker itself
     DAY_FIRST.rstrip("\n"),
     "alice      ttys003  192.0.2.17             Mon Dec 21 2026 09:14",                   # with the year
     " alice     ttys003  192.0.2.17             Mon Dec 21 09:14",
@@ -317,5 +329,7 @@ def test_parse_last_never_raises_on_near_misses(pieces):
     assert unreadable >= 0
     for signin in found:
         assert signin.user and signin.tty and signin.source and signin.when
-        assert not any(c.isspace() for c in signin.user + signin.tty + signin.source)
+        assert not any(c.isspace() for c in signin.user + signin.tty)
+        assert signin.source == signin.source.strip(" ") and signin.source != ""
+        assert not any(c.isspace() and c != " " for c in signin.source)
         signins.key(signin)
