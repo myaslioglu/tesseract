@@ -1,7 +1,7 @@
 """The self organ: the gate's own files and its installed code. The cell guards itself first.
 
 Each watched file's value is the SHA-256 of its bytes, or `unreadable:<why>`. Every file and folder is read and listed
-with the guard's `exact=True`, under the narrowest root, so a link is never followed: a planted link cannot lead the
+with the guard's `exact=True` under the gate home, so a link is never followed: a planted link cannot lead the
 organ into the cell's own record (`<home>/sense/`, never looked into) or anywhere else. The installed package is one
 entry, `package`, whose digest is built the way `release` builds it, but through the guard and within bounds; an
 upgrade is one change.
@@ -46,11 +46,13 @@ def _scan(home: Home, guard: safety.Guard) -> tuple[dict[str, tuple[Path, list[P
     """Each watched name with its path and its root, and the folders that could not be listed, with the reason.
 
     `config.toml` and `trust/root.json` are always named; a missing one has no value. A folder that does not exist
-    has no names. Folders are listed under the gate home, so a link at `keys`, `trust` or `certs` is refused.
+    has no names. Every file is read and every folder listed with the single root `[home.root]`: the guard
+    follows no link below the root, so a link at `keys`, `trust`, `certs` or any watched name is refused, also one
+    swapped in between the listing and the read. (A narrower root would itself be resolved, links followed.)
     """
     found: dict[str, tuple[Path, list[Path]]] = {
         "config.toml": (home.config_file, [home.root]),
-        "trust/root.json": (home.pin_file, [home.trust]),
+        "trust/root.json": (home.pin_file, [home.root]),
     }
     failed: list[tuple[str, str]] = []
     for rel, folder in (("keys", home.keys), ("trust/certs", home.certs)):
@@ -61,7 +63,7 @@ def _scan(home: Home, guard: safety.Guard) -> tuple[dict[str, tuple[Path, list[P
                 failed.append((rel, _why(error)))
             continue
         for item in names:
-            found[f"{rel}/{_name(item)}"] = (folder / item, [folder])
+            found[f"{rel}/{_name(item)}"] = (folder / item, [home.root])
     return found, failed
 
 

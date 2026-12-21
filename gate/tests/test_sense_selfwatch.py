@@ -232,6 +232,60 @@ def test_a_link_into_the_cell_folder_is_never_followed(gate_home, monkeypatch, w
     assert all(e.attrs.get("change") != "removed" for e in events)
 
 
+def test_keys_swapped_for_a_link_after_the_listing_is_not_followed(gate_home, monkeypatch):
+    root = gate_home.home.root
+    (root / "keys" / "sense.db").write_bytes(b"decoy")       # the same name as the record
+    organ = _organ(gate_home)
+    organ.poll(100)
+    real = safety.Guard.listdir
+
+    def swapping(self, folder, roots, **kwargs):
+        names = real(self, folder, roots, **kwargs)
+        if os.fspath(folder) == os.fspath(gate_home.home.keys):
+            for name in names:
+                (root / "keys" / name).unlink()
+            (root / "keys").rmdir()
+            (root / "keys").symlink_to(root / "sense")
+        return names
+
+    monkeypatch.setattr(safety.Guard, "listdir", swapping)
+    ids = sense_touch.guarded_ids([root / "sense"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    organ.poll(200)
+    monkeypatch.undo()
+    # judged at the moment of each call only: afterwards `keys` is the link, and the listing's own open of the real
+    # folder, made before the swap, would look like a touch
+    assert seen and at_call == []
+    assert organ.snapshot()["keys/sense.db"] == "unreadable:link"
+    assert organ.snapshot()["keys/sign.key"] == "unreadable:link"
+
+
+def test_a_trust_folder_that_is_a_link_is_not_followed(gate_home, monkeypatch):
+    root = gate_home.home.root
+    elsewhere = gate_home.stand_in / "elsewhere"
+    (elsewhere / "certs").mkdir(parents=True)
+    (elsewhere / "root.json").write_text("not the gate's")
+    (elsewhere / "certs" / "a.json").write_text("not the gate's")
+    organ = _organ(gate_home)
+    organ.poll(100)
+    known = organ.snapshot()
+    for path in sorted(gate_home.home.trust.rglob("*"), reverse=True):
+        path.rmdir() if path.is_dir() else path.unlink()
+    gate_home.home.trust.rmdir()
+    gate_home.home.trust.symlink_to(elsewhere)
+    ids = sense_touch.guarded_ids([elsewhere])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    events = organ.poll(200)
+    monkeypatch.undo()
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+    assert organ.snapshot()["trust/root.json"] == "unreadable:link"
+    assert _failures(events) == ["cannot list trust/certs: link"]
+    assert organ.snapshot()["trust/certs/a.json"] == known["trust/certs/a.json"]
+    assert root.exists()
+
+
 @pytest.mark.parametrize("target", [".ssh/id", "Documents/notes.txt"])
 def test_a_link_elsewhere_in_the_home_is_not_read(gate_home, monkeypatch, target):
     organ = _organ(gate_home)
