@@ -938,6 +938,15 @@ def test_cli_run_off_macos_exits_2(monkeypatch): ...
   - `install.uninstall(home_dir: Path) -> int`: at a terminal only; `bootout`, then removes the plist; exit 0 also when nothing was installed.
   - Commands `gate sense install` and `gate sense uninstall`.
   - `KeepAlive` restarts the agent after a non-zero exit, at most every `ThrottleInterval` seconds. The `--agent` flag (Task 9) makes a second observer exit 0.
+  - What the installer must know (from the reviews of the earlier tasks):
+    - the plist is written as XML by `plistlib` and holds nothing but the keys above: no `LANG`, no `LC_*` (the organs set the locale of every tool themselves), no other environment; its name is lower-case `.plist`; every path in it is absolute;
+    - it is written in one step: the bytes go to a new file beside it (exclusive, non-following create, mode 0600), which is then renamed over the plist's name, so launchd never loads half a file and a link planted at the name is replaced, never followed;
+    - the cell's own startup organ must understand it: `startup.read_item` on the installed file gives a readable item whose program is the interpreter and whose `inline` is true (it starts a module, not a script file);
+    - `install` writes nothing else: nothing into the gate home's `keys/` or `trust/certs/`, and it does not create or open the record;
+    - after a successful bootstrap, `install` computes the self organ's `package` value once (`SelfOrgan(home, guard, {}).snapshot()` or the organ's own helper, through the guard) and, when it begins `unreadable:`, says one plain line with the reason (the text up to the next colon), for example a package whose files have a second name because the installer hard-linked them: the cell runs, but cannot watch its own code. The exit code stays 0;
+    - `install` then says where the record is and to look at `gate sense status` in ten minutes; `uninstall` says that the record is kept and where it is. Neither prints a path without `prompts.visible`;
+    - `uninstall` always works for the owner and leaves nothing loaded: it boots the agent out even when the plist file is already gone, and removes the plist even when the bootout fails. The cell never puts itself back: nothing in `sense/` calls `install`, and `gate sense run` never writes a startup item;
+    - `launchctl` is reached only through `safety.run_tool` in the shapes it already allows; tests replace `run_tool` with a recorder and never start the real tool, and every `home_dir` in a test is a stand-in under `tmp_path`: nothing is ever written into the real `~/Library/LaunchAgents`.
 
 - [ ] **Step 1: Write the failing tests** (body, with `run_tool` replaced by a recorder)
 
@@ -952,6 +961,13 @@ def test_uninstall_unloads_and_removes(tmp_path): ...
 def test_uninstall_when_nothing_is_installed_is_ok(tmp_path): ...
 def test_install_never_writes_through_a_link(tmp_path): ...  # a link planted at the plist path is replaced, its target untouched
 def test_plist_runs_with_the_agent_flag(tmp_path): ...
+def test_plist_has_no_locale_and_only_absolute_paths(tmp_path): ...
+def test_plist_is_written_in_one_step(tmp_path): ...         # no moment at which the plist's name holds half a file; the temporary name is gone afterwards
+def test_the_startup_organ_understands_the_installed_plist(tmp_path): ...   # readable, program = the interpreter, inline true
+def test_install_says_when_the_package_cannot_be_read(tmp_path): ...       # a package file with a second name: one line with "link", exit 0
+def test_install_writes_nothing_into_the_gate_home_but_nothing(tmp_path): ...   # keys/, trust/certs/ and the record are untouched or absent
+def test_uninstall_removes_the_plist_even_when_bootout_fails(tmp_path): ...
+def test_uninstall_boots_out_even_when_the_plist_is_gone(tmp_path): ...
 ```
 
 - [ ] **Step 2–4:** run and see them fail; implement; run the task's tests and the full suite. Expected: PASS.
