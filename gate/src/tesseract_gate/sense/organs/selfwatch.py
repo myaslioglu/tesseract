@@ -1,8 +1,10 @@
 """The self organ: the gate's own files and its installed code. The cell guards itself first.
 
-Each watched file's value is the SHA-256 of its bytes, read through the guard, or `unreadable:<why>`. The installed
-package is one entry, `package`, so an upgrade is one change. The cell's own folder, `<home>/sense/`, is never
-looked into.
+Each watched file's value is the SHA-256 of its bytes, or `unreadable:<why>`. Every file and folder is read and listed
+with the guard's `exact=True`, under the narrowest root, so a link is never followed: a planted link cannot lead the
+organ into the cell's own record (`<home>/sense/`, never looked into) or anywhere else. The installed package is one
+entry, `package`, whose digest is built the way `release` builds it, but through the guard and within bounds; an
+upgrade is one change.
 """
 
 from __future__ import annotations
@@ -11,70 +13,95 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
-from tesseract_gate import release
 from tesseract_gate.home import Home
+from tesseract_gate.release import code_digest
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.model import Event
 
 ORGAN = "organ:self"
 PACKAGE = "package"
-_FOLDERS = ("keys", "trust/certs")
+PACKAGE_NAME = "tesseract_gate"          # release.PACKAGE: the prefix of every name in the digest
+PACKAGE_MAX_FILES = 2000
+PACKAGE_MAX_DEPTH = 8
+_DEFAULT_PACKAGE = Path(__file__).parents[2]        # organs -> sense -> tesseract_gate
+
+
+class _TooLarge(Exception):
+    pass
 
 
 def _name(text: str) -> str:
-    """A listed name as storable text: bytes that are not UTF-8 become escapes."""
-    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
-
-
-def _exists(guard: safety.Guard, path: Path) -> bool | None:
-    """True or False from the guard; None when the guard refuses for a reason other than missing."""
+    """A listed name as storable text: bytes that are not UTF-8, and any other lone surrogate, become escapes."""
     try:
-        guard.resolve(path, must_exist=True)
-    except safety.Refused as refused:
-        return False if refused.reason == "missing" else None
-    return True
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
-def _scan(home: Home, guard: safety.Guard) -> tuple[dict[str, Path], list[str]]:
-    """The watched files, and the folders (as name prefixes) that could not be listed."""
-    trust = _exists(guard, home.trust)
-    if trust is False:
-        return {}, []
-    if trust is None:
-        return {}, [""]
-    found: dict[str, Path] = {}
-    failed: list[str] = []
-    for name, path in (("config.toml", home.config_file), ("trust/root.json", home.pin_file)):
-        if _exists(guard, path) is not False:
-            found[name] = path
-    for rel in _FOLDERS:
-        folder = home.root / rel
+def _why(error: Exception) -> str:
+    return error.reason if isinstance(error, safety.Refused) else "io"
+
+
+def _scan(home: Home, guard: safety.Guard) -> tuple[dict[str, tuple[Path, list[Path]]], list[tuple[str, str]]]:
+    """Each watched name with its path and its root, and the folders that could not be listed, with the reason.
+
+    `config.toml` and `trust/root.json` are always named; a missing one has no value. A folder that does not exist
+    has no names. Folders are listed under the gate home, so a link at `keys`, `trust` or `certs` is refused.
+    """
+    found: dict[str, tuple[Path, list[Path]]] = {
+        "config.toml": (home.config_file, [home.root]),
+        "trust/root.json": (home.pin_file, [home.trust]),
+    }
+    failed: list[tuple[str, str]] = []
+    for rel, folder in (("keys", home.keys), ("trust/certs", home.certs)):
         try:
-            names = guard.listdir(folder, [home.root])
-        except safety.Refused as refused:
-            if refused.reason != "missing":
-                failed.append(f"{rel}/")
-            continue
-        except OSError:
-            failed.append(f"{rel}/")
+            names = guard.listdir(folder, [home.root], exact=True)
+        except (safety.Refused, OSError) as error:
+            if _why(error) != "missing":
+                failed.append((rel, _why(error)))
             continue
         for item in names:
-            found[f"{rel}/{_name(item)}"] = folder / item
+            found[f"{rel}/{_name(item)}"] = (folder / item, [folder])
     return found, failed
 
 
 def watched(home: Home, guard: safety.Guard) -> dict[str, Path]:
     """Relative name to path for config.toml, every name under keys/, trust/root.json, every name under trust/certs/."""
-    return _scan(home, guard)[0]
+    return {name: path for name, (path, _) in _scan(home, guard)[0].items()}
 
 
-def _value(guard: safety.Guard, path: Path, roots: list[Path]) -> str:
+def _value(guard: safety.Guard, path: Path, roots: list[Path]) -> str | None:
+    """The SHA-256 of the file, `unreadable:<why>`, or None when there is no such file."""
     try:
-        return hashlib.sha256(guard.read(path, roots)).hexdigest()
-    except safety.Refused as refused:
-        return f"unreadable:{refused.reason}"
-    except OSError:
-        return "unreadable:io"
+        return hashlib.sha256(guard.read(path, roots, exact=True)).hexdigest()
+    except (safety.Refused, OSError) as error:
+        return None if _why(error) == "missing" else f"unreadable:{_why(error)}"
+
+
+def _walk_package(guard: safety.Guard, root: Path, rel: tuple[str, ...], files: dict[str, str]) -> None:
+    """Add `tesseract_gate/<relative path>` -> SHA-256 (or `unreadable:<why>`) for the files below `rel`, as
+    release.installed_files does, without `__pycache__` folders and `.pyc` files. Raises _TooLarge past the bounds."""
+    if len(rel) > PACKAGE_MAX_DEPTH:
+        raise _TooLarge
+    folder = root.joinpath(*rel)
+    for item in guard.listdir(folder, [root], exact=True):
+        if item == "__pycache__" or item.endswith(".pyc"):
+            continue
+        parts = rel + (item,)
+        name = "/".join((PACKAGE_NAME,) + tuple(_name(p) for p in parts))
+        try:
+            files[name] = hashlib.sha256(guard.read(folder / item, [root], exact=True)).hexdigest()
+        except (safety.Refused, OSError) as error:
+            if _why(error) != "not_regular":
+                files[name] = f"unreadable:{_why(error)}"
+            else:
+                try:
+                    _walk_package(guard, root, parts, files)
+                except (safety.Refused, OSError) as inner:
+                    why = _why(inner)
+                    files[name] = "unreadable:not_regular" if why == "not_a_folder" else f"unreadable:{why}"
+        if len(files) > PACKAGE_MAX_FILES:
+            raise _TooLarge
 
 
 class SelfOrgan:
@@ -86,23 +113,33 @@ class SelfOrgan:
         self._guard = guard
         self._known = dict(previous)
         self._baseline = not previous
-        self._package_root = package_root if package_root is not None else Path(release.__file__).parent
+        self._package_root = package_root if package_root is not None else _DEFAULT_PACKAGE
 
     def _package(self) -> str:
-        if self._guard.is_guarded(self._package_root):
-            return "unreadable:guarded"
         try:
-            return release.code_digest(release.installed_files())
-        except (OSError, ValueError):
+            if self._guard.is_guarded(self._package_root):
+                return "unreadable:guarded"
+            files: dict[str, str] = {}
+            _walk_package(self._guard, self._package_root, (), files)
+            return code_digest(files)
+        except _TooLarge:
+            return "unreadable:too_large"
+        except safety.Refused as refused:
+            return f"unreadable:{refused.reason}"
+        except Exception:               # nothing leaves poll: an organ never raises into the loop
             return "unreadable:io"
 
     def poll(self, now: int) -> list[Event]:
-        paths, failed = _scan(self._home, self._guard)
-        current = {name: _value(self._guard, path, [self._home.root]) for name, path in paths.items()}
-        events = [Event(now, "organ_failure", ORGAN, {"why": "a gate folder could not be listed"}) for _ in failed]
-        for prefix in failed:
+        found, failed = _scan(self._home, self._guard)
+        current = {}
+        for name, (path, roots) in found.items():
+            value = _value(self._guard, path, roots)
+            if value is not None:
+                current[name] = value
+        events = [Event(now, "organ_failure", ORGAN, {"why": f"cannot list {rel}: {why}"}) for rel, why in failed]
+        for rel, _ in failed:
             for name, value in self._known.items():
-                if name != PACKAGE and name.startswith(prefix):
+                if name.startswith(f"{rel}/"):
                     current[name] = value
         current[PACKAGE] = self._package()
         if not self._baseline:

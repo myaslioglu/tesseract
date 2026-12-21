@@ -1,7 +1,8 @@
-"""The self organ: the gate's own files and its installed code, read only through the guard."""
+"""The self organ: the gate's own files and its installed code, read only through the guard, never through a link."""
 
 import builtins
 import hashlib
+import io
 import os
 import signal
 import types
@@ -15,32 +16,53 @@ from tesseract_gate.home import Home
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.organs import selfwatch
 
-PACKAGE_FILES = {"tesseract_gate/__init__.py": "1" * 64}
-
 
 @pytest.fixture(autouse=True)
-def fake_package(monkeypatch):
-    """No test hashes the real installed package."""
-    monkeypatch.setattr(release, "installed_files", lambda: dict(PACKAGE_FILES))
+def no_installed_files(monkeypatch):
+    """The organ walks the package through the guard; it never calls release.installed_files."""
+    def refuse():
+        raise AssertionError("release.installed_files was called")
+    monkeypatch.setattr(release, "installed_files", refuse)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 @pytest.fixture
 def gate_home(tmp_path):
-    """A gate home under a stand-in home: <tmp>/h/.tesseract-gate, with a guard over <tmp>/h."""
+    """A gate home under a stand-in home: <tmp>/h/.tesseract-gate, a guard over <tmp>/h, a package under <tmp>/pkg."""
     stand_in = tmp_path / "h"
     root = stand_in / ".tesseract-gate"
     for folder in ("keys", "trust/certs", "sense"):
         (root / folder).mkdir(parents=True)
-    (stand_in / "Desktop").mkdir()
+    for folder in ("Desktop", "Documents", ".ssh"):
+        (stand_in / folder).mkdir()
+    (stand_in / "Documents" / "notes.txt").write_text("private")
+    (stand_in / ".ssh" / "id").write_text("secret key")
     (root / "config.toml").write_text("machine = 'laptop'\n")
     (root / "keys" / "sign.key").write_bytes(b"k1")
     (root / "trust" / "root.json").write_text("{}")
     (root / "trust" / "certs" / "a.json").write_text("{\"a\": 1}")
     (root / "trust" / "certs" / "b.json").write_text("{\"b\": 2}")
     (root / "sense" / "sense.db").write_bytes(b"record")
-    package = tmp_path / "pkg"
-    package.mkdir()
+    package = tmp_path / "pkg" / "tesseract_gate"
+    (package / "sense" / "__pycache__").mkdir(parents=True)
+    (package / "__init__.py").write_text("__version__ = '1'\n")
+    (package / "sense" / "model.py").write_text("x = 1\n")
+    (package / "sense" / "__pycache__" / "model.cpython-315.pyc").write_bytes(b"cache")
+    (package / "stray.pyc").write_bytes(b"cache")
     return types.SimpleNamespace(home=Home(root), guard=safety.Guard(stand_in), stand_in=stand_in, package=package)
+
+
+def _expected_package(package) -> str:
+    """What release.installed_files() and code_digest would give for an ordinary package folder."""
+    files = {}
+    for path in sorted(package.rglob("*")):
+        rel = path.relative_to(package)
+        if path.is_file() and "__pycache__" not in rel.parts and not path.name.endswith(".pyc"):
+            files[f"tesseract_gate/{rel.as_posix()}"] = _sha(path.read_bytes())
+    return release.code_digest(files)
 
 
 def _organ(g, previous=None, package_root=None):
@@ -51,8 +73,8 @@ def _changes(events):
     return sorted((e.subject, e.attrs["change"]) for e in events if e.kind == "gate_file")
 
 
-def _sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _failures(events):
+    return [e.attrs["why"] for e in events if e.kind == "organ_failure" and e.subject == "organ:self"]
 
 
 @contextmanager
@@ -79,22 +101,14 @@ def test_watched_names_the_gate_files(gate_home):
     }
 
 
-def test_no_gate_home_means_no_events(tmp_path):
-    stand_in = tmp_path / "h"
+def test_no_gate_home_means_no_events(tmp_path, gate_home):
+    stand_in = tmp_path / "other"
     stand_in.mkdir()
     home, guard = Home(stand_in / ".tesseract-gate"), safety.Guard(stand_in)
-    assert selfwatch.watched(home, guard) == {}
-    organ = selfwatch.SelfOrgan(home, guard, {}, package_root=tmp_path)
+    organ = selfwatch.SelfOrgan(home, guard, {}, package_root=gate_home.package)
     assert organ.poll(100) == []
     assert organ.poll(200) == []
     assert set(organ.snapshot()) == {"package"}
-
-
-def test_a_home_without_trust_has_no_gate_files(gate_home):
-    for path in sorted(gate_home.home.trust.rglob("*"), reverse=True):
-        path.rmdir() if path.is_dir() else path.unlink()
-    gate_home.home.trust.rmdir()
-    assert selfwatch.watched(gate_home.home, gate_home.guard) == {}
 
 
 def test_first_poll_is_a_baseline(gate_home):
@@ -104,7 +118,7 @@ def test_first_poll_is_a_baseline(gate_home):
     assert snap["config.toml"] == _sha(b"machine = 'laptop'\n")
     assert snap["keys/sign.key"] == _sha(b"k1")
     assert snap["trust/certs/a.json"] == _sha(b"{\"a\": 1}")
-    assert snap["package"] == release.code_digest(PACKAGE_FILES)
+    assert snap["package"] == _expected_package(gate_home.package)
     assert set(snap) == {"config.toml", "keys/sign.key", "trust/root.json", "trust/certs/a.json",
                          "trust/certs/b.json", "package"}
 
@@ -125,30 +139,114 @@ def test_changed_new_and_removed_gate_files(gate_home):
     assert "trust/certs/b.json" not in organ.snapshot()
 
 
-def test_a_package_change_is_one_event(gate_home, monkeypatch, tmp_path):
-    organ = _organ(gate_home, package_root=tmp_path / "pkg")
+def test_each_watched_name_stands_on_its_own(gate_home):
+    organ = _organ(gate_home)
     organ.poll(100)
-    monkeypatch.setattr(release, "installed_files",
-                        lambda: {"tesseract_gate/__init__.py": "2" * 64, "tesseract_gate/new.py": "3" * 64})
+    for path in sorted(gate_home.home.trust.rglob("*"), reverse=True):
+        path.rmdir() if path.is_dir() else path.unlink()
+    gate_home.home.trust.rmdir()
     events = organ.poll(200)
-    assert _changes(events) == [("gatefile:package", "changed")]
-    assert len(events) == 1
+    assert _changes(events) == [("gatefile:trust/certs/a.json", "removed"), ("gatefile:trust/certs/b.json", "removed"),
+                                ("gatefile:trust/root.json", "removed")]
+    assert len(events) == 3
+    assert {"config.toml", "keys/sign.key"} <= set(organ.snapshot())
 
 
-def test_a_package_in_a_guarded_folder_is_not_read(gate_home, monkeypatch):
-    package = gate_home.stand_in / "Desktop" / "venv" / "tesseract_gate"
-    package.mkdir(parents=True)
-    calls = []
-    monkeypatch.setattr(release, "installed_files", lambda: calls.append(1) or dict(PACKAGE_FILES))
-    ids = sense_touch.guarded_ids([gate_home.stand_in / "Desktop"])
-    seen = []
-    sense_touch.record(monkeypatch, seen)
-    organ = _organ(gate_home, package_root=package)
+def test_a_missing_keys_folder_is_no_failure(gate_home):
+    organ = _organ(gate_home)
     organ.poll(100)
+    (gate_home.home.keys / "sign.key").unlink()
+    gate_home.home.keys.rmdir()
+    assert [(e.kind, e.subject, dict(e.attrs)) for e in organ.poll(200)] == [
+        ("gate_file", "gatefile:keys/sign.key", {"change": "removed"})]
+
+
+def test_a_config_refused_for_another_reason_is_reported(gate_home):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    gate_home.home.config_file.unlink()
+    gate_home.home.config_file.mkdir()
+    assert _changes(organ.poll(200)) == [("gatefile:config.toml", "changed")]
+    assert organ.snapshot()["config.toml"] == "unreadable:not_regular"
+
+
+def test_a_read_error_is_unreadable_io(gate_home, monkeypatch):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    real = safety.Guard.read
+
+    def failing(self, path, roots, **kwargs):
+        if os.fspath(path) == os.fspath(gate_home.home.keys / "sign.key"):
+            raise OSError(5, "io")
+        return real(self, path, roots, **kwargs)
+
+    monkeypatch.setattr(safety.Guard, "read", failing)
+    assert _changes(organ.poll(200)) == [("gatefile:keys/sign.key", "changed")]
+    assert organ.snapshot()["keys/sign.key"] == "unreadable:io"
+
+
+# --- links: the organ is never led anywhere -----------------------------------------------------------------------
+
+def _link_into_cell(g, where):
+    root = g.home.root
+    sense = root / "sense"
+    if where == "under keys":
+        (root / "keys" / "x").symlink_to("../sense/sense.db")
+    elif where == "keys":
+        (root / "keys" / "sign.key").unlink()
+        (root / "keys").rmdir()
+        (root / "keys").symlink_to(sense)
+    elif where == "trust/certs":
+        for name in ("a.json", "b.json"):
+            (root / "trust" / "certs" / name).unlink()
+        (root / "trust" / "certs").rmdir()
+        (root / "trust" / "certs").symlink_to(sense)
+    elif where == "config.toml":
+        (root / "config.toml").unlink()
+        (root / "config.toml").symlink_to(sense / "sense.db")
+    elif where == "trust/root.json":
+        (root / "trust" / "root.json").unlink()
+        (root / "trust" / "root.json").symlink_to(sense / "sense.db")
+
+
+@pytest.mark.parametrize("where,name,value,failure", [
+    ("under keys", "keys/x", "unreadable:link", None),
+    ("keys", "keys/sign.key", "@kept", "cannot list keys: link"),
+    ("trust/certs", "trust/certs/a.json", "@kept", "cannot list trust/certs: link"),
+    ("config.toml", "config.toml", "unreadable:link", None),
+    ("trust/root.json", "trust/root.json", "unreadable:link", None),
+])
+def test_a_link_into_the_cell_folder_is_never_followed(gate_home, monkeypatch, where, name, value, failure):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    known = organ.snapshot()
+    _link_into_cell(gate_home, where)
+    ids = sense_touch.guarded_ids([gate_home.home.root / "sense"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    events = organ.poll(200)
     monkeypatch.undo()
-    assert organ.snapshot()["package"] == "unreadable:guarded"
-    assert calls == []
-    assert seen and sense_touch.touches(seen, ids) == []
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+    assert organ.snapshot()[name] == (known[name] if value == "@kept" else value)
+    assert _failures(events) == ([failure] if failure else [])
+    assert all(e.attrs.get("change") != "removed" for e in events)
+
+
+@pytest.mark.parametrize("target", [".ssh/id", "Documents/notes.txt"])
+def test_a_link_elsewhere_in_the_home_is_not_read(gate_home, monkeypatch, target):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    (gate_home.home.keys / "x").symlink_to(gate_home.stand_in / target)
+    gate_home.home.config_file.unlink()
+    gate_home.home.config_file.symlink_to(gate_home.stand_in / target)
+    ids = sense_touch.guarded_ids([gate_home.stand_in / ".ssh", gate_home.stand_in / "Documents"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    events = organ.poll(200)
+    monkeypatch.undo()
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+    assert _changes(events) == [("gatefile:config.toml", "changed"), ("gatefile:keys/x", "new")]
+    assert organ.snapshot()["keys/x"] == organ.snapshot()["config.toml"] == "unreadable:link"
 
 
 def test_a_gate_file_that_cannot_be_read_is_reported_not_skipped(gate_home):
@@ -167,19 +265,20 @@ def test_a_gate_file_that_cannot_be_read_is_reported_not_skipped(gate_home):
     assert organ.snapshot()["trust/root.json"] == _sha(b"{\"v\": 1}")
 
 
-def test_a_name_that_is_not_utf8_is_reported_unreadable(gate_home, monkeypatch):
+@pytest.mark.parametrize("name,expected", [(os.fsdecode(b"k\xff"), "keys/k\\xff"), ("k\ud800", "keys/k\\ud800")])
+def test_a_name_that_is_not_utf8_is_reported_unreadable(gate_home, monkeypatch, name, expected):
     organ = _organ(gate_home)
     organ.poll(100)
     real = safety.Guard.listdir
 
-    def listing(self, folder, roots):         # APFS refuses such a name, so the listing hands it over
-        names = real(self, folder, roots)
-        return names + [os.fsdecode(b"k\xff")] if os.fspath(folder) == os.fspath(gate_home.home.keys) else names
+    def listing(self, folder, roots, **kwargs):         # APFS refuses such a name, so the listing hands it over
+        names = real(self, folder, roots, **kwargs)
+        return names + [name] if os.fspath(folder) == os.fspath(gate_home.home.keys) else names
 
     monkeypatch.setattr(safety.Guard, "listdir", listing)
     events = organ.poll(200)
-    assert _changes(events) == [("gatefile:keys/k\\xff", "new")]
-    assert organ.snapshot()["keys/k\\xff"] == "unreadable:bad_path"
+    assert _changes(events) == [(f"gatefile:{expected}", "new")]
+    assert organ.snapshot()[expected] == "unreadable:bad_path"
 
 
 def test_a_listing_failure_keeps_what_was_known(gate_home, monkeypatch):
@@ -189,36 +288,25 @@ def test_a_listing_failure_keeps_what_was_known(gate_home, monkeypatch):
     (gate_home.home.keys / "sign.key").unlink()
     real = safety.Guard.listdir
 
-    def refusing(self, folder, roots):
+    def refusing(self, folder, roots, **kwargs):
         if os.fspath(folder) == os.fspath(gate_home.home.keys):
             raise safety.Refused("loop")
-        return real(self, folder, roots)
+        return real(self, folder, roots, **kwargs)
 
     monkeypatch.setattr(safety.Guard, "listdir", refusing)
     events = organ.poll(200)
-    assert [(e.kind, e.subject) for e in events] == [("organ_failure", "organ:self")]
-    assert set(events[0].attrs) == {"why"} and "/" not in events[0].attrs["why"]
+    assert [(e.kind, e.subject, dict(e.attrs)) for e in events] == [
+        ("organ_failure", "organ:self", {"why": "cannot list keys: loop"})]
     assert organ.snapshot() == known
-    monkeypatch.setattr(safety.Guard, "listdir", lambda self, folder, roots: (_ for _ in ()).throw(OSError(5, "io")))
+
+    def failing(self, folder, roots, **kwargs):
+        if os.fspath(folder) in (os.fspath(gate_home.home.keys), os.fspath(gate_home.home.certs)):
+            raise OSError(5, "io")
+        return real(self, folder, roots, **kwargs)
+
+    monkeypatch.setattr(safety.Guard, "listdir", failing)
     events = organ.poll(300)
-    assert [(e.kind, e.subject) for e in events] == [("organ_failure", "organ:self")] * 2
-    assert organ.snapshot() == known
-
-
-def test_a_trust_folder_that_cannot_be_checked_keeps_what_was_known(gate_home, monkeypatch):
-    organ = _organ(gate_home)
-    organ.poll(100)
-    known = organ.snapshot()
-    real = safety.Guard.resolve
-
-    def refusing(self, path, *, must_exist=False):
-        if os.fspath(path) == os.fspath(gate_home.home.trust):
-            raise safety.Refused("loop")
-        return real(self, path, must_exist=must_exist)
-
-    monkeypatch.setattr(safety.Guard, "resolve", refusing)
-    events = organ.poll(200)
-    assert [(e.kind, e.subject) for e in events] == [("organ_failure", "organ:self")]
+    assert sorted(_failures(events)) == ["cannot list keys: io", "cannot list trust/certs: io"] and len(events) == 2
     assert organ.snapshot() == known
 
 
@@ -231,7 +319,6 @@ def test_a_change_while_down_is_seen_at_start(gate_home):
 
 
 def test_gate_files_are_read_only_through_the_guard(gate_home, monkeypatch):
-    root = os.fspath(gate_home.home.root)
     inside = []
     opened = []
     for name in ("read", "listdir"):
@@ -244,34 +331,172 @@ def test_gate_files_are_read_only_through_the_guard(gate_home, monkeypatch):
             finally:
                 inside.pop()
         monkeypatch.setattr(safety.Guard, name, wrapper)
-    real_os_open, real_open = os.open, builtins.open
+    real_os_open, real_open, real_io_open = os.open, builtins.open, io.open
 
     def os_open(path, *args, **kwargs):
         opened.append((os.fsdecode(path), bool(inside)))
         return real_os_open(path, *args, **kwargs)
 
-    def py_open(path, *args, **kwargs):
-        if not isinstance(path, int):
-            opened.append((os.fsdecode(path), bool(inside)))
-        return real_open(path, *args, **kwargs)
+    def wrap_open(real):
+        def py_open(path, *args, **kwargs):
+            if not isinstance(path, int):
+                opened.append((os.fsdecode(path), bool(inside)))
+            return real(path, *args, **kwargs)
+        return py_open
 
     monkeypatch.setattr(os, "open", os_open)
-    monkeypatch.setattr(builtins, "open", py_open)
+    monkeypatch.setattr(builtins, "open", wrap_open(real_open))
+    monkeypatch.setattr(io, "open", wrap_open(real_io_open))
     organ = _organ(gate_home)
     organ.poll(100)
     monkeypatch.undo()
-    real_root = os.path.realpath(root)
-    gate_opens = [(p, guarded) for p, guarded in opened if os.path.realpath(p).startswith(real_root)]
-    assert any(guarded for _, guarded in gate_opens)
-    assert [p for p, guarded in gate_opens if not guarded] == []
+    roots = (os.path.realpath(gate_home.home.root), os.path.realpath(gate_home.package))
+    ours = [(p, guarded) for p, guarded in opened if os.path.realpath(p).startswith(roots)]
+    assert any(guarded and p.endswith("model.py") for p, guarded in ours)
+    assert any(guarded and p.endswith("sign.key") for p, guarded in ours)
+    assert [p for p, guarded in ours if not guarded] == []
 
 
 def test_the_cell_folder_is_never_examined(gate_home, monkeypatch):
     ids = sense_touch.guarded_ids([gate_home.home.root / "sense"])
     seen = []
-    sense_touch.record(monkeypatch, seen)
+    at_call = sense_touch.record(monkeypatch, seen, ids)
     organ = _organ(gate_home)
     organ.poll(100)
     organ.poll(200)
     monkeypatch.undo()
-    assert seen and sense_touch.touches(seen, ids) == []
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+
+
+# --- the package -------------------------------------------------------------------------------------------------
+
+def test_the_package_digest_is_what_release_would_give(gate_home):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    assert organ.snapshot()["package"] == _expected_package(gate_home.package)
+
+
+def test_a_package_change_is_one_event(gate_home):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    (gate_home.package / "sense" / "model.py").write_text("x = 2\n")
+    (gate_home.package / "new.py").write_text("y = 1\n")
+    (gate_home.package / "sense" / "__pycache__" / "other.pyc").write_bytes(b"ignored")
+    events = organ.poll(200)
+    assert [(e.kind, e.subject, dict(e.attrs)) for e in events] == [
+        ("gate_file", "gatefile:package", {"change": "changed"})]
+    assert organ.snapshot()["package"] == _expected_package(gate_home.package)
+
+
+def test_only_caches_leave_the_package_unchanged(gate_home):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    (gate_home.package / "sense" / "__pycache__" / "other.cpython-315.pyc").write_bytes(b"ignored")
+    (gate_home.package / "more.pyc").write_bytes(b"ignored")
+    assert organ.poll(200) == []
+
+
+def test_a_package_in_a_guarded_folder_is_not_read(gate_home, monkeypatch):
+    package = gate_home.stand_in / "Desktop" / "venv" / "tesseract_gate"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("x")
+    ids = sense_touch.guarded_ids([gate_home.stand_in / "Desktop"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    organ = _organ(gate_home, package_root=package)
+    organ.poll(100)
+    monkeypatch.undo()
+    assert organ.snapshot()["package"] == "unreadable:guarded"
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+
+
+def _package_with(gate_home, name, parts):
+    files = {}
+    for path in sorted(gate_home.package.rglob("*")):
+        rel = path.relative_to(gate_home.package)
+        if path.is_file() and not path.is_symlink() and "__pycache__" not in rel.parts \
+                and not path.name.endswith(".pyc"):
+            files[f"tesseract_gate/{rel.as_posix()}"] = _sha(path.read_bytes())
+    files.update(parts)
+    return release.code_digest(files)
+
+
+def test_a_link_in_the_package_is_not_followed(gate_home, monkeypatch):
+    (gate_home.package / "notes.txt").symlink_to(gate_home.stand_in / "Documents" / "notes.txt")
+    (gate_home.package / "outside").symlink_to(gate_home.stand_in / "Documents")
+    ids = sense_touch.guarded_ids([gate_home.stand_in / "Documents"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    organ = _organ(gate_home)
+    organ.poll(100)
+    monkeypatch.undo()
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+        "tesseract_gate/notes.txt": "unreadable:link", "tesseract_gate/outside": "unreadable:link"})
+
+
+def test_odd_package_files_are_parts_of_the_value(gate_home):
+    os.mkfifo(gate_home.package / "pipe")
+    with open(gate_home.package / "big.bin", "wb") as f:
+        f.truncate(safety.MAX_READ + 1)                       # sparse: no disk used
+    organ = _organ(gate_home)
+    with _bounded():
+        organ.poll(100)
+    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+        "tesseract_gate/pipe": "unreadable:not_regular", "tesseract_gate/big.bin": "unreadable:too_large"})
+    (gate_home.package / "pipe").unlink()
+    (gate_home.package / "pipe").write_text("now a file")
+    with _bounded():
+        events = organ.poll(200)
+    assert _changes(events) == [("gatefile:package", "changed")]
+
+
+def test_too_many_package_files_is_too_large(gate_home):
+    many = gate_home.package / "many"
+    many.mkdir()
+    for i in range(selfwatch.PACKAGE_MAX_FILES):
+        (many / f"f{i}").touch()
+    organ = _organ(gate_home)
+    organ.poll(100)
+    assert organ.snapshot()["package"] == "unreadable:too_large"
+
+
+def test_as_many_package_files_as_allowed_is_read(gate_home):
+    many = gate_home.package / "many"
+    many.mkdir()
+    for i in range(selfwatch.PACKAGE_MAX_FILES - 2):          # the package already holds two counted files
+        (many / f"f{i}").touch()
+    organ = _organ(gate_home)
+    organ.poll(100)
+    assert organ.snapshot()["package"] == _expected_package(gate_home.package)
+
+
+@pytest.mark.parametrize("levels,too_deep", [(selfwatch.PACKAGE_MAX_DEPTH, False),
+                                             (selfwatch.PACKAGE_MAX_DEPTH + 1, True)])
+def test_a_deep_package_is_too_large(gate_home, levels, too_deep):
+    folder = gate_home.package
+    for i in range(levels):
+        folder = folder / f"d{i}"
+    folder.mkdir(parents=True)
+    (folder / "deep.py").write_text("z = 1\n")
+    organ = _organ(gate_home)
+    organ.poll(100)
+    value = organ.snapshot()["package"]
+    assert value == ("unreadable:too_large" if too_deep else _expected_package(gate_home.package))
+
+
+@pytest.mark.parametrize("error", [OSError(5, "io"), MemoryError(), RecursionError(), KeyError("k"),
+                                   RuntimeError("r")])
+def test_nothing_leaves_poll_while_the_package_is_read(gate_home, monkeypatch, error):
+    real = safety.Guard.listdir
+
+    def failing(self, folder, roots, **kwargs):
+        if os.fspath(folder).startswith(os.fspath(gate_home.package)):
+            raise error
+        return real(self, folder, roots, **kwargs)
+
+    monkeypatch.setattr(safety.Guard, "listdir", failing)
+    organ = _organ(gate_home)
+    assert organ.poll(100) == []
+    assert organ.snapshot()["package"] == "unreadable:io"
+    assert organ.snapshot()["keys/sign.key"] == _sha(b"k1")
