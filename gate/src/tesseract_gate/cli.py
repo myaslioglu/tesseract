@@ -705,6 +705,58 @@ def cmd_attest(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- the watching cell (gate sense) ------------------------------------------------------------------------------
+# None of these needs an enrolled gate. Only `run` creates the cell's folder; the reports read the record only.
+
+
+def cmd_sense_run(args, home: Home) -> int:
+    from .sense import observer
+    return observer.run(home, once=args.once, agent=args.agent)
+
+
+def _sense_report(make) -> int:
+    from .sense import reports
+    try:
+        text = make(reports)
+    except reports.Unreadable as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_UNHEALTHY
+    print(text)
+    return EXIT_OK
+
+
+def cmd_sense_status(args, home: Home) -> int:
+    return _sense_report(lambda reports: reports.status(reports.folder_of(home), clock.now()))
+
+
+def cmd_sense_report(args, home: Home) -> int:
+    from .sense import reports
+    day = args.day if args.day is not None else _date(clock.now())
+    try:
+        reports.day_bounds(day)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    return _sense_report(lambda reports: reports.report(reports.folder_of(home), day))
+
+
+def cmd_sense_eval(args, home: Home) -> int:
+    from .sense import reports, rules
+    if args.days is not None and args.days < 1:
+        raise UsageError("--days counts whole days, at least 1")
+    try:
+        rule_set = rules.load_path(Path(args.rules))
+    except ValueError as exc:
+        raise UsageError(f"the rules file cannot be used: {prompts.visible(exc)}") from None
+    since = clock.now() - args.days * 86_400 if args.days is not None else None
+    try:
+        text, met = reports.evaluation(reports.folder_of(home), rule_set, since)
+    except reports.Unreadable as exc:
+        prompts.say(f"gate: {exc}")
+        return EXIT_UNHEALTHY
+    print(text)
+    return EXIT_OK if met else 1
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -844,6 +896,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_log_verify)
     p = log_sub.add_parser("repair", help="after a crash: accept the one entry past the remembered tip")
     p.set_defaults(handler=cmd_log_repair)
+
+    sense = sub.add_parser("sense", help="the watching cell: observes this Mac and changes nothing")
+    sense_sub = sense.add_subparsers(dest="sense_command", required=True)
+    p = sense_sub.add_parser("run", help="run the observer (macOS only)")
+    p.add_argument("--once", action="store_true", help="one tick, then stop")
+    p.add_argument("--agent", action="store_true", help="started by launchd")
+    p.set_defaults(handler=cmd_sense_run)
+    p = sense_sub.add_parser("status", help="is the observer alive, and what has it seen")
+    p.set_defaults(handler=cmd_sense_status)
+    p = sense_sub.add_parser("report", help="what was new on one day, and what would have alerted")
+    p.add_argument("--day", metavar="YYYY-MM-DD", help="a UTC day (default: today)")
+    p.set_defaults(handler=cmd_sense_report)
+    p = sense_sub.add_parser("eval", help="replay the record under a rule file: 0 bar met, 1 not met")
+    p.add_argument("--rules", required=True, metavar="FILE")
+    p.add_argument("--days", type=int, metavar="N", help="replay from N days ago (default: the whole record)")
+    p.set_defaults(handler=cmd_sense_eval)
     return parser
 
 
