@@ -135,4 +135,63 @@ def test_the_core_commands_are_unchanged():
     assert commands["status"].get_default("handler") is cli.cmd_status
     assert commands["run"].get_default("handler") is cli.cmd_run
     sense = commands["sense"]._subparsers._group_actions[0].choices
-    assert set(sense) == {"run", "status", "report", "eval"}
+    assert set(sense) == {"run", "status", "report", "eval", "install", "uninstall"}
+    assert sense["install"].get_default("handler") is cli.cmd_sense_install
+    assert sense["uninstall"].get_default("handler") is cli.cmd_sense_uninstall
+
+
+# --- install and uninstall (the body is tested in test_sense_install.py) ----------------------------------------
+
+def _no_launchctl(monkeypatch):
+    from tesseract_gate.sense import safety
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("launchctl must not be reached")
+
+    monkeypatch.setattr(safety, "run_tool", refuse)
+    monkeypatch.setattr(safety.subprocess, "run", refuse)
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+def test_cli_install_and_uninstall_need_a_terminal(home, tmp_path, monkeypatch, capsys, command):
+    stand_in = tmp_path / "user"
+    stand_in.mkdir()
+    monkeypatch.setenv("HOME", str(stand_in))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: False)
+    _no_launchctl(monkeypatch)
+    assert main(["sense", command]) == 22
+    assert "gate: this needs the owner at a terminal" in capsys.readouterr().err
+    assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []
+
+
+def test_cli_install_hands_the_running_gate_to_the_installer(home, tmp_path, monkeypatch):
+    import os
+
+    import tesseract_gate
+    from tesseract_gate.sense import install
+    stand_in = tmp_path / "user"
+    stand_in.mkdir()
+    monkeypatch.setenv("HOME", str(stand_in))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    calls = []
+    monkeypatch.setattr(install, "install", lambda *a: calls.append(a) or 7)
+    monkeypatch.setattr(install, "uninstall", lambda *a, **kw: calls.append((a, kw)) or 8)
+    assert main(["sense", "install"]) == 7
+    assert main(["sense", "uninstall"]) == 8
+    (gate_home, home_dir, python, package), (args, kw) = calls
+    assert gate_home.root == home and home_dir == stand_in
+    assert python == cli.Path(os.path.abspath(sys.executable))              # absolute, links not followed
+    assert package == cli.Path(os.path.abspath(tesseract_gate.__file__)).parent
+    assert args == (stand_in,) and kw == {"gate_home": home}
+
+
+def test_cli_install_off_macos_exits_2(home, tmp_path, monkeypatch, capsys):
+    stand_in = tmp_path / "user"
+    stand_in.mkdir()
+    monkeypatch.setenv("HOME", str(stand_in))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    monkeypatch.setattr(sys, "platform", "linux")
+    _no_launchctl(monkeypatch)
+    assert main(["sense", "install"]) == 2
+    assert "gate sense watches macOS only for now" in capsys.readouterr().err
+    assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []

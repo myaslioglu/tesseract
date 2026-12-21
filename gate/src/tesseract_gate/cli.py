@@ -757,6 +757,23 @@ def cmd_sense_eval(args, home: Home) -> int:
     return EXIT_OK if met else 1
 
 
+def cmd_sense_install(args, home: Home) -> int:
+    import os
+    import sys
+
+    import tesseract_gate
+    from .sense import install
+    need_terminal()
+    return install.install(home, Path.home(), Path(os.path.abspath(sys.executable)),
+                           Path(os.path.abspath(tesseract_gate.__file__)).parent)
+
+
+def cmd_sense_uninstall(args, home: Home) -> int:
+    from .sense import install
+    need_terminal()
+    return install.uninstall(Path.home(), gate_home=home.root)
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -912,6 +929,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rules", required=True, metavar="FILE")
     p.add_argument("--days", type=int, metavar="N", help="replay from N days ago (default: the whole record)")
     p.set_defaults(handler=cmd_sense_eval)
+    p = sense_sub.add_parser("install", help="start the cell at every login (macOS; the owner, at a terminal)")
+    p.set_defaults(handler=cmd_sense_install)
+    p = sense_sub.add_parser("uninstall", help="stop the cell and remove its startup item; the record is kept")
+    p.set_defaults(handler=cmd_sense_uninstall)
     return parser
 
 
