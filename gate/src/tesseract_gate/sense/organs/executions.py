@@ -13,6 +13,7 @@ through `Guard.read`, only for a checked file with a script extension under `scr
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -25,11 +26,13 @@ from tesseract_gate.sense.model import Event, ExecKey, Identity, ScriptRef
 
 ORGAN = "organ:executions"
 
-# Signing identifiers of platform and team interpreters, probed on macOS 26 unless marked.
+# Signing identifiers of platform and team interpreters, probed on macOS 26 unless marked. Platform or team code
+# whose identifier is not here is recognised by its name, as all other code is.
 INTERPRETER_FAMILY: Mapping[str, str] = MappingProxyType({
     "com.apple.python3": "python",
     "com.apple.python2": "python",          # older macOS; nothing reports it on macOS 26
-    "com.apple.bash": "bash",               # also what /bin/sh becomes
+    "org.python.python": "python",          # the python.org framework build (team code)
+    "com.apple.bash": "bash",               # also the shell /bin/sh selects, once it has become it
     "com.apple.sh": "sh",                   # older macOS; nothing reports it on macOS 26
     "com.apple.zsh": "zsh",
     "com.apple.dash": "dash",
@@ -37,6 +40,7 @@ INTERPRETER_FAMILY: Mapping[str, str] = MappingProxyType({
     "com.apple.csh": "tcsh",                # /bin/tcsh and /bin/csh, one program
     "com.apple.tcsh": "tcsh",               # from the plan; nothing reports it on macOS 26
     "com.apple.perl": "perl",
+    "com.apple.perl5": "perl",              # /usr/bin/perl5.34
     "com.apple.ruby": "ruby",
     "com.apple.osascript": "osascript",
     "node": "node",                         # team code
@@ -50,8 +54,8 @@ _ALIASES = {"csh": "tcsh"}
 _VERSION = re.compile(r"-?[0-9]+(?:\.[0-9]+)*$", re.ASCII)
 
 SCRIPT_EXTS = (".py", ".sh", ".bash", ".zsh", ".command", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
-SCRIPT_HOW = ("identifier", "name", "unreadable")
 CLAIM_HEX = 32
+_PATH_PUNCTUATION = frozenset(" ._-/~+@%,")
 
 
 def _f(*names: str) -> frozenset[str]:
@@ -72,9 +76,9 @@ STOP_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     "ruby": _f("-e", "-h", "--help", "--version", "--copyright", "-"),
     "node": _f("-e", "--eval", "-p", "--print", "-i", "--interactive", "-h", "--help", "-v", "--version", "--run",
                "-"),
-    "deno": _f("-h", "--help", "-V", "--version"),
+    "deno": _f("-h", "--help", "-V", "--version", "-"),
     "bun": _f("-e", "--eval", "-p", "--print", "-h", "--help", "-v", "--version", "--revision"),
-    "php": _f("-r", "-a", "-h", "-v", "-i", "-m", "-B", "-R", "-E", "-", "--help", "--version"),
+    "php": _f("-r", "-a", "-h", "-v", "-i", "-m", "-B", "-R", "-E", "-", "--", "--help", "--version"),  # `--`: args
     "lua": _f("-e", "-"),
     "osascript": _f("-e", "-i", "-"),
 })
@@ -84,14 +88,14 @@ OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = MappingProxyType({
     "python": _f("-W", "-X", "-Q", "--check-hash-based-pycs"),
     "bash": _f("-o", "-O", "+o", "+O", "--rcfile", "--init-file"),
     "sh": _f("-o", "-O", "+o", "+O", "--rcfile", "--init-file"),
-    "zsh": _f("-o", "+o"),
+    "zsh": _f("-o", "+o", "--emulate"),
     "dash": _f("-o", "+o"),
-    "ksh": _f("-o", "+o"),
+    "ksh": _f("-o", "+o", "-T"),
     "tcsh": _f(),
-    "fish": _f("-C", "--init-command", "-d", "--debug", "-o", "--debug-output", "--features", "-p", "--profile",
-               "--profile-startup"),
+    "fish": _f("-C", "--init-command", "-d", "--debug", "-o", "--debug-output", "-f", "--features", "-p",
+               "--profile", "--profile-startup"),
     "perl": _f("-I"),
-    "ruby": _f("-I", "-r", "-C", "-E", "--encoding", "--external-encoding", "--internal-encoding", "--disable",
+    "ruby": _f("-I", "-r", "-C", "-X", "-E", "--encoding", "--external-encoding", "--internal-encoding", "--disable",
                "--enable", "--dump", "--backtrace-limit"),
     "node": _f("-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file",
                "--env-file-if-exists", "--title", "--input-type", "-C", "--conditions", "--inspect-port",
@@ -99,11 +103,25 @@ OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = MappingProxyType({
                "--report-dir", "--report-directory", "--report-filename", "--dns-result-order", "--disable-warning",
                "--localstorage-file", "--unhandled-rejections", "--cpu-prof-dir", "--cpu-prof-name",
                "--heap-prof-dir", "--heap-prof-name", "--experimental-default-type", "--trace-event-categories",
-               "--trace-event-file-pattern", "--test-reporter", "--test-reporter-destination", "--stack-size"),
-    "deno": _f("-c", "--config", "-L", "--log-level", "--import-map", "--location", "--seed", "--cert", "--ext"),
-    "bun": _f("-r", "--preload", "--require", "--import", "-c", "--config", "--cwd", "--env-file",
-              "--tsconfig-override", "--port", "--main-fields", "--extension-order", "--conditions", "-d",
-              "--define", "-l", "--loader"),
+               "--trace-event-file-pattern", "--test-reporter", "--test-reporter-destination", "--stack-size",
+               "--max-http-header-size", "--tls-cipher-list", "--tls-keylog", "--secure-heap", "--secure-heap-min",
+               "--heapsnapshot-signal", "--report-signal", "--disable-proto", "--test-name-pattern",
+               "--test-skip-pattern", "--test-global-setup", "--test-concurrency", "--test-timeout", "--test-shard",
+               "--inspect-publish-uid", "--use-largepages", "--snapshot-blob", "--v8-pool-size",
+               "--watch-kill-signal", "--network-family-autoselection-attempt-timeout", "--trace-require-module",
+               "--experimental-sea-config", "--allow-fs-read", "--allow-fs-write", "--test-coverage-include",
+               "--test-coverage-exclude", "--test-coverage-lines", "--test-coverage-branches",
+               "--test-coverage-functions", "--experimental-config-file", "--cpu-prof-interval",
+               "--heap-prof-interval", "--stack-trace-limit"),
+    "deno": _f("-c", "--config", "-L", "--log-level", "--import-map", "--location", "--seed", "--cert", "--ext",
+               "--preload", "--require", "--conditions", "--lock", "--minimum-dependency-age", "--cpu-prof-dir"),
+    "bun": _f("-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--tsconfig-override", "--port",
+              "--main-fields", "--extension-order", "--conditions", "-d", "--define", "-l", "--loader", "--title",
+              "--user-agent", "--install", "--jsx-factory", "--jsx-fragment", "--jsx-import-source",
+              "--jsx-runtime", "--dns-result-order", "--unhandled-rejections", "--console-depth",
+              "--max-http-header-size", "--feature", "--shell", "--filter", "-F", "--elide-lines",
+              "--watch-excludes", "--cpu-prof-name", "--cpu-prof-dir", "--heap-prof-name", "--heap-prof-dir",
+              "--drop"),
     "php": _f("-c", "-d", "-z", "-t", "-S"),
     "lua": _f("-l"),
     "osascript": _f("-l", "-s"),
@@ -111,21 +129,29 @@ OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = MappingProxyType({
 
 # Short options whose value is only the rest of the same argument, possibly empty; never the next argument.
 _ATTACHED: Mapping[str, frozenset[str]] = {
-    "perl": _f("-M", "-m", "-x", "-i", "-C", "-d", "-D", "-F", "-V"),
-    "ruby": _f("-K", "-T", "-W", "-x", "-F", "-i"),
+    "perl": _f("-M", "-m", "-x", "-i", "-C", "-D", "-F", "-V"),
+    "ruby": _f("-x", "-F", "-i"),
+    "bun": _f("-c"),                                   # bun's `-c`/`--config` take a value only when attached
 }
-# Short options followed by optional digits in the same argument, after which the cluster goes on (`perl -l0e`).
+# Short options followed by an optional value of this shape in the same argument, after which the cluster goes on
+# (`perl -l0e CODE`, `perl -de CODE`, `ruby -W0e CODE`).
 _DIGITS: Mapping[str, Mapping[str, re.Pattern[str]]] = {
-    "perl": {"-l": re.compile(r"[0-7]*"), "-0": re.compile(r"x[0-9a-fA-F]+|[0-7]*")},
-    "ruby": {"-0": re.compile(r"[0-7]*")},
+    "perl": {"-l": re.compile(r"[0-7]*"), "-0": re.compile(r"x[0-9a-fA-F]+|[0-7]*"),
+             "-d": re.compile(r"t?(?:[:=].*)?", re.DOTALL)},
+    "ruby": {"-0": re.compile(r"[0-7]*"), "-W": re.compile(r":.*|[0-9]?", re.DOTALL),
+             "-K": re.compile(r"[A-Za-z]?"), "-T": re.compile(r"[0-9]{0,2}")},
 }
+# Families whose short options with a value take the next argument even inside a cluster, which then goes on
+# (`bash -eou pipefail x.sh`).
+_NEXT_IN_CLUSTER = frozenset({"bash", "sh", "dash"})
 # Options whose value is the script itself.
 _SCRIPT_VALUE: Mapping[str, frozenset[str]] = {"php": _f("-f")}
 # Arguments that end the options: the next argument is the script.
 _END: Mapping[str, frozenset[str]] = {
     **{shell: _f("--", "-") for shell in _SHELLS},
-    "zsh": _f("--", "-", "-b"),
+    "zsh": _f("--", "-", "-b", "+"),
     "tcsh": _f("-b"),
+    "php": _f(),
 }
 _PLUS = frozenset(_SHELLS)                                 # `+x` is an option for the shells
 # Subcommands: the words stepped over before the script, and the words after which there is none.
@@ -148,11 +174,22 @@ def interpreter_family(name: str) -> str | None:
     return base if base in FAMILIES else None
 
 
+def _too_long(text: str) -> bool:
+    """Longer than `safety.MAX_PATH` bytes: never a path the guard would walk."""
+    if len(text) > safety.MAX_PATH:
+        return True
+    return len(text.encode("utf-8", "surrogatepass")) > safety.MAX_PATH
+
+
 def _claim(argv: Sequence[str], index: int) -> str | None:
-    """The argument at `index` as a claim: an empty argument (a blanked argument area) is none."""
-    if index >= len(argv) or not argv[index]:
+    """The argument at `index` as a claim: an empty or blank argument (a rewritten argument area) is none, and so is
+    one too long to be a path."""
+    if index >= len(argv):
         return None
-    return argv[index]
+    arg = argv[index]
+    if not arg.strip() or _too_long(arg):
+        return None
+    return arg
 
 
 def script_argument(family: str, argv: Sequence[str]) -> str | None:
@@ -160,7 +197,8 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
 
     Options are read per family: an option that means inline code, a module, standard input, help or version ends
     the search with None; an option that takes a value skips it; short options may be clustered. An option the
-    tables do not know is a plain flag. No file is asked."""
+    tables do not know is a plain flag. An argument longer than `safety.MAX_PATH` bytes ends the search. The work
+    is linear in the length of what is read. No file is asked."""
     stop = STOP_OPTIONS.get(family, _f("-"))
     with_value = OPTIONS_WITH_VALUE.get(family, _NONE)
     attached = _ATTACHED.get(family, _NONE)
@@ -169,10 +207,13 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
     end = _END.get(family, _f("--"))
     run_words = _RUN_WORDS.get(family, _NONE)
     other_words = _OTHER_WORDS.get(family, _NONE)
+    next_in_cluster = family in _NEXT_IN_CLUSTER
     subcommand_done = not run_words
     index = 1
     while index < len(argv):
         arg = argv[index]
+        if _too_long(arg):
+            return None
         index += 1
         if arg in end:
             return _claim(argv, index)
@@ -188,27 +229,33 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
                 index += 1
             continue
         if len(arg) > 1 and (arg[0] == "-" or (arg[0] == "+" and family in _PLUS)):
-            at = 1
-            while at < len(arg):
-                option, rest = arg[0] + arg[at], arg[at + 1:]
+            sign, size, at, values = arg[0], len(arg), 1, 0
+            while at < size:                                # by index: each letter is looked at once
+                option = sign + arg[at]
+                has_rest = at + 1 < size
                 if option in stop:
                     return None
                 if option in script_value:
-                    return rest or _claim(argv, index)
+                    return arg[at + 1:] if has_rest else _claim(argv, index)
                 if option in with_value:
-                    if not rest:
-                        index += 1
+                    if next_in_cluster and len(option) == 2:
+                        values += 1                         # its value is the next argument; the cluster goes on
+                        at += 1
+                        continue
+                    if not has_rest:
+                        values += 1
                     break
                 if option in attached:
                     break
-                if option in end and not rest:
+                if option in end and not has_rest:
                     return _claim(argv, index)
                 if option in digits:
-                    at += 1 + digits[option].match(rest).end()
+                    at = digits[option].match(arg, at + 1).end()
                     continue
                 at += 1
+            index += values
             continue
-        if not arg:
+        if not arg.strip():
             return None
         if not subcommand_done:
             subcommand_done = True
@@ -227,9 +274,12 @@ def script_roots(home_dir: Path) -> list[Path]:
 
 
 def _family(identity: Identity, exe_path: str | None) -> tuple[str | None, str]:
-    """By signing identifier for platform and team code, by the executable's name otherwise (Decision 4)."""
+    """By signing identifier when platform or team code names one the table knows; otherwise, for code of any class,
+    by the executable's name. Local code's identifier is a hint it chose itself and is never trusted."""
     if identity.cls in ("platform", "team"):
-        return INTERPRETER_FAMILY.get(identity.identifier or ""), "identifier"
+        family = INTERPRETER_FAMILY.get(identity.identifier or "")
+        if family is not None:
+            return family, "identifier"
     if not exe_path:
         return None, "name"
     return interpreter_family(exe_path.rsplit("/", 1)[-1]), "name"
@@ -247,6 +297,25 @@ class Script:
 
 def _has_script_ext(name: str) -> bool:
     return name.lower().endswith(SCRIPT_EXTS)
+
+
+def _looks_like_a_path(text: str) -> bool:
+    """Only letters, digits, a space and `. _ - / ~ + @ % ,`: inline code that ends in `.py` is not stored."""
+    return all(ch.isalnum() or ch in _PATH_PUNCTUATION for ch in text)
+
+
+_NODE_EXTS = (".js", ".mjs", ".cjs")                     # what node tries after a claim without its extension
+
+
+def _checked(real: Path, how: str, guard: safety.Guard) -> Script:
+    digest = None
+    if _has_script_ext(real.name):                         # the file that would be opened, not the claim
+        try:
+            digest = hashlib.sha256(guard.read(real, script_roots(guard.home_dir), exact=True)).hexdigest()
+        except (safety.Refused, OSError):                  # `link`: it changed since the check; known by path
+            digest = None
+    ref = ScriptRef(str(real), digest, how)
+    return Script(ref.subject(), ref.path, how, True, guard.location_class(ref.path))
 
 
 def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str | None,
@@ -267,27 +336,42 @@ def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[st
             real = guard.resolve(candidate, must_exist=True)
         except safety.Refused as refused:
             if refused.reason == "missing":
+                if family == "node":
+                    for ext in _NODE_EXTS:
+                        try:
+                            return _checked(guard.resolve(candidate + ext, must_exist=True), how, guard)
+                        except safety.Refused:
+                            continue
                 return None
-            if refused.reason == "guarded" and _has_script_ext(candidate.rsplit("/", 1)[-1]):
+            if refused.reason == "guarded" and _has_script_ext(candidate.rsplit("/", 1)[-1]) \
+                    and _looks_like_a_path(candidate):
                 ref = ScriptRef(safety.canonical_hint(candidate), None, how)
                 return Script(ref.subject(), ref.path, how, False, "unknown")
         else:
-            digest = None
-            if _has_script_ext(real.name):                     # the file that would be opened, not the claim
-                try:
-                    digest = hashlib.sha256(guard.read(real, script_roots(guard.home_dir))).hexdigest()
-                except (safety.Refused, OSError):
-                    digest = None
-            ref = ScriptRef(str(real), digest, how)
-            return Script(ref.subject(), ref.path, how, True, guard.location_class(ref.path))
+            return _checked(real, how, guard)
     text = candidate if candidate is not None else claim
     hexdigest = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:CLAIM_HEX]
     return Script(f"script:claim:{hexdigest}", None, how, False, "unknown")
 
 
-def _pid_of(exec_text: str) -> int | None:
-    head = exec_text.split(".", 1)[0]
-    return int(head) if head.isascii() and head.isdigit() else None
+def _entry(program: str, evidence: str) -> str:
+    return program if evidence == program else json.dumps([program, evidence])
+
+
+def _parse_entry(value: object) -> tuple[str, str] | None:
+    """A snapshot value as (program subject, subject_of's answer); None for one that is not ours."""
+    if not isinstance(value, str):
+        return None
+    if not value.startswith("["):                        # a program subject never starts with a bracket
+        return value, value
+    try:
+        pair = json.loads(value)
+    except ValueError:
+        return None
+    if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) for x in pair) \
+            and pair[0].startswith("program:") and pair[1].startswith("script:"):
+        return pair[0], pair[1]
+    return None
 
 
 @dataclass(frozen=True)
@@ -311,10 +395,13 @@ class ExecutionOrgan:
         self._guard = guard
         self._my_uid = my_uid
         self._cell_pid = os.getpid() if cell_pid is None else cell_pid
-        self._open: dict[str, str] = {k: v for k, v in known.items() if isinstance(k, str) and isinstance(v, str)}
-        self._evidence: dict[str, str] = dict(self._open)
+        self._open: dict[str, str] = {}
+        self._evidence: dict[str, str] = {}
+        for text, value in known.items():
+            entry = _parse_entry(value) if isinstance(text, str) else None
+            if entry is not None:
+                self._open[text], self._evidence[text] = entry
         self._unseen = set(self._open)                   # from the snapshot and not yet seen by this instance
-        self._programs: dict[int, str] = {}              # pid -> program subject, after the last good poll
         self._pids: dict[int, str] = {}                  # pid -> subject_of's answer, after the last good poll
 
     def poll(self, now: int) -> list[Event]:
@@ -348,7 +435,7 @@ class ExecutionOrgan:
             attrs["responsible"] = programs.get(draft.responsible) if draft.responsible is not None else None
             events.append(Event(now, "exec_start", draft.subject, attrs))
 
-        self._open, self._evidence, self._programs, self._pids = opened, evidence, programs, pids
+        self._open, self._evidence, self._pids = opened, evidence, pids
         self._unseen.clear()
         return events
 
@@ -389,8 +476,9 @@ class ExecutionOrgan:
         return _Draft(subject, script.subject if script is not None else subject, attrs, ppid, responsible_pid)
 
     def snapshot(self) -> dict[str, str]:
-        """The open executions, for the store: each execution's program subject."""
-        return dict(self._open)
+        """The open executions, for the store, one entry each: the program's subject, or for an execution that runs
+        a script the JSON list `[program subject, script subject]`."""
+        return {text: _entry(subject, self._evidence.get(text, subject)) for text, subject in self._open.items()}
 
     def subject_of(self, pid: int) -> str | None:
         """For the connection organ: the script's subject when the execution runs one, else the program's. None

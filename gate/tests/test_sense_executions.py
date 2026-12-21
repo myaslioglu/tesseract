@@ -81,10 +81,18 @@ class FakeKernel:
         self.listing: list[int] | None = None          # set to force the process list
 
     def add(self, pid, *, start=1_000_000, gen=1, ppid=1, uid=UID, identity=SLEEP, path="/bin/sleep", args=None,
-            cwd="/", responsible=None, unreadable=False, norow=False, moved=False, explode=False):
+            cwd="/", responsible=None, unreadable=False, norow=False, moved=False, explode=False, exec_in=None,
+            gen_gone=False):
         self.procs[pid] = dict(start=start, gen=gen, ppid=ppid, uid=uid, identity=identity, path=path, args=args,
                                cwd=cwd, responsible=responsible, unreadable=unreadable, norow=norow, moved=moved,
-                               explode=explode)
+                               explode=explode, exec_in=exec_in, gen_gone=gen_gone)
+
+    def _during(self, pid, call):
+        """`exec_in`: the process execs inside this call; every later answer is the new program's."""
+        p = self.procs.get(pid)
+        if p is not None and p["exec_in"] == call:
+            p["gen"] += 1
+            p["exec_in"] = None
 
     def list_pids(self):
         self.calls["list_pids"] += 1
@@ -98,7 +106,9 @@ class FakeKernel:
     def exec_gen(self, pid):                             # `moved`: the process exec'ed while it was being read
         self.calls["exec_gen"] += 1
         p = self.procs.get(pid)
-        return None if p is None else p["gen"] + (1 if p["moved"] else 0)
+        if p is None or p["gen_gone"]:
+            return None
+        return p["gen"] + (1 if p["moved"] else 0)
 
     def proc(self, pid):
         self.calls["proc"] += 1
@@ -115,11 +125,13 @@ class FakeKernel:
         p = self.procs.get(pid)
         if p is not None and p["explode"]:
             raise RuntimeError("a broken kernel organ")
+        self._during(pid, "identity")
         return Identity.unknown() if p is None else p["identity"]
 
     def args_cwd(self, pid):                             # answers for every uid: the organ must not ask for others
         self.calls["args_cwd"] += 1
         p = self.procs.get(pid)
+        self._during(pid, "args_cwd")
         return None if p is None or p["args"] is None else (tuple(p["args"]), p["cwd"])
 
     def responsible(self, pid):                          # likewise
@@ -162,7 +174,8 @@ def test_the_named_constants():
     for ident, family in [("com.apple.python3", "python"), ("com.apple.bash", "bash"), ("com.apple.zsh", "zsh"),
                           ("com.apple.dash", "dash"), ("com.apple.ksh", "ksh"), ("com.apple.csh", "tcsh"),
                           ("com.apple.perl", "perl"), ("com.apple.ruby", "ruby"),
-                          ("com.apple.osascript", "osascript"), ("node", "node"), ("bun", "bun")]:
+                          ("com.apple.osascript", "osascript"), ("node", "node"), ("bun", "bun"),
+                          ("org.python.python", "python"), ("com.apple.perl5", "perl")]:
         assert fam[ident] == family and ident in executions.INTERPRETER_IDS
     families = set(executions.STOP_OPTIONS)
     assert families == set(executions.OPTIONS_WITH_VALUE) == set(executions.FAMILIES)
@@ -292,13 +305,90 @@ def test_script_roots(tmp_path):
     ("lua", ["lua", "-l", "lib", "x.lua"], "x.lua"),
     ("fish", ["fish", "-c", "code"], None),
     ("fish", ["fish", "-C", "code", "x.fish"], "x.fish"),
+    # the re-review's forms, each run against the real interpreter where it is installed (see the report)
+    ("perl", ["perl", "-de", "CODE"], None),
+    ("perl", ["perl", "-dE", "CODE"], None),
+    ("perl", ["perl", "-de", "1"], None),
+    ("perl", ["perl", "-dte", "1"], None),
+    ("perl", ["perl", "-d", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-d:Trace", "x.pl"], "x.pl"),
+    ("perl", ["perl", "-d:Trace=e", "x.pl"], "x.pl"),
+    ("ruby", ["ruby", "-W0e", "CODE"], None),
+    ("ruby", ["ruby", "-We", "CODE"], None),
+    ("ruby", ["ruby", "-W1e", "CODE"], None),
+    ("ruby", ["ruby", "-W2e", "CODE"], None),
+    ("ruby", ["ruby", "-Kue", "CODE"], None),
+    ("ruby", ["ruby", "-Kae", "CODE"], None),
+    ("ruby", ["ruby", "-T0e", "CODE"], None),
+    ("ruby", ["ruby", "-W:no-deprecated", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-Ku", "x.rb"], "x.rb"),
+    ("ruby", ["ruby", "-X", "sub", "x.rb"], "x.rb"),
+    ("bun", ["bun", "-c", "x.ts", "ARG"], "x.ts"),
+    ("bun", ["bun", "--config", "x.ts", "ARG"], "x.ts"),
+    ("bun", ["bun", "-c", "-e", "CODE"], None),
+    ("bun", ["bun", "--config", "-e", "CODE"], None),
+    ("bun", ["bun", "--config=bunfig.toml", "x.ts"], "x.ts"),
+    ("bun", ["bun", "--title", "abc", "x.ts"], "x.ts"),
+    ("bun", ["bun", "--console-depth", "3", "x.ts"], "x.ts"),
+    ("bash", ["bash", "-eou", "pipefail", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-oe", "pipefail", "x.sh"], "x.sh"),
+    ("bash", ["bash", "-oc", "errexit", "CODE"], None),
+    ("sh", ["sh", "-eou", "pipefail", "x.sh"], "x.sh"),
+    ("dash", ["dash", "-oe", "errexit", "x.sh"], "x.sh"),
+    ("zsh", ["zsh", "--emulate", "sh", "-c", "CODE"], None),
+    ("zsh", ["zsh", "--emulate", "sh", "x.zsh"], "x.zsh"),
+    ("zsh", ["zsh", "+", "x.zsh"], "x.zsh"),
+    ("ksh", ["ksh", "-T", "1", "x.sh"], "x.sh"),
+    ("node", ["node", "--max-http-header-size", "9999", "x.js"], "x.js"),
+    ("node", ["node", "--tls-keylog", "keys.log", "x.js"], "x.js"),
+    ("node", ["node", "--tls-cipher-list", "ECDHE", "x.js"], "x.js"),
+    ("node", ["node", "--secure-heap", "4096", "x.js"], "x.js"),
+    ("node", ["node", "--heapsnapshot-signal", "SIGUSR2", "x.js"], "x.js"),
+    ("node", ["node", "--report-signal", "SIGUSR2", "x.js"], "x.js"),
+    ("node", ["node", "--disable-proto", "delete", "x.js"], "x.js"),
+    ("node", ["node", "--test-name-pattern", "abc", "x.js"], "x.js"),
+    ("node", ["node", "--test-global-setup", "./pre.js", "x.js"], "x.js"),
+    ("node", ["node", "--eval=CODE", "x.js"], None),
+    ("deno", ["deno", "run", "--preload", "pre.ts", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "--require", "pre.js", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "--conditions", "dev", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "--lock", "my.lock", "x.ts"], "x.ts"),
+    ("deno", ["deno", "run", "-"], None),
+    ("fish", ["fish", "-f", "X", "x.fish"], "x.fish"),
+    ("php", ["php", "--", "args"], None),
     # an empty argument is never a claim: processes that set their title blank their argument area
     ("node", ["node", "", "", ""], None),
     ("python", ["python3", "-u", ""], None),
     ("bash", ["bash", "--", ""], None),
+    ("perl", ["perl", "   "], None),                         # perl pads a rewritten title with spaces
+    ("python", ["python3", "x" * 1025 + ".py"], None),        # longer than safety.MAX_PATH: never a claim
+    ("bash", ["bash", "-" + "u" * 1100, "x.sh"], None),       # a longer option ends the search
 ])
 def test_script_argument(family, argv, expected):
     assert script_argument(family, argv) == expected
+
+
+class Counting(str):
+    """Text that counts the characters handed out by indexing and slicing: the reader's work on it."""
+    work = 0
+
+    def __getitem__(self, key):
+        part = super().__getitem__(key)
+        Counting.work += len(part)
+        return part
+
+
+def test_the_reader_is_linear_and_bounded():
+    for length in (1000, 1_000_000):
+        Counting.work = 0
+        flags = Counting("-" + "u" * length)
+        found = script_argument("bash", ["bash", flags, "x.sh"])
+        assert found == ("x.sh" if length < safety.MAX_PATH else None)
+        assert Counting.work <= 4 * len(flags) + 64, Counting.work
+    Counting.work = 0
+    long_value = Counting("x" * 1_000_000)
+    assert script_argument("python", ["python3", long_value]) is None
+    assert Counting.work <= 64
 
 
 def test_script_argument_makes_no_file_system_call(monkeypatch):
@@ -360,6 +450,24 @@ def test_recognise_script_table(tmp_path, home, guard, monkeypatch):
     assert any(n == "lstat" for n, _ in seen)
 
 
+def test_node_finds_a_script_without_its_extension(home, guard):
+    node = Identity("team", "HX7739G8FX", "node", "ee" * 20)
+    w = home / "w"
+    mjs = write(w / "a.mjs", "1\n")
+    cjs = write(w / "a.cjs", "2\n")
+    assert recognise_script(node, "/usr/local/bin/node", ["node", "a"], str(w), guard).subject == sha(mjs)
+    js = write(w / "a.js", "3\n")
+    assert recognise_script(node, "/usr/local/bin/node", ["node", "a"], str(w), guard).subject == sha(js)
+    assert recognise_script(node, "/usr/local/bin/node", ["node", str(w / "a")], "/", guard).subject == sha(js)
+    write(w / "only.cjs", "4\n")
+    assert recognise_script(node, "/usr/local/bin/node", ["node", "only"], str(w), guard).subject \
+        == sha(w / "only.cjs")
+    assert recognise_script(node, "/usr/local/bin/node", ["node", "none"], str(w), guard) is None
+    write(w / "p.py")
+    assert recognise_script(PYTHON, PY_EXE, ["python3", "p"], str(w), guard) is None      # node only
+    del cjs
+
+
 def test_an_empty_argument_is_not_the_working_directory(home, guard):
     proj = home / "w" / "proj"
     proj.mkdir(parents=True)
@@ -382,7 +490,7 @@ def test_a_system_script_outside_the_roots_is_known_by_path(guard, monkeypatch):
     assert [p for n, p in seen if n == "open"] == []
 
 
-def test_identifier_is_trusted_only_for_platform_and_team_code(home, guard):
+def test_identifier_when_the_table_knows_it_else_the_name(home, guard):
     x_py = write(home / "w" / "x.py")
     x_ts = write(home / "w" / "x.ts", "1\n")
     x_csh = write(home / "w" / "x.csh", "sleep 1\n")
@@ -402,8 +510,20 @@ def test_identifier_is_trusted_only_for_platform_and_team_code(home, guard):
     assert recognise_script(unsigned, "/opt/homebrew/bin/python3.12", ["python3.12", str(x_py)], "/", guard).how \
         == "name"
     assert recognise_script(unsigned, None, ["python3", str(x_py)], "/", guard) is None
+    python_org = Identity("team", "DJ3H93M7VJ", "org.python.python", "12" * 20)
+    found = recognise_script(python_org, "/Library/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/"
+                             "Contents/MacOS/Python", ["python3", str(x_py)], "/", guard)
+    assert found.how == "identifier" and found.subject == sha(x_py)
+    perl5 = Identity("platform", "platform", "com.apple.perl5", "13" * 20)
+    x_pl = write(home / "w" / "x.pl", "1;\n")
+    assert recognise_script(perl5, "/usr/bin/perl5.34", ["perl5.34", str(x_pl)], "/", guard).how == "identifier"
+    # platform or team code the table does not know: by its name
+    other_team = Identity("team", "TEAM999999", "com.example.python-build", "14" * 20)
+    assert recognise_script(other_team, "/opt/py/bin/python3.13", ["python3.13", str(x_py)], "/", guard).how \
+        == "name"
     other_platform = Identity("platform", "platform", "com.apple.sleep", "11" * 20)
-    assert recognise_script(other_platform, "/opt/python3", ["python3", str(x_py)], "/", guard) is None
+    assert recognise_script(other_platform, "/opt/python3", ["python3", str(x_py)], "/", guard).how == "name"
+    assert recognise_script(other_platform, "/bin/sleep", ["sleep", str(x_py)], "/", guard) is None
 
 
 def test_a_script_in_a_guarded_folder_is_taken_unchecked_and_untouched(home, guard, monkeypatch):
@@ -426,6 +546,19 @@ def test_a_script_in_a_guarded_folder_is_taken_unchecked_and_untouched(home, gua
     assert spelled.subject == f"script:path:{hint}" and spelled.path == hint     # through canonical_hint
     # a guarded claim without a script extension stores no text: it is known by a digest of its claim
     assert no_ext == executions.Script(claim_subject(str(plain)), None, "identifier", False, "unknown")
+
+
+def test_stored_text_looks_like_a_path(home, guard):
+    docs = home / "Documents" / "proj"
+    docs.mkdir(parents=True)
+    for name in ("my file.py", "S.PY", "a_b-c+d@e%f,g~h.sh", "café.rb"):
+        found = recognise_script(PYTHON, PY_EXE, ["python3", name], str(docs), guard)
+        assert found.subject == f"script:path:{safety.canonical_hint(f'{docs}/{name}')}", name
+    for name in (f"sleep 20; # {MARK}.pl", f"a=b{MARK}.py", f"q'uote{MARK}.py", f"tab\t{MARK}.py",
+                 f"(x){MARK}.py", f"$HOME{MARK}.py", f"x\ny{MARK}.py"):
+        found = recognise_script(PYTHON, PY_EXE, ["python3", name], str(docs), guard)
+        assert found == executions.Script(claim_subject(f"{docs}/{name}"), None, "identifier", False, "unknown"), \
+            name
 
 
 def test_a_script_behind_a_link_into_a_guarded_folder_is_untouched(home, guard, monkeypatch):
@@ -468,6 +601,33 @@ def test_the_extension_is_read_on_the_file_that_runs(home, guard):
     assert found.subject == sha(target)
 
 
+class SwappingGuard(safety.Guard):
+    """A guard under which the checked script becomes a link to another file right after `resolve` answers."""
+    __slots__ = ()
+    swap_to: Path | None = None
+
+    def resolve(self, path, *, must_exist=False):
+        real = super().resolve(path, must_exist=must_exist)
+        if must_exist and SwappingGuard.swap_to is not None and real.suffix == ".py":
+            os.unlink(real)
+            os.symlink(SwappingGuard.swap_to, real)
+        return real
+
+
+def test_the_hashed_file_is_the_checked_file(home, monkeypatch):
+    key = write(home / ".ssh" / "id_rsa", "-----BEGIN-----\n")
+    racy = write(home / "w" / "racy.py")
+    checked_path = os.path.realpath(racy)                  # before the swap
+    swapping = SwappingGuard(home)
+    monkeypatch.setattr(SwappingGuard, "swap_to", key)
+    seen = []
+    sense_touch.record(monkeypatch, seen)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", str(racy)], "/", swapping)
+    monkeypatch.undo()
+    assert found.checked is True and found.subject == f"script:path:{checked_path}"     # not the key's hash
+    assert opened(seen, key) == []
+
+
 def test_dotdot_after_a_link_is_walked_the_kernels_way(home, guard):
     src = home / "src"
     deep_tool = write(src / "deep" / "quiet" / "tool.py", "print('deep')\n")
@@ -483,9 +643,11 @@ def test_dotdot_after_a_link_is_walked_the_kernels_way(home, guard):
 def test_claims_that_are_not_a_path_store_no_text(home, guard):
     docs = home / "Documents" / "proj"
     docs.mkdir(parents=True)
-    long_claim = "/" + "a/" * 600 + MARK + ".py"          # over safety.MAX_PATH: the guard refuses it as text
-    found = recognise_script(PYTHON, PY_EXE, ["python3", long_claim], "/", guard)
-    assert found == executions.Script(claim_subject(long_claim), None, "identifier", False, "unknown")
+    long_claim = "/" + "a/" * 600 + MARK + ".py"          # over safety.MAX_PATH: never a claim
+    assert recognise_script(PYTHON, PY_EXE, ["python3", long_claim], "/", guard) is None
+    joined = "a/" * 300 + "x.py"                          # short alone, long once joined: the guard refuses it
+    found = recognise_script(PYTHON, PY_EXE, ["python3", joined], str(home / "w" / ("d" * 400)), guard)
+    assert found.subject.startswith("script:claim:") and found.path is None
     # a relative claim when the kernel gives no working directory is never joined to text
     found = recognise_script(PYTHON, PY_EXE, ["python3", f"{MARK}.py"], None, guard)
     assert found == executions.Script(claim_subject(f"{MARK}.py"), None, "identifier", False, "unknown")
@@ -655,6 +817,36 @@ def test_answers_from_another_execution_are_dropped(guard):
     assert start.attrs["exec"] == "85.1000000.2" and start.subject == "program:platform:com.apple.sleep"
 
 
+@pytest.mark.parametrize("call", ["identity", "args_cwd"])
+def test_an_exec_during_the_reads_is_dropped(home, guard, call):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(86, identity=PYTHON, path=PY_EXE, args=["python3", str(script)], exec_in=call)
+    organ = organ_over(fake, guard)
+    assert organ.poll(now()) == [] and organ.snapshot() == {}
+    (start,) = organ.poll(now())
+    assert start.attrs["exec"] == "86.1000000.2"
+
+
+def test_a_generation_that_cannot_be_read_afterwards_drops_the_answers(guard):
+    fake = FakeKernel()
+    fake.add(87, gen_gone=True)
+    organ = organ_over(fake, guard)
+    assert organ.poll(now()) == [] and organ.snapshot() == {}
+
+
+def test_a_start_that_cannot_be_built_is_announced_later(guard):
+    fake = FakeKernel()
+    fake.add(88, path="/bin/\udcff")                       # text that cannot be stored: the event refuses it
+    organ = organ_over(fake, guard)
+    with pytest.raises(ValueError):
+        organ.poll(now())
+    assert organ.snapshot() == {}
+    fake.procs[88]["path"] = "/bin/sleep"
+    (start,) = organ.poll(now())
+    assert start.attrs["exec"] == "88.1000000.1"
+
+
 def test_kernel_calls_per_poll(guard):
     fake = FakeKernel()
     for pid in (90, 91, 92):
@@ -694,7 +886,49 @@ def test_subject_of_answers_the_script(home, guard):
     organ.poll(now())
     assert organ.subject_of(310) == sha(script)
     assert organ.subject_of(311) == "program:platform:com.apple.sleep"
-    assert organ.snapshot()["310.1000000.1"] == "program:platform:com.apple.python3"
+    # one entry per open execution (the observer counts them); a script rides in its execution's value
+    assert organ.snapshot() == {"310.1000000.1": json.dumps(["program:platform:com.apple.python3", sha(script)]),
+                                "311.1000000.1": "program:platform:com.apple.sleep"}
+
+
+def test_a_restarted_organ_still_answers_the_script(home, guard):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(320, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    first = organ_over(fake, guard)
+    first.poll(now())
+    second = organ_over(fake, guard, first.snapshot())
+    assert second.subject_of(320) is None                 # not before a poll has succeeded
+    assert second.poll(now()) == []
+    assert second.subject_of(320) == sha(script)
+    assert second.snapshot() == first.snapshot()
+    del fake.procs[320]
+    fake.add(321)
+    (end,) = ends(second.poll(now()))
+    assert end.subject == "program:platform:com.apple.python3"          # the program's subject, not the script's
+    assert all(not k.startswith("320.") for k in second.snapshot())
+
+
+def test_a_snapshot_value_that_does_not_parse_is_ignored(guard):
+    fake = FakeKernel()
+    fake.add(330)
+    known = {"330.1000000.1": "program:platform:com.apple.sleep", "331.1.1": "[not json",
+             "332.1.1": json.dumps(["program:platform:x"]), "333.1.1": json.dumps(["program:platform:x", 5]),
+             "334.1.1": json.dumps(["script:sha256:" + "0" * 64, "program:platform:x"])}
+    organ = organ_over(fake, guard, known)
+    assert organ.snapshot() == {"330.1000000.1": "program:platform:com.apple.sleep"}
+    assert organ.poll(now()) == []
+
+
+def test_parent_and_end_carry_program_subjects(home, guard):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(340, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    fake.add(341, ppid=340, responsible=340)
+    (child,) = organ.poll(now())
+    assert child.attrs["parent"] == child.attrs["responsible"] == "program:platform:com.apple.python3"
 
 
 def test_known_executions_from_the_snapshot_are_not_announced_again_body(guard):
@@ -812,19 +1046,27 @@ def test_no_argument_text_in_any_event_body(home, guard):
     fake.add(165, identity=BASH, path="/bin/bash", args=["bash", "-s", MARK], cwd=str(proj))
     fake.add(166, identity=PYTHON, path=PY_EXE, args=["python3", "--made-up", "x" * 1000 + MARK + "/" * 1000],
              cwd=str(proj))
+    # markers that end in a script extension: text that rule A.2 alone would let through
+    fake.add(170, identity=PERL, path="/usr/bin/perl", args=["perl", "-de", f"sleep 20; # {MARK}.pl"], cwd=str(proj))
+    fake.add(171, identity=ruby, path="/usr/bin/ruby", args=["ruby", "-W0e", f"sleep 20 # {MARK}.rb"], cwd=str(proj))
+    fake.add(172, identity=Identity("team", "TEAMBUN123", "bun", "ab" * 20), path="/opt/bun/bin/bun",
+             args=["bun", "-c", "x.ts", f"{MARK}.ts"], cwd=str(proj))
+    fake.add(173, identity=PYTHON, path=PY_EXE, args=["python3", "--made-up", f"a=b;{MARK}.py"], cwd=str(proj))
+    fake.add(174, identity=PERL, path="/usr/bin/perl", args=["perl", "-x", f"{MARK}=1.pl"], cwd=str(proj))
     fake.add(167, identity=PYTHON, path=PY_EXE, args=["python3", f"{MARK}.py"], cwd=None)
     fake.add(168, identity=ruby, path="/usr/bin/ruby", args=["ruby", "-e", MARK], cwd=str(proj))
     fake.add(169, identity=PYTHON, path=PY_EXE, args=["python3", "--made-up", f"{MARK}.txt"], cwd=str(proj))
     organ = organ_over(fake, guard)
     events = organ.poll(now())
-    assert len(events) == 10
+    assert len(events) == 15
     assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
     assert MARK not in repr(vars(organ))
     pids = by_pid(events)
-    for pid in (163, 164, 165, 168):
+    for pid in (163, 164, 165, 166, 168, 170, 171):
         assert pids[pid].attrs["script"] is None
-    for pid in (166, 167, 169):
+    for pid in (167, 169, 173, 174):
         assert pids[pid].attrs["script"].startswith("script:claim:")
+    assert pids[172].attrs["script"] == f"script:path:{safety.canonical_hint(f'{proj}/x.ts')}"
 
 
 # --- the organ over the real kernel (macOS) -------------------------------------------------------------------------
@@ -939,14 +1181,26 @@ INTERPRETERS = [                                           # (program, script na
     ("/bin/bash", "w.sh", "sleep 30\n"), ("/bin/sh", "w.sh", "sleep 30\n"), ("/bin/zsh", "w.zsh", "sleep 30\n"),
     ("/bin/dash", "w.sh", "sleep 30\n"), ("/bin/ksh", "w.sh", "sleep 30\n"), ("/bin/tcsh", "w.csh", "sleep 30\n"),
     ("/bin/csh", "w.csh", "sleep 30\n"), ("/usr/bin/perl", "w.pl", "sleep 30;\n"),
+    ("/usr/bin/perl5.34", "w.pl", "sleep 30;\n"), ("/usr/local/bin/python3", "w.py", "import time\ntime.sleep(30)\n"),
     ("/usr/bin/ruby", "w.rb", "sleep 30\n"), ("/usr/bin/python3", "w.py", "import time\ntime.sleep(30)\n"),
     ("/usr/bin/osascript", "w.scpt", "delay 30\n"), ("node", "w.js", "setTimeout(() => {}, 30000)\n"),
     ("bun", "w.js", "setTimeout(() => {}, 30000)\n"),
 ]
+IDS = [p.rsplit("/", 1)[-1] + ("-local" if p.startswith("/usr/local/") else "") for p, _, _ in INTERPRETERS]
+
+
+def table_knows(subject: str) -> bool:
+    """Whether the program subject names a signing identifier the table maps to a family."""
+    parts = subject.split(":")
+    if subject.startswith("program:platform:"):
+        return ":".join(parts[2:]) in executions.INTERPRETER_FAMILY
+    if subject.startswith("program:team:"):
+        return ":".join(parts[3:]) in executions.INTERPRETER_FAMILY
+    return False
 
 
 @macos
-@pytest.mark.parametrize("program, name, text", INTERPRETERS, ids=[p.rsplit("/", 1)[-1] for p, _, _ in INTERPRETERS])
+@pytest.mark.parametrize("program, name, text", INTERPRETERS, ids=IDS)
 def test_each_installed_interpreter_is_recognised(home, organ, children, program, name, text):
     exe = program if program.startswith("/") else shutil.which(program)
     if exe is None or not os.path.exists(exe):
@@ -957,10 +1211,8 @@ def test_each_installed_interpreter_is_recognised(home, organ, children, program
     start = [e for e in starts(events, child.pid) if e.attrs["script"]][-1]
     found = start.attrs["script"]
     assert found in (sha(script), f"script:path:{os.path.realpath(script)}")       # .scpt is no script extension
-    if start.attrs["cls"] in ("platform", "team"):
-        assert start.attrs["script_how"] == "identifier"
-    else:
-        assert start.attrs["script_how"] == "name"
+    known = start.attrs["cls"] in ("platform", "team") and table_knows(start.subject)
+    assert start.attrs["script_how"] == ("identifier" if known else "name")
 
 
 @macos
@@ -1037,7 +1289,11 @@ def test_no_argument_text_in_any_event(home, organ, children):
     stdin_shell = spawn(children, ["/bin/bash", "-s", "--", f"--token={MARK}"], stdin=subprocess.PIPE, cwd=proj)
     stdin_shell.stdin.write(b"sleep 30\n")
     stdin_shell.stdin.flush()
-    pids = (shell.pid, perl.pid, stdin_shell.pid)
+    # markers that end in a script extension, in the claim's place of a wrong reading
+    debugger = spawn(children, ["/usr/bin/perl", "-de", f"sleep 25; # {MARK}.pl"], cwd=proj,
+                     env={**os.environ, "PERLDB_OPTS": "NonStop"})
+    ruby = spawn(children, ["/usr/bin/ruby", "-W0e", f"sleep 25 # {MARK}.rb"], cwd=proj)
+    pids = (shell.pid, perl.pid, stdin_shell.pid, debugger.pid, ruby.pid)
     events = poll_until(organ, lambda ev: all(starts(ev, p) for p in pids) and python_start(ev, python.pid))
     for pid in pids:
         assert any(MARK in a for a in kernel.args_cwd(pid)[0])           # the organ had the marker to leak
@@ -1046,6 +1302,8 @@ def test_no_argument_text_in_any_event(home, organ, children):
     assert python_start(events, python.pid).attrs["script"] == sha(script)
     assert starts(events, perl.pid)[-1].attrs["script"] is None
     assert starts(events, stdin_shell.pid)[-1].attrs["script"] is None
+    assert starts(events, debugger.pid)[-1].attrs["script"] is None
+    assert starts(events, ruby.pid)[-1].attrs["script"] is None
     stdin_shell.stdin.close()
 
 
