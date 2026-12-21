@@ -511,6 +511,55 @@ def test_a_record_set_up_is_kept_when_a_later_step_fails(folder, monkeypatch):
     assert peek(folder, "PRAGMA application_id") == [(store.APPLICATION_ID,)]
 
 
+HOT_JOURNAL = r"""
+import os, sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], isolation_level=None)
+conn.execute("PRAGMA cache_size = 2")
+conn.execute("BEGIN IMMEDIATE")
+for i in range(3000):
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, 'exec_start', 'program:x', ?)",
+                 (i, '{"pad":"%s"}' % ("y" * 300)))
+os._exit(0)                                        # dies inside the transaction: a hot journal stays
+"""
+
+
+def test_a_newer_record_with_a_waiting_journal_is_refused_by_the_writer_unswitched(folder):
+    Store.open(folder).close()
+    set_header(folder, "PRAGMA journal_mode = DELETE", f"PRAGMA user_version = {store.SCHEMA + 1}")
+    subprocess.run([sys.executable, "-c", HOT_JOURNAL, str(folder / "sense.db")], check=True, timeout=30)
+    assert (folder / "sense.db-journal").stat().st_size > 0
+    with pytest.raises(StoreBroken):
+        Store.open(folder, wait=2)
+    assert (folder / "sense.db").read_bytes()[18:20] == b"\x01\x01"   # still rollback mode: not switched to WAL
+
+
+def test_a_refusal_never_removes_a_file_this_call_did_not_create(folder):
+    folder.mkdir(mode=0o700)
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("PRAGMA journal_mode = WAL").fetchall()   # the 4096 bytes a writer killed in its set-up leaves
+    conn.close()
+    assert (folder / "sense.db").stat().st_size == 4096
+    with pytest.raises(StoreBroken):
+        Store.open(folder)
+    assert (folder / "sense.db").exists()
+    assert store.move_aside(folder, 7) == folder / "sense.db.broken-7"   # a file never set up is moved aside
+    record = Store.open(folder)
+    record.close()
+
+
+def test_a_look_that_fails_after_a_failed_set_up_leaves_everything(folder, monkeypatch):
+    connect = sqlite3.connect
+    monkeypatch.setattr(store.sqlite3, "connect", lambda *a, **k: RefusesWal(connect(*a, **k)))
+
+    def look_fails(conn):
+        raise sqlite3.OperationalError("disk I/O error (planted)")
+
+    monkeypatch.setattr(store, "_unset", look_fails)
+    with pytest.raises(sqlite3.OperationalError, match="WAL"):
+        Store.open(folder)
+    assert records(folder) == ["sense.db"]
+
+
 def test_the_record_has_an_identity(folder):
     Store.open(folder).close()
     assert peek(folder, "PRAGMA application_id") == [(store.APPLICATION_ID,)]
@@ -881,9 +930,10 @@ def test_prune_keeps_the_newest_startup_item_of_every_subject(folder):
     b1 = record.add_event(event(old, kind="startup_item", subject="startup:/b.plist", change="new"))
     b2 = record.add_event(event(now, kind="startup_item", subject="startup:/b.plist", change="changed"))
     record.add_event(event(old))
-    assert record.prune(now) == 3                  # a1, b1 and the old execution
+    assert record.prune(now) == 2                  # a1 and the old execution; b1 is b's state before b2
     kept = list(record.events())
     assert [(e.subject, e.attrs["change"]) for e in kept] == [("startup:/a.plist", "changed"),
+                                                              ("startup:/b.plist", "new"),
                                                               ("startup:/b.plist", "changed")]
     assert a1 < a2 and b1 < b2
     assert record.prune(now) == 0
@@ -917,6 +967,49 @@ def test_prune_beside_a_busy_reader_is_not_an_error(folder):
     assert (folder / "sense.db-wal").stat().st_size > 0
     reading.close()
     reader.close()
+    record.close()
+
+
+def test_prune_with_an_unfinished_iterator_of_the_same_store_returns_its_count(folder):
+    record = Store.open(folder)
+    for ts in range(600):
+        record.add_event(event(ts))
+    record.add_event(event(100 * DAY))
+    reading = record.events()
+    next(reading)                                  # this Store's own statement is still open
+    assert record.prune(100 * DAY) == 600
+    assert record.prune(100 * DAY) == 0
+    reading.close()
+    assert [e.ts for e in record.events()] == [100 * DAY]
+    record.close()
+
+
+def test_a_later_prune_truncates_what_an_earlier_one_could_not(folder):
+    record = Store.open(folder)
+    for ts in range(300):
+        record.add_event(event(ts, secret=f"SECRET-{ts:04d}"))
+    record.add_event(event(100 * DAY))
+    reader = Store.open_readonly(folder)
+    reading = reader.events()
+    next(reading)                                  # the reader holds the log through the first prune
+    assert record.prune(100 * DAY) == 300
+    assert (folder / "sense.db-wal").stat().st_size > 0
+    reading.close()
+    reader.close()
+    assert record.prune(100 * DAY) == 0            # nothing to remove, and still the checkpoint
+    assert (folder / "sense.db-wal").stat().st_size == 0
+    record.close()
+
+
+def test_the_busy_timeout_is_restored_after_the_checkpoint(folder):
+    record = Store.open(folder, wait=5)
+    record.add_event(event(1))
+    record.prune(100 * DAY)
+    with alarm(5), held(folder / "sense.db") as holder:
+        holder.release_after(0.3)
+        record.add_event(event(2))                 # still waits for a busy record
+        written_at = time.monotonic()
+    assert holder.released_at is not None and written_at >= holder.released_at
     record.close()
 
 
@@ -1299,8 +1392,90 @@ def test_warmup_gives_what_an_engine_needs_to_start(folder):
     entities, startup, recent = record.warmup(at, window)
     assert entities == {"program:old": start - 5}
     assert [(e.subject, e.attrs["change"]) for e in startup] == [("startup:/a.plist", "changed"),
+                                                                 ("startup:/b.plist", "new"),
                                                                  ("startup:/c.plist", "new")]
     assert [(e.ts, e.subject) for e in recent] == [(start + 10, "startup:/b.plist"), (start + 20, "program:second"),
                                                    (start, "program:first"), (at - 1, "program:last")]
     assert record.bad_rows == 2
     record.close()
+
+
+def test_warmup_refuses_a_window_start_outside_64_bits(folder):
+    record = Store.open(folder)
+    for at, window in ((-2 ** 63, 5), (2 ** 63 - 1, -5)):
+        with pytest.raises(ValueError, match="at - window"):
+            record.warmup(at, window)
+    record.close()
+
+
+def test_warmup_takes_the_newest_by_stored_order_strictly_before_the_window(folder):
+    record = Store.open(folder)
+    at, window = 100 * DAY, DAY
+    start = at - window
+    record.add_event(event(start - 10, kind="startup_item", subject="startup:/e.plist", change="new"))
+    # stored later and stamped earlier: the clock stepped back; it is still e's newest state
+    record.add_event(event(start - 500, kind="startup_item", subject="startup:/e.plist", change="changed"))
+    record.add_event(event(start - 5, kind="startup_item", subject="startup:/f.plist", change="new"))
+    record.add_event(event(start, kind="startup_item", subject="startup:/f.plist", change="changed"))
+    entities, startup, recent = record.warmup(at, window)
+    assert [(e.subject, e.attrs["change"]) for e in startup] == [("startup:/e.plist", "changed"),
+                                                                 ("startup:/f.plist", "new")]
+    assert [(e.subject, e.attrs["change"]) for e in recent] == [("startup:/f.plist", "changed")]
+    record.add_event(event(at + 1))                # the read transaction of warmup has ended
+    assert [e.ts for e in record.events(since=at)] == [at + 1]
+    record.close()
+
+
+def test_warmup_then_events_gives_each_event_once_after_the_state_at_the_start(folder):
+    record = Store.open(folder)
+    at, window = 100 * DAY, DAY
+    start = at - window
+    # a: only old events; b: an old state, then changes inside the window; c: an old state, then changes after at
+    stamps = [start - 900, start + 50, start - 3, start - 30, start - 400, at - 1, at, at + 30, start - 1, start - 60,
+              start - 2000, at + 1, start - 7, start + 700]
+    subjects = ["startup:/a.plist", "startup:/b.plist", "program:x", "startup:/c.plist"]
+    stored = []
+    for number, ts in enumerate(stamps):
+        subject = subjects[number % len(subjects)]
+        kind = "startup_item" if subject.startswith("startup:") else "exec_start"
+        stored.append(event(ts, kind=kind, subject=subject, n=number))
+        record.add_event(stored[-1])
+    entities, startup, recent = record.warmup(at, window)
+    later = list(record.events(since=at))
+    expected_state = {}
+    for e in stored:                               # stored order: the last one before the window wins
+        if e.kind == "startup_item" and e.ts < start:
+            expected_state[e.subject] = e
+    assert sorted(startup, key=lambda e: e.attrs["n"]) == sorted(expected_state.values(), key=lambda e: e.attrs["n"])
+    assert [e.attrs["n"] for e in startup] == sorted(e.attrs["n"] for e in startup)
+    replayed = [e.attrs["n"] for e in recent + later]
+    assert sorted(replayed) == [e.attrs["n"] for e in stored if e.ts >= start]
+    assert len(replayed) == len(set(replayed))
+    record.close()
+
+
+def test_warmup_skips_an_entity_key_that_is_not_utf8(folder):
+    record = Store.open(folder)
+    record.touch("program:good", "program", 10)
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("INSERT INTO entities(key, kind, first_seen, last_seen, days_seen, last_day)"
+                 " VALUES (CAST(X'70726FFF' AS TEXT), 'program', 11, 11, 1, 0)")
+    conn.close()
+    entities, startup, recent = record.warmup(100 * DAY, DAY)
+    assert entities == {"program:good": 10}
+    assert record.bad_rows == 1
+    assert record.entities_before(100 * DAY) == {"program:good": 10}
+    assert record.bad_rows == 2
+    record.close()
+
+
+def test_first_ts_is_the_lowest_stamp_of_any_event(folder):
+    record = Store.open(folder)
+    assert record.first_ts() is None
+    for ts in (50, 10, 30):                        # the first stored is not the earliest
+        record.add_event(event(ts))
+    assert record.first_ts() == 10
+    record.close()
+    reader = Store.open_readonly(folder)
+    assert reader.first_ts() == 10
+    reader.close()

@@ -57,7 +57,8 @@ SCHEMA = 1
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _create_tables}
 
 
-_NEWEST_STARTUP = "SELECT max(id) FROM events WHERE kind = 'startup_item' GROUP BY subject"
+# For every subject, its newest startup_item event (by stored order) stamped before a time: the item's state then.
+_STATE_BEFORE = "SELECT max(id) FROM events WHERE kind = 'startup_item' AND ts < ? GROUP BY subject"
 
 
 def _decode(value: object) -> str:
@@ -341,8 +342,8 @@ def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.C
 class Store:
     """An open record. Writes go through short transactions; reads see what is committed.
 
-    `bad_rows` counts the stored events that could not be read back as an Event and were skipped, each time one is
-    read: take the difference around one pass."""
+    `bad_rows` counts the stored rows that could not be read back (events by `events()` and `warmup`, entity keys
+    by `entities_before`) and were skipped, each time one is read: take the difference around one pass."""
 
     def __init__(self, conn: sqlite3.Connection, busy: float = WAIT) -> None:
         conn.row_factory = sqlite3.Row
@@ -478,15 +479,16 @@ class Store:
 
     def warmup(self, at: int, window: int) -> tuple[dict[str, int], list[Event], list[Event]]:
         """What an engine needs to start at `at`, read in one snapshot: the entities first seen before at - window;
-        the newest startup_item event of every subject whose newest one has ts < at - window; and every event with
-        at - window <= ts < at. Both lists are in stored order; unreadable rows are skipped and counted."""
+        for every subject, its newest startup_item event with ts < at - window (its state at the start of the window,
+        whatever came later); and every event with at - window <= ts < at. Both lists are in stored order (newest is
+        by stored order too); unreadable rows are skipped and counted."""
         at, window = _int(at, "at"), _int(window, "window")
         start = _int(at - window, "at - window")
         with _broken_is_store_broken():
             self._conn.execute("BEGIN")
             try:
                 entities = self.entities_before(start)
-                startup = list(self._read_events(f"id IN ({_NEWEST_STARTUP}) AND ts < ?", (start,)))
+                startup = list(self._read_events(f"id IN ({_STATE_BEFORE})", (start,)))
                 recent = list(self._read_events("ts >= ? AND ts < ?", (start, at)))
             finally:
                 with contextlib.suppress(sqlite3.Error):
@@ -521,9 +523,21 @@ class Store:
         return rows[0]["first_seen"] if rows else None
 
     def entities_before(self, ts: int) -> dict[str, int]:
-        """Every entity first seen before ts, with its first_seen."""
-        rows = self._query("SELECT key, first_seen FROM entities WHERE first_seen < ?", (_int(ts, "ts"),))
-        return {row["key"]: row["first_seen"] for row in rows}
+        """Every entity first seen before ts, with its first_seen. A key that cannot be read as text is skipped and
+        counted in bad_rows."""
+        rows = self._query("SELECT CAST(key AS BLOB), first_seen FROM entities WHERE first_seen < ?", (_int(ts, "ts"),))
+        entities = {}
+        for key, first_seen in rows:
+            try:
+                entities[_decode(key)] = _int(first_seen, "first_seen")
+            except ValueError:
+                self.bad_rows += 1
+        return entities
+
+    def first_ts(self) -> int | None:
+        """The lowest ts of any stored event, or None for an empty record: where a replay of the whole record starts
+        (the first stored event is not always the earliest one after the clock ran ahead)."""
+        return self._query("SELECT min(ts) FROM events")[0][0]
 
     # verdicts
 
@@ -566,15 +580,16 @@ class Store:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", values)
 
     def prune(self, now: int) -> int:
-        """Delete events and verdicts older than RETAIN_DAYS, except the newest startup_item event of every subject
-        (the startup map is rebuilt from the record); entities are kept. Returns the number of rows removed.
+        """Delete events and verdicts older than RETAIN_DAYS, except, for every subject, the newest startup_item event
+        among those older than the cutoff: the item's state at the cutoff (the startup map is rebuilt from the record).
+        Entities are kept. Returns the number of rows removed.
 
         Ends with a truncating checkpoint, so pruned text does not stay in the log; when a reader holds the log the
         checkpoint cannot truncate, and that is not an error."""
         cutoff = max(_INT_MIN, _int(now, "now") - RETAIN_DAYS * DAY)
         with self._transaction() as conn:
-            removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id NOT IN ({_NEWEST_STARTUP})",
-                                   (cutoff,)).rowcount
+            removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id NOT IN ({_STATE_BEFORE})",
+                                   (cutoff, cutoff)).rowcount
             removed += conn.execute("DELETE FROM verdicts WHERE ts < ?", (cutoff,)).rowcount
         self._checkpoint()
         return removed
@@ -582,8 +597,11 @@ class Store:
     def _checkpoint(self) -> None:
         with _broken_is_store_broken():
             _set_busy_timeout(self._conn, 0)     # never wait for a reader
-            try:                                 # a busy log answers with a row, not an error
+            try:                                 # a reader's log answers with a row, not an error
                 self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            except sqlite3.OperationalError as error:
+                if not _busy(error):             # this Store's own open statement: "database table is locked"
+                    raise
             finally:
                 _set_busy_timeout(self._conn, self._busy)
 
