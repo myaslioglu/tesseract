@@ -197,13 +197,13 @@ class Engine:
             self._unjoin(subject)
         else:
             facts.append((subject, "startup_new" if change == "new" else "startup_changed", self._now))
+            # Each event stands for the item's whole state: nothing is carried over from an earlier one, so a
+            # warm-up that hands over only the item's newest event gives what one long-running engine has.
             text = _text(attrs.get("script")) or attrs.get("program")
-            readable = attrs.get("readable")
-            if readable is False:
-                pass                                       # unreadable now, still the item it was
-            elif isinstance(text, str) and text.startswith("/"):
+            if attrs.get("readable") is True and attrs.get("inline") is not True and isinstance(text, str) \
+                    and text.startswith("/"):
                 self._join(subject, join_key(text))
-            elif readable is True:
+            else:                                          # unreadable, inline or naming no absolute path
                 self._unjoin(subject)
             key = self._item_program.get(subject)
             if key is not None:
@@ -243,15 +243,17 @@ class Engine:
         else:
             facts.append((subject, "gate_file_changed", self._now))
             self._touch(keys, subject, "gatefile")
+        by_subject: dict[str, list[tuple[str, int]]] = {}
+        for target, fact, joined in facts:
+            by_subject.setdefault(target, []).append((fact, joined))
         verdicts: list[Verdict] = []
-        for target in dict.fromkeys(s for s, _, _ in facts):
+        for target in sorted(by_subject):
             window = self._live(target)
             # Between two events a score can only fall, so the level last reported, lowered to what is left,
             # is the level of what is left.
             reported = self._level(score(frozenset(window), self._rules))
-            for s, fact, joined in facts:
-                if s == target:
-                    window[fact] = max(window.get(fact, joined), joined)
+            for fact, joined in by_subject[target]:
+                window[fact] = max(window.get(fact, joined), joined)
             self._windows[target] = window
             current = frozenset(window)
             value = score(current, self._rules)
@@ -264,8 +266,11 @@ class Engine:
 
 def warmed(rules: Rules, seen: Mapping[str, int] | None, old_startup_events: Iterable[Event],
            window_events: Iterable[Event]) -> Engine:
-    """An engine that has applied the older startup events, then the last window's events, with their verdicts
-    dropped. The observer and replay both start from here, so replay equals live. No file is read."""
+    """An engine started at `at`, given what the record's `warmup(at, window)` gives: `seen`, the keys first seen
+    before `at - window`; `old_startup_events`, for each startup subject its newest event before `at - window`;
+    `window_events`, every event in `[at - window, at)` in stored order. It applies the two sequences in that order
+    and drops their verdicts. Fed the events from `at` on, it returns what one engine fed everything returns; the
+    observer and replay both start here, so replay equals live. No file is read."""
     engine = Engine(rules, seen)
     for events in (old_startup_events, window_events):
         for event in events:

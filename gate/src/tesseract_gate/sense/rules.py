@@ -26,7 +26,9 @@ OPTIONAL = frozenset({"window"})
 
 @dataclass(frozen=True)
 class Rules:
-    """`id` is the SHA-256 of the canonical JSON, so a verdict can name the rule set that made it."""
+    """`id` is the SHA-256 of the canonical JSON of the rules after the default window is filled in (sorted keys,
+    no spaces, UTF-8), so a verdict can name the rule set that made it and a file without `window` has the id of
+    the same file with the default written out."""
     id: str
     weights: Mapping[str, int]
     alert_at: int
@@ -94,9 +96,14 @@ def _packaged() -> bytes:
 
 
 def _as_path(value: object) -> Path:
-    if isinstance(value, str) or (isinstance(value, os.PathLike) and isinstance(os.fspath(value), str)):
-        return Path(value)
-    raise ValueError("a rules location must be a path")
+    """A non-empty text path. An empty one would name the working folder; anything else is a `ValueError`."""
+    try:
+        text = os.fspath(value)
+    except Exception:
+        raise ValueError("a rules location must be a path") from None
+    if not isinstance(text, str) or not text:
+        raise ValueError("a rules location must be a non-empty text path")
+    return Path(text)
 
 
 def load(folder: Path | None) -> Rules:

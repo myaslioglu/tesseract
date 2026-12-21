@@ -360,3 +360,31 @@ def test_load_path_refuses_a_folder_an_oversized_file_and_bad_content(tmp_path):
 def test_load_path_refuses_what_is_not_a_path(path):
     with pytest.raises(ValueError):
         rules.load_path(path)
+
+
+class _BadPath:
+    def __init__(self, result):
+        self.result = result
+
+    def __fspath__(self):
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+@pytest.mark.parametrize("bad", [_BadPath(5), _BadPath(b"/tmp"), _BadPath(RuntimeError("no")), _BadPath(None)])
+def test_a_misbehaving_path_object_is_a_value_error(bad):
+    with pytest.raises(ValueError):
+        rules.load(bad)
+    with pytest.raises(ValueError):
+        rules.load_path(bad)
+
+
+def test_an_empty_path_never_reads_the_working_folder(tmp_path, monkeypatch):
+    obj = default_obj()
+    obj["alert_at"] = 80
+    (tmp_path / "rules.json").write_bytes(encode(obj))
+    monkeypatch.chdir(tmp_path)
+    for loader in (rules.load, rules.load_path):
+        with pytest.raises(ValueError):
+            loader("")

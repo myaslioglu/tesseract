@@ -459,6 +459,15 @@ def test_something_that_is_not_an_event_gives_nothing():
         assert eng.apply(thing) == Applied((), ())
 
 
+def test_only_usable_events_move_the_clock():
+    eng = Engine(R)
+    eng.apply(Event(T0, "gate_file", "gatefile:config.toml", {"change": "changed"}))
+    eng.apply(Event(T0 + 10 * 365 * DAY, "gap", "organ:observer", {}))                  # unused, stamped far ahead
+    eng.apply(Event(T0 + 10 * 365 * DAY, "exec_end", PROG, {}))
+    eng.apply(start("", ts=T0 + 10 * 365 * DAY))                                        # unusable subject
+    assert eng.apply(Event(T0 + 60, "gate_file", "gatefile:config.toml", {"change": "changed"})).verdicts == ()
+
+
 def test_the_engine_never_reads_the_system_clock(monkeypatch):
     def no(*args):
         raise AssertionError("the engine read the system clock")
@@ -492,6 +501,12 @@ def test_the_engine_forgets_what_left_the_window():
     assert eng._applied == {PROG, f"dest:{PROG}:203.0.113.9:443"}
 
 
+def test_known_keys_are_still_returned():
+    dest = f"dest:{PROG}:203.0.113.9:443"
+    eng = Engine(R, seen={PROG: 1, SCRIPT: 1, dest: 1})
+    a = eng.apply(start(script=SCRIPT, script_location="applications"))
+    b = eng.apply(conn())
+    assert a.keys == ((PROG, "program"), (SCRIPT, "script")) and b.keys == ((PROG, "program"), (dest, "dest"))
 
 
 def test_a_known_key_is_not_stored_a_second_time():
@@ -693,11 +708,40 @@ def test_only_a_true_self_exempts(value):
 
 # --- an item that cannot be read -------------------------------------------------------------------------------------
 
-def test_an_unreadable_item_keeps_its_earlier_program():
+OTHER = "/Applications/Other.app/Contents/MacOS/other"
+
+
+def joins_after(*attrs_list):
+    """Apply `item("new")` for EXE, then one `changed` event per attrs; which of EXE and OTHER then joins."""
     eng = Engine(only("started_by_startup"))
     eng.apply(item("new"))
-    eng.apply(item("changed", program=None, readable=False, ts=T0 + 1))
-    assert subjects(eng.apply(start(path=EXE, launchd_child=True, ts=T0 + 2))) == [PROG]
+    for n, attrs in enumerate(attrs_list):
+        eng.apply(Event(T0 + 1 + n, "startup_item", ITEM, dict({"change": "changed"}, **attrs)))
+    return [path for n, path in enumerate((EXE, OTHER))
+            if eng.apply(start(f"program:code:{n:02x}", path=path, launchd_child=True, ts=T0 + 100 + n)).verdicts]
+
+
+@pytest.mark.parametrize("readable", [False, "absent", None, 1, "yes"])
+def test_an_item_not_known_to_be_readable_removes_the_entry(readable):
+    for program in (None, OTHER):                     # even when it names a path, an unreadable event sets nothing
+        attrs = {"program": program}
+        if readable != "absent":
+            attrs["readable"] = readable
+        assert joins_after(attrs) == [], (readable, program)
+
+
+def test_an_inline_item_removes_the_entry():
+    assert joins_after({"readable": True, "program": OTHER, "inline": True}) == []
+    for inline in (False, None, 1, "absent"):
+        attrs = {"readable": True, "program": OTHER}
+        if inline != "absent":
+            attrs["inline"] = inline
+        assert joins_after(attrs) == [OTHER], inline
+
+
+def test_each_item_event_stands_alone():
+    assert joins_after({"readable": False, "program": None}, {"readable": True, "program": OTHER}) == [OTHER]
+    assert joins_after({"readable": True, "program": OTHER}, {"readable": False}) == []
 
 
 def test_an_unreadable_item_still_counts_as_changed():
@@ -740,12 +784,69 @@ def test_warmed_drops_the_warm_up_verdicts_and_keeps_the_evidence():
 
 
 def test_warmed_applies_old_startup_events_before_the_window():
-    old = [item("new", ts=T0 - 10 * DAY), item("changed", program="/Applications/Other.app/Contents/MacOS/other",
-                                                ts=T0 - 9 * DAY)]
+    old = [item("changed", program=OTHER, ts=T0 - 9 * DAY)]
     eng = evidence.warmed(only("started_by_startup"), None, old, [])
     assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
-    assert subjects(eng.apply(start("program:code:bb", path="/Applications/Other.app/Contents/MacOS/other",
-                                    launchd_child=True))) == ["program:code:bb"]
+    assert subjects(eng.apply(start("program:code:bb", path=OTHER, launchd_child=True))) == ["program:code:bb"]
+    # Old first, then the window: the window's change of the item is its state now.
+    eng = evidence.warmed(only("started_by_startup"), {ITEM: T0 - 10 * DAY}, [item("new", ts=T0 - 10 * DAY)],
+                          [item("changed", program=OTHER, ts=T0 - 100)])
+    assert eng.apply(start(path=EXE, launchd_child=True)).verdicts == ()
+    assert subjects(eng.apply(start("program:code:bb", path=OTHER, launchd_child=True, ts=T0 + 1))) == [
+        "program:code:bb"]
+
+
+def test_a_warm_up_from_each_items_newest_event_equals_one_engine():
+    for unreadable_at in (T0 + 2 * DAY, T0 + 5 * DAY - 3600):            # before the window, and inside it
+        stream = [item("new", ts=T0), item("changed", program=None, readable=False, ts=unreadable_at)]
+        live = start(path=EXE, launchd_child=True, ts=T0 + 5 * DAY + 60)
+        one = Engine(only("started_by_startup"))
+        for ev in stream:
+            one.apply(ev)
+        at, cut = T0 + 5 * DAY, T0 + 5 * DAY - WINDOW
+        old = [ev for ev in stream if ev.ts < cut][-1:]
+        warm = evidence.warmed(only("started_by_startup"), {ITEM: T0}, old, [ev for ev in stream if cut <= ev.ts < at])
+        assert warm.apply(live) == one.apply(live) == Applied((), ((PROG, "program"),))
+
+
+def test_every_launchd_start_is_remembered_not_only_the_first():
+    eng = Engine(only("started_by_startup"))
+    eng.apply(start(path=EXE, launchd_child=True))
+    eng.apply(start(path=EXE, launchd_child=True, ts=T0 + WINDOW - 1000))
+    assert subjects(eng.apply(item("new", ts=T0 + WINDOW + 10))) == [PROG]               # the second start joins
+    rule_set = make_rules(started_by_startup=30, new_destination=30)
+    eng = Engine(rule_set)
+    eng.apply(start(path=EXE, launchd_child=True))
+    eng.apply(start(path=EXE, launchd_child=True, ts=T0 + 50_000))
+    eng.apply(item("new", ts=T0 + 60_000))
+    assert subjects(eng.apply(conn(ts=T0 + 100_000))) == [PROG]                          # dated from the second start
+
+
+def test_a_late_join_never_makes_a_newer_fact_older():
+    rule_set = make_rules(started_by_startup=30, new_destination=30)
+    second = "startup:/Users/someone/Library/LaunchAgents/local.second.plist"
+    eng = Engine(rule_set)
+    eng.apply(start(path=EXE, launchd_child=True))                                        # remembered under EXE
+    eng.apply(item("new", program=OTHER, subject=second, ts=T0 + 1000))
+    eng.apply(start(path=OTHER, launchd_child=True, ts=T0 + 2000))                        # joined at once: T0 + 2000
+    eng.apply(item("new", ts=T0 + 3000))                                                  # the older start joins late
+    assert subjects(eng.apply(conn(ts=T0 + WINDOW + 500))) == [PROG]                      # still dated T0 + 2000
+
+
+def test_verdicts_of_one_event_come_sorted_by_subject():
+    eng = Engine(only("started_by_startup"))
+    for subject in ("program:code:cc", "program:code:aa", "program:code:bb"):
+        eng.apply(start(subject, path=EXE, launchd_child=True))
+    assert subjects(eng.apply(item("new", ts=T0 + 1))) == ["program:code:aa", "program:code:bb", "program:code:cc"]
+
+
+def test_one_item_event_costs_no_square_of_the_remembered_starts():
+    eng = Engine(only("started_by_startup"))
+    for n in range(20_000):
+        eng.apply(start(f"program:exec:{n}.1.1", cls="unsigned", path=EXE, launchd_child=True, ts=T0 + n))
+    began = time.perf_counter()
+    a = eng.apply(item("new", ts=T0 + 20_000))
+    assert len(a.verdicts) == 20_000 and time.perf_counter() - began < 2.0
 
 
 # --- the property: the engine equals a naive reference ---------------------------------------------------------------
@@ -794,7 +895,7 @@ class Reference:
         a = ev.attrs
         head = _fits(ev.subject, FIT.get(ev.kind, ()))
         if head is None:
-            return [], ()
+            return (), ()
         self.clock = 0 if self.last is None else self.clock + max(0, ev.ts - self.last)
         self.last = ev.ts
         for s in list(self.reported):
@@ -853,11 +954,10 @@ class Reference:
             else:
                 facts.append((subject, "startup_new" if a.get("change") == "new" else "startup_changed", now))
                 text = a.get("script") if isinstance(a.get("script"), str) and a.get("script") else a.get("program")
-                if a.get("readable") is False:
-                    pass
-                elif isinstance(text, str) and text.startswith("/"):
+                if a.get("readable") is True and a.get("inline") is not True and isinstance(text, str) \
+                        and text.startswith("/"):
                     self.items[subject] = join_key(text)
-                elif a.get("readable") is True:
+                else:
                     self.items.pop(subject, None)
                 if subject in self.items:
                     for key, target, t in self.starts:
@@ -880,7 +980,7 @@ class Reference:
                 out.append(Verdict(ev.ts, target, score(live, self.r), ("would_alert", "would_act")[lvl - 1],
                                    tuple(sorted(live))))
                 self.reported[target] = lvl
-        return sorted(out, key=repr), tuple(keys)
+        return tuple(sorted(out, key=lambda v: v.subject)), tuple(keys)
 
 
 PROGS = ["program:code:aa", "program:code:bb", "program:team:T1:com.example.app", PY, "program:exec:1.2.3"]
@@ -915,7 +1015,8 @@ def fitting_event(draw, ts):
     elif kind == "startup_item":
         subject = draw(st.sampled_from(ITEMS))
         pick = {"change": maybe(["new", "changed", "removed", None]), "program": maybe(PATHS + ["relative"]),
-                "script": maybe([None, None, SCRIPT_PATH, "relative.py"]), "readable": maybe([True, True, False, None])}
+                "script": maybe([None, None, SCRIPT_PATH, "relative.py"]), "readable": maybe([True, True, False, None]),
+                "inline": maybe([False, False, True])}
     elif kind == "signin":
         subject = draw(st.sampled_from(["signin:someone@192.0.2.7", "signin:someone@local"]))
     elif kind == "gate_file":
@@ -950,24 +1051,32 @@ def test_engine_equals_a_naive_reference(stream, rule_set, seen):
     for ev in stream:
         applied = eng.apply(ev)
         expected_verdicts, expected_keys = ref.apply(ev)
-        assert sorted(applied.verdicts, key=repr) == expected_verdicts, ev
+        assert applied.verdicts == expected_verdicts, ev
         assert applied.keys == expected_keys, ev
 
 
 @settings(max_examples=200, deadline=None)
 @given(streams(backward=False, max_size=60), st.sampled_from(RULE_SETS), st.data())
 def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
-    """Warmed with the last window (and the older startup events and keys), then fed the rest: the same verdicts."""
-    if not stream:
+    """A start at `at`, fed what the record's `warmup(at, window)` gives: the keys first seen before `at - window`,
+    for each startup subject its newest event before `at - window`, and every event in `[at - window, at)`.
+    Then fed the rest, it returns exactly what one engine fed everything returns."""
+    starts = [k for k in range(len(stream)) if k == 0 or stream[k - 1].ts < stream[k].ts]
+    if not starts:
         return
-    k = data.draw(st.integers(0, len(stream) - 1))
-    cut = stream[k].ts - rule_set.window
+    k = data.draw(st.sampled_from(starts))
+    at = stream[k].ts
+    cut = at - rule_set.window
     one = Engine(rule_set)
     applied = [one.apply(ev) for ev in stream]
-    old = [i for i in range(k) if stream[i].ts <= cut]
+    old = [i for i in range(k) if stream[i].ts < cut]
     seen = {key: stream[i].ts for i in old for key, _ in applied[i].keys}
-    warm = evidence.warmed(rule_set, seen, [stream[i] for i in old if stream[i].kind == "startup_item"],
-                           [stream[i] for i in range(k) if stream[i].ts > cut])
+    newest = {}
+    for i in old:
+        if stream[i].kind == "startup_item":
+            newest[stream[i].subject] = i
+    warm = evidence.warmed(rule_set, seen, [stream[i] for i in sorted(newest.values())],
+                           [stream[i] for i in range(k) if cut <= stream[i].ts < at])
     for ev, expected in zip(stream[k:], applied[k:]):
         assert warm.apply(ev) == expected, ev
 
@@ -986,11 +1095,3 @@ def test_engine_never_raises_on_odd_attributes(evs):
     for ev in evs:
         for v in eng.apply(ev).verdicts:
             assert v.score == score(frozenset(v.facts), R) >= R.alert_at
-
-
-def test_known_keys_are_still_returned():
-    dest = f"dest:{PROG}:203.0.113.9:443"
-    eng = Engine(R, seen={PROG: 1, SCRIPT: 1, dest: 1})
-    a = eng.apply(start(script=SCRIPT, script_location="applications"))
-    b = eng.apply(conn())
-    assert a.keys == ((PROG, "program"), (SCRIPT, "script")) and b.keys == ((PROG, "program"), (dest, "dest"))
