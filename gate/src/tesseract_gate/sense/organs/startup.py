@@ -4,26 +4,35 @@ A plist in those folders is written by other programs, some of them hostile: it 
 point anywhere. launchd still loads a plist that is a link, so an item that cannot be read is reported, never skipped.
 Names come only from `Guard.listdir`, bytes only from `Guard.read` (under `item_roots`), and a program's real path
 only from `Guard.resolve`. The organ makes no file-system call of its own.
+
+`plistlib` and the loader's own reader do not read every file alike, and the loader's reader is not safe to call (a
+42-byte binary file that contains itself makes it run without end). So the organ understands only a strict subset on
+which both read the same (`_xml`, `_binary`), and calls everything else "not understood", with the bytes' digest.
 """
 
 from __future__ import annotations
 
 import hashlib
 import plistlib
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.model import Event
-from tesseract_gate.sense.organs.executions import interpreter_family, script_argument
+from tesseract_gate.sense.organs.executions import SCRIPT_EXTS, interpreter_family, script_argument
 
 ORGAN = "organ:startup"
-SUFFIX = ".plist"                       # compared with the name through safety.norm: launchd ignores letter case
+SUFFIX = ".plist"       # compared through safety.norm: Apple's last published launchctl matched it without case
 NOT_A_PLIST = "not_a_plist"
-_BOM = b"\xef\xbb\xbf"
-_BLANK = b" \t\r\n"
-_END = b"</plist>"
+_END = "</plist>"
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")       # control characters and surrogates
+# before <plist: an optional byte-order mark, blank space, the declaration, one DOCTYPE without < > [ inside
+_PROLOG = re.compile(r"(?P<lead>\ufeff?[ \t\n]*)(?P<decl><\?xml[ \t\n][^<>]*\?>)?[ \t\n]*"
+                     r"(?:<!DOCTYPE[ \t\n][^<>\[]*>)?[ \t\n]*(?=<plist[ \t\n>])")
+_ENCODING = re.compile(r"""encoding[ \t\n]*=[ \t\n]*(["'])([^"'<>]*)\1""")
+_ENTITY = re.compile(r"&(?!(?:amp|lt|gt|quot|apos);)")
 
 
 def FOLDERS(home_dir: Path) -> list[tuple[Path, str]]:     # noqa: N802 - the plan's name, patched by the tests
@@ -45,7 +54,9 @@ class Item:
     """One startup item. When it could not be read, `fingerprint` is `unreadable:<why>` and the names are None.
 
     Bytes that were read but not understood are `unreadable:not_a_plist:<sha256>`, so a change behind them is seen.
-    `program_location` is `unknown` unless the program is an absolute path the guard could follow.
+    A readable item's fingerprint is `<sha256 of the bytes>:<16 hex of what it starts>`, so a re-pointed link is seen.
+    `program_location` is `unknown` unless the guard found the program's file. `inline` is true for an interpreter
+    without a stored script: such an item has no text to join with.
     """
     path: str
     scope: str
@@ -55,6 +66,7 @@ class Item:
     program: str | None
     script: str | None
     program_location: str = "unknown"
+    inline: bool = False
 
 
 def why_of(fingerprint: str) -> str | None:
@@ -86,58 +98,105 @@ def _unreadable(path: str, scope: str, why: str) -> Item:
     return Item(path, scope, f"unreadable:{why}", False, None, None, None)
 
 
-def _loads(data: bytes) -> object:
-    """plistlib, plus what the system's reader also takes in an XML plist: a byte-order mark or blank space before
-    the document, and bytes after the closing tag. Anything else that plistlib refuses stays not understood."""
+class _Unique(dict):
+    """A plist dictionary that refuses a duplicate key: two readers may keep different copies of it."""
+
+    def __setitem__(self, key: object, value: object) -> None:
+        if key in self:
+            raise ValueError("duplicate key")
+        super().__setitem__(key, value)
+
+
+def _xml(data: bytes) -> object:
+    """An XML plist inside the subset, or None. What follows the first `</plist>` is ignored."""
     try:
-        return plistlib.loads(data)
-    except Exception:                        # plistlib raises many kinds, and deep nesting raises RecursionError
-        pass
-    body = data.removeprefix(_BOM).lstrip(_BLANK)
-    if not body.startswith((b"<?xml", b"<plist", b"<!DOCTYPE")):
-        raise ValueError(NOT_A_PLIST)
-    end = body.find(_END)
-    if end >= 0:
-        body = body[:end + len(_END)]
-    return plistlib.loads(body)
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if "\0" in text or "\r" in text:
+        return None
+    prolog = _PROLOG.match(text)
+    if prolog is None:
+        return None
+    declaration = prolog["decl"]
+    if declaration is not None and "encoding" in declaration:
+        named = _ENCODING.search(declaration)
+        if named is None or named[2].lower() != "utf-8":
+            return None
+    end = text.find(_END, prolog.end())
+    if end < 0:
+        return None
+    document = text[prolog.end():end + len(_END)]
+    if "<!" in document or "<?" in document or _ENTITY.search(document):
+        return None
+    body = text[prolog.end("lead"):end + len(_END)].encode("utf-8")
+    return plistlib.loads(body, fmt=plistlib.FMT_XML, dict_type=_Unique)
+
+
+def _binary(data: bytes) -> object:
+    """A binary plist inside the subset, or None: the top level's keys are text without a control character."""
+    top = plistlib.loads(data, fmt=plistlib.FMT_BINARY, dict_type=_Unique)
+    if isinstance(top, dict) and not all(isinstance(key, str) and not _CONTROL.search(key) for key in top):
+        return None
+    return top
+
+
+def _clean(value: object) -> bool:
+    return isinstance(value, str) and not _CONTROL.search(value)
 
 
 def _parse(data: bytes) -> tuple[str | None, str | None, list[str] | None] | None:
-    """(Label, Program, ProgramArguments), or None when the bytes are not a plist dictionary of the right types."""
+    """(Label, Program, ProgramArguments) when the bytes are inside the subset, else None. One parse; never raises."""
     try:
-        top = _loads(data)
-    except Exception:
+        top = _binary(data) if data.startswith(b"bplist00") else _xml(data)
+    except Exception:                        # plistlib raises many kinds, and deep nesting raises RecursionError
         return None
     if not isinstance(top, dict):
         return None
     label, program, arguments = top.get("Label"), top.get("Program"), top.get("ProgramArguments")
-    if label is not None and not isinstance(label, str):
+    if label is not None and not _clean(label):
         return None
-    if program is not None and not isinstance(program, str):
+    if program is not None and not _clean(program):
         return None
-    if arguments is not None and not (isinstance(arguments, list) and all(isinstance(a, str) for a in arguments)):
+    if arguments is not None and not (isinstance(arguments, list) and all(_clean(a) for a in arguments)):
         return None
     return label, program, arguments
 
 
 def _stored_program(program: str, guard: safety.Guard) -> tuple[str, str]:
-    """(text, location). An absolute path with links followed where the guard allows, with its location; else its
-    hint, or other text as it is, with the location `unknown`: a claim the guard did not follow is not trusted."""
+    """(text, location). An absolute path with links followed where the guard allows; its location only when the
+    guard found the file. Else its hint, or other text as it is, with the location `unknown`."""
     if not program.startswith("/"):
         return _text(program), "unknown"
     try:
-        real = _text(str(guard.resolve(Path(program))))
+        real = _text(str(guard.resolve(Path(program), must_exist=True)))
+        return real, guard.location_class(real)
+    except safety.Refused as refused:
+        if refused.reason != "missing":
+            return _text(safety.canonical_hint(program)), "unknown"
+    try:
+        return _text(str(guard.resolve(Path(program)))), "unknown"
     except safety.Refused:
         return _text(safety.canonical_hint(program)), "unknown"
-    return real, guard.location_class(real)
 
 
-def _script(found: str | None) -> str | None:
-    """Only an absolute path of at most MAX_PATH bytes: inline code or a token never reaches the event."""
-    if found is None or not found.startswith("/") or "\0" in found:
+def _script(found: str | None, guard: safety.Guard) -> str | None:
+    """A claimed script as the executions organ stores it: resolved when its file is there, its hint when it lies in
+    a guarded folder and has a script extension, else None. Inline code or a token never reaches the event."""
+    if found is None or not found.startswith("/") or "\0" in found \
+            or len(found.encode("utf-8", "surrogatepass")) > safety.MAX_PATH:
         return None
-    text = _text(found)
-    return text if len(text.encode("utf-8")) <= safety.MAX_PATH else None
+    try:
+        return _text(str(guard.resolve(Path(found), must_exist=True)))
+    except safety.Refused as refused:
+        if refused.reason == "guarded" and found.rsplit("/", 1)[-1].lower().endswith(SCRIPT_EXTS):
+            return _text(safety.canonical_hint(found))
+    return None
+
+
+def _fingerprint(digest: str, program: str | None, script: str | None, location: str) -> str:
+    starts = "\0".join([program or "", script or "", location]).encode("utf-8")
+    return f"{digest}:{hashlib.sha256(starts).hexdigest()[:16]}"
 
 
 def read_item(path: Path, scope: str, guard: safety.Guard) -> Item:
@@ -157,13 +216,15 @@ def read_item(path: Path, scope: str, guard: safety.Guard) -> Item:
         return _unreadable(text, scope, f"{NOT_A_PLIST}:{digest}")
     label, program, arguments = parsed
     raw = program if program is not None else (arguments[0] if arguments else None)
-    stored, location, script = None, "unknown", None
+    stored, location, script, inline = None, "unknown", None, False
     if raw is not None:
         stored, location = _stored_program(raw, guard)
         family = interpreter_family(raw.rsplit("/", 1)[-1]) or interpreter_family(stored.rsplit("/", 1)[-1])
         if family is not None:
-            script = _script(script_argument(family, arguments or []))
-    return Item(text, scope, digest, True, _text(label) if label is not None else None, stored, script, location)
+            script = _script(script_argument(family, arguments or []), guard)
+            inline = script is None
+    return Item(text, scope, _fingerprint(digest, stored, script, location), True,
+                _text(label) if label is not None else None, stored, script, location, inline)
 
 
 class StartupOrgan:
@@ -215,7 +276,7 @@ class StartupOrgan:
         return Event(now, "startup_item", f"startup:{item.path}", {
             "change": change, "scope": item.scope, "readable": item.readable, "why": why_of(item.fingerprint),
             "label": item.label, "program": item.program, "program_location": item.program_location,
-            "script": item.script})
+            "script": item.script, "inline": item.inline})
 
     @staticmethod
     def _failure(now: int, scope: str, why: str) -> Event:
