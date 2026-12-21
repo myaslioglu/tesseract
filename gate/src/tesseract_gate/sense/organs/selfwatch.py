@@ -4,7 +4,11 @@ Each watched file's value is the SHA-256 of its bytes, or `unreadable:<why>`. Ev
 with the guard's `exact=True` under the gate home, so a link is never followed: a planted link cannot lead the
 organ into the cell's own record (`<home>/sense/`, never looked into) or anywhere else. The installed package is one
 entry, `package`, whose digest is built the way `release` builds it, but through the guard and within bounds; an
-upgrade is one change.
+upgrade is one change. A file of the package that cannot be read (a link, a second name, a FIFO, too large) goes into
+the digest as `unreadable:<why>`, and the value is then `unreadable:<why>:<digest>`, with `<why>` the reason of the
+first such file in sorted order of the names: the owner sees that the package cannot be read in full, and the other
+files stay watched. A fully readable package's value is the plain digest. When the package as a whole cannot be
+walked the value is `unreadable:guarded`, `unreadable:too_large`, `unreadable:<reason>` or `unreadable:io`.
 """
 
 from __future__ import annotations
@@ -126,7 +130,12 @@ class SelfOrgan:
                 return "unreadable:guarded"
             files: dict[str, str] = {}
             _walk_package(self._guard, self._package_root, (), files, [0])
-            return code_digest(files)
+            digest = code_digest(files)
+            unreadable = sorted(name for name, value in files.items() if value.startswith("unreadable:"))
+            if not unreadable:
+                return digest
+            why = files[unreadable[0]].split(":", 1)[1]
+            return f"unreadable:{why}:{digest}"
         except _TooLarge:
             return "unreadable:too_large"
         except safety.Refused as refused:

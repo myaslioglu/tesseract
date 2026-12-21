@@ -4,6 +4,7 @@ import builtins
 import hashlib
 import io
 import os
+import re
 import signal
 import types
 from contextlib import contextmanager
@@ -350,7 +351,7 @@ def test_a_second_name_in_the_package_is_a_part_not_a_skip(gate_home, monkeypatc
     monkeypatch.undo()
     assert seen and _opens_of(seen, record) == []
     value = organ.snapshot()["package"]
-    assert value == _package_with(gate_home, None, {"tesseract_gate/linked.py": "unreadable:link"})
+    assert value == "unreadable:link:" + _package_with(gate_home, None, {"tesseract_gate/linked.py": "unreadable:link"})
     assert value not in (readable, _expected_package(gate_home.package))      # neither skipped nor read
     assert _changes(events) == [("gatefile:package", "changed")]
 
@@ -539,7 +540,7 @@ def test_a_link_in_the_package_is_not_followed(gate_home, monkeypatch):
     organ.poll(100)
     monkeypatch.undo()
     assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
-    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+    assert organ.snapshot()["package"] == "unreadable:link:" + _package_with(gate_home, None, {
         "tesseract_gate/notes.txt": "unreadable:link", "tesseract_gate/outside": "unreadable:link"})
 
 
@@ -550,7 +551,8 @@ def test_odd_package_files_are_parts_of_the_value(gate_home):
     organ = _organ(gate_home)
     with _bounded():
         organ.poll(100)
-    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+    # big.bin sorts before pipe, so its reason leads
+    assert organ.snapshot()["package"] == "unreadable:too_large:" + _package_with(gate_home, None, {
         "tesseract_gate/pipe": "unreadable:not_regular", "tesseract_gate/big.bin": "unreadable:too_large"})
     (gate_home.package / "pipe").unlink()
     (gate_home.package / "pipe").write_text("now a file")
@@ -625,7 +627,7 @@ def test_a_fifo_at_the_deepest_level_is_a_part(gate_home):
     organ = _organ(gate_home)
     with _bounded():
         organ.poll(100)
-    assert organ.snapshot()["package"] == _package_with(gate_home, None, {
+    assert organ.snapshot()["package"] == "unreadable:not_regular:" + _package_with(gate_home, None, {
         f"tesseract_gate/{rel}/pipe": "unreadable:not_regular"})
 
 
@@ -652,7 +654,7 @@ def test_a_package_folder_swapped_for_a_link_during_the_walk_is_not_listed(gate_
     organ.poll(100)
     monkeypatch.undo()
     assert sense.is_symlink() and seen and at_call == []
-    assert organ.snapshot()["package"] == release.code_digest({
+    assert organ.snapshot()["package"] == "unreadable:link:" + release.code_digest({
         "tesseract_gate/__init__.py": _sha(b"__version__ = '1'\n"), "tesseract_gate/sense": "unreadable:link"})
 
 
@@ -685,3 +687,50 @@ def test_nothing_leaves_poll_while_the_package_is_read(gate_home, monkeypatch, e
     assert organ.poll(100) == []
     assert organ.snapshot()["package"] == "unreadable:io"
     assert organ.snapshot()["keys/sign.key"] == _sha(b"k1")
+
+
+# --- a package that cannot be read in full: `unreadable:<why>:<digest>` ----------------------------------------
+
+_PREFIXED = re.compile(r"unreadable:([a-z_]+):([0-9a-f]{64})")
+
+
+def test_one_second_name_is_plain_and_readable_files_stay_watched(gate_home):
+    os.link(gate_home.package / "__init__.py", gate_home.package / "twin.py")
+    organ = _organ(gate_home)
+    organ.poll(100)
+    first = organ.snapshot()["package"]
+    found = _PREFIXED.fullmatch(first)
+    assert found and found.group(1) == "link"
+    (gate_home.package / "sense" / "model.py").write_text("x = 3\n")
+    events = organ.poll(200)
+    second = organ.snapshot()["package"]
+    assert _PREFIXED.fullmatch(second) and second.startswith("unreadable:link:") and second != first
+    assert _changes(events) == [("gatefile:package", "changed")]
+
+
+def test_every_file_with_a_second_name_is_plain(gate_home, tmp_path):
+    cache = tmp_path / "installer-cache"
+    cache.mkdir()
+    for path in [p for p in gate_home.package.rglob("*") if p.is_file()]:
+        os.link(path, cache / f"{len(list(cache.iterdir()))}")
+    organ = _organ(gate_home)
+    organ.poll(100)
+    found = _PREFIXED.fullmatch(organ.snapshot()["package"])
+    assert found and found.group(1) == "link"
+
+
+def test_the_reason_is_that_of_the_first_name_in_sorted_order(gate_home):
+    os.mkfifo(gate_home.package / "a_pipe")                       # sorts first: not_regular
+    (gate_home.package / "z_link").symlink_to(gate_home.package / "__init__.py")
+    organ = _organ(gate_home)
+    with _bounded():
+        organ.poll(100)
+    assert organ.snapshot()["package"] == "unreadable:not_regular:" + _package_with(gate_home, None, {
+        "tesseract_gate/a_pipe": "unreadable:not_regular", "tesseract_gate/z_link": "unreadable:link"})
+
+
+def test_a_fully_readable_package_has_no_prefix(gate_home):
+    organ = _organ(gate_home)
+    organ.poll(100)
+    value = organ.snapshot()["package"]
+    assert re.fullmatch(r"[0-9a-f]{64}", value) and value == _expected_package(gate_home.package)
