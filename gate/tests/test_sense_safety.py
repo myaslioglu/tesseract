@@ -1280,3 +1280,143 @@ def test_cell_folder_repair_never_follows_a_link_swapped_in(tmp_path, monkeypatc
         os.chmod(outside, 0o700)
         if (home.root / "sense.old").exists():
             os.chmod(home.root / "sense.old", 0o700)
+
+
+# --- round 4: the exact walk is pinned --------------------------------------------------------------------------------
+
+def _guarded_tree(tmp_path):
+    home, root = _home(tmp_path)
+    (home / "Downloads" / "deeper").mkdir()
+    (home / "Downloads" / "deeper" / "f.plist").write_bytes(SECRET)
+    (home / "Library" / "Mail").mkdir()
+    (home / "Library" / "Mail" / "m").write_bytes(SECRET)
+    return home, root
+
+
+@pytest.mark.parametrize("rel,root_rel", [
+    ("home/Downloads/secret.plist", "home"),                 # the guarded folder one name below the root
+    ("home/Downloads/deeper/f.plist", "home"),               # the file deeper inside it
+    ("home/Library/Mail/m", "home"),                         # the guarded folder two names below the root
+    ("home/Downloads/secret.plist", "."),                    # the root two names above the guarded folder
+])
+def test_exact_refuses_a_guarded_path_at_every_depth_and_touches_nothing(rel, root_rel, tmp_path, monkeypatch):
+    home, root = _guarded_tree(tmp_path)
+    ids = sense_touch.guarded_ids([home / "Downloads", home / "Library" / "Mail"])
+    guard = safety.Guard(home)
+    path = tmp_path / rel
+    top = tmp_path / root_rel
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    _refused("guarded", guard.read, path, [top], exact=True)
+    _refused("guarded", guard.listdir, path.parent, [top], exact=True)
+    monkeypatch.undo()
+    assert at_call == [] and sense_touch.touches(seen, ids) == []
+    assert any(name == "lstat" for name, _ in seen)          # the walk to the root was recorded
+
+
+@needs_nofollow
+@pytest.mark.parametrize("op", ["read", "listdir"])
+def test_exact_walk_cannot_be_redirected_by_a_swap(op, tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    (root / "sub" / "deep").mkdir(parents=True)
+    (root / "sub" / "deep" / "b.plist").write_bytes(b"ordinary")
+    (home / "Downloads" / "deep").mkdir()
+    (home / "Downloads" / "deep" / "b.plist").write_bytes(SECRET)
+    ids = sense_touch.guarded_ids([home / "Downloads"])
+    guard = safety.Guard(home)
+    target = root / "sub" / "deep" / "b.plist" if op == "read" else root / "sub" / "deep"
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    inner = os.lstat
+    swapped = []
+
+    def swapping_lstat(path, *args, **kwargs):
+        if _plain(os.fsdecode(path)) == str(root / "sub" / "deep") and not swapped:
+            swapped.append(True)                                 # `sub` becomes a link just before the walk asks below it
+            os.rename(root / "sub", root / "sub.old")
+            os.symlink(home / "Downloads", root / "sub")
+        return inner(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", swapping_lstat)
+    with pytest.raises(safety.Refused) as e:
+        getattr(guard, op)(target, [root], exact=True)
+    monkeypatch.undo()
+    assert swapped and e.value.reason == "link"
+    assert at_call == [], at_call
+
+
+@needs_nofollow
+def test_exact_listdir_refuses_a_link_swapped_in_after_the_walk(tmp_path, monkeypatch):
+    home, root = _exact_tree(tmp_path)
+    (root / "sub2").mkdir()
+    guard = safety.Guard(home)
+    real_open = os.open
+
+    def swapping_open(path, flags, *args, **kwargs):
+        if os.fsdecode(path) == str(root / "sub"):
+            (root / "sub").rename(root / "sub.old")
+            (root / "sub").symlink_to("sub2")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapping_open)
+    _refused("link", guard.listdir, root / "sub", [root], exact=True)
+
+
+def test_exact_matches_the_root_by_whole_names(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    sibling = root.parent / (root.name + "X")
+    sibling.mkdir()
+    (sibling / "a.plist").write_bytes(b"sibling")
+    (root / "subX").mkdir()
+    (root / "subX" / "c.plist").write_bytes(b"C")
+    guard = safety.Guard(home)
+    _refused("outside_roots", guard.read, sibling / "a.plist", [root], exact=True)
+    _refused("outside_roots", guard.listdir, sibling, [root], exact=True)
+    _refused("outside_roots", guard.read, root / "subX" / "c.plist", [root / "sub"], exact=True)
+    assert guard.read(root / "subX" / "c.plist", [root / "subX"], exact=True) == b"C"
+
+
+def test_the_recorder_keeps_a_refused_call_that_passed_a_link_into_the_folder(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    downloads = home / "Downloads"
+    (downloads / "alink").symlink_to("secret.plist")
+    (downloads / "loop").symlink_to("loop")
+    (root / "into_dir").symlink_to(downloads)
+    ids = sense_touch.guarded_ids([downloads])
+    for call, name in ((lambda: os.open(root / "into_dir" / "alink", os.O_RDONLY | os.O_NOFOLLOW), "open"),
+                       (lambda: os.stat(root / "into_dir" / "loop"), "stat")):
+        seen: list = []
+        at_call = sense_touch.record(monkeypatch, seen, ids)
+        with pytest.raises(OSError) as e:
+            call()
+        monkeypatch.undo()
+        assert e.value.errno == errno.ELOOP
+        assert [n for n, _ in at_call] == [name], (name, at_call)
+
+
+def test_exact_refuses_a_file_with_a_second_name_before_opening_it(tmp_path, monkeypatch):
+    home, root = _exact_tree(tmp_path)
+    os.link(root / "a.plist", home / "src" / "second")              # a hard link: the same file under another name
+    guard = safety.Guard(home)
+    seen: list = []
+    sense_touch.record(monkeypatch, seen)
+    _refused("link", guard.read, root / "a.plist", [root], exact=True)
+    monkeypatch.undo()
+    assert not any(name in ("open", "builtins.open", "io.open") for name, _ in seen), seen
+    assert guard.read(root / "a.plist", [root]) == b"A"            # the default is unchanged
+    assert guard.listdir(root / "sub", [root], exact=True) == ["b.plist"]
+    assert guard.listdir(root, [root], exact=True) == ["a.plist", "dl", "l.plist", "sub"]
+
+
+def test_exact_refuses_a_second_name_made_just_before_the_open(tmp_path, monkeypatch):
+    home, root = _exact_tree(tmp_path)
+    guard = safety.Guard(home)
+    real_open = os.open
+
+    def linking_open(path, flags, *args, **kwargs):
+        if os.fsdecode(path) == str(root / "a.plist"):
+            os.link(root / "a.plist", home / "src" / "late")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", linking_open)
+    _refused("link", guard.read, root / "a.plist", [root], exact=True)

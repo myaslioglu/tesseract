@@ -11,8 +11,12 @@
   its own wrapper on top and have it run first. `monkeypatch.undo()` stops the recording.
   With `ids`, every call is also judged at the moment it is made: just before the real function runs, the three rules
   below are applied, and a touch is appended to the list `record` returns. A call that the kernel then refuses with
-  ELOOP (a no-follow open or a `/.nofollow` lookup that met a link) stopped at the first link on its path: it is a
-  touch exactly when the folder that holds that link is in G (the kernel looked inside it), whatever the rules said.
+  ELOOP depends on how the call refuses links:
+  - a call that refuses a link at any name (a `/.nofollow` path, an `os.open` with `O_NOFOLLOW_ANY`) stopped at the
+    first link on its path: it is a touch exactly when the folder that holds that link is in G (the kernel looked
+    inside it), whatever the rules said;
+  - any other call (`O_NOFOLLOW`, a link loop) followed the earlier links and refused at the last name: it is a touch
+    when the folder that holds the last name, links followed, is in G, or when the folder holding the first link is.
   A call that fails with any other error keeps the judgment made before it ran.
   Use this when the test swaps folders while the code runs; judged afterwards, the swap may be gone.
 - `touches(seen, ids)`: afterwards, with unwrapped functions, the recorded calls that touched G.
@@ -110,6 +114,16 @@ def _path_text(path) -> str | None:
         return None
 
 
+_NOFOLLOW_ANY = getattr(os, "O_NOFOLLOW_ANY", 0)
+
+
+def _refuses_any_link(name: str, text: str, args, kwargs) -> bool:
+    if text.startswith("/.nofollow/"):
+        return True
+    flags = args[0] if args else kwargs.get("flags", 0)
+    return name == "open" and bool(_NOFOLLOW_ANY) and isinstance(flags, int) and bool(flags & _NOFOLLOW_ANY)
+
+
 def _wrap(name: str, real, seen: list, ids, at_call: list):
     def wrapper(path, *args, **kwargs):
         text = _path_text(path)
@@ -119,7 +133,12 @@ def _wrap(name: str, real, seen: list, ids, at_call: list):
             return real(path, *args, **kwargs)
         except OSError as exc:
             if exc.errno == errno.ELOOP and ids is not None and text is not None:
-                hit = first_link_folder(text) in ids
+                looked_inside = first_link_folder(text) in ids
+                if _refuses_any_link(name, text, args, kwargs):
+                    hit = looked_inside
+                else:
+                    folder = os.path.dirname(os.path.join(os.getcwd(), text))
+                    hit = looked_inside or _ident(REAL["stat"], folder) in ids
             raise
         finally:
             if hit:

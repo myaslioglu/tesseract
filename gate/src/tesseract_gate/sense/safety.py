@@ -399,7 +399,9 @@ class Guard:
                 info = os.lstat(self._prefix + candidate)
             except FileNotFoundError:
                 raise Refused("missing") from None
-            except (OSError, ValueError):
+            except OSError as exc:              # the kernel's ELOOP: a name above became a link during the walk
+                raise Refused("link" if exc.errno == errno.ELOOP else "bad_path") from None
+            except ValueError:
                 raise Refused("bad_path") from None
             if stat.S_ISLNK(info.st_mode):
                 raise Refused("link")
@@ -433,6 +435,8 @@ class Guard:
             info = self._final_lstat(list(real.parts[1:]), True)
         if kind == "file" and not stat.S_ISREG(info.st_mode):
             raise Refused("not_regular")
+        if exact and kind == "file" and info.st_nlink > 1:     # a second name (a hard link): not exactly this file
+            raise Refused("link")
         if kind == "folder" and not stat.S_ISDIR(info.st_mode):
             raise Refused("not_a_folder")
         return real, info
@@ -441,13 +445,18 @@ class Guard:
         """At most MAX_READ bytes of a regular file that resolves under one of the roots. No file object leaves.
 
         With `exact`, the path must lie as text under a root, and below the root no link is followed: a link at any
-        name, or one that appears before the open, is `Refused("link")`."""
+        name, or one that appears before the open, is `Refused("link")`. So is a regular file with more than one name
+        (a hard link, `st_nlink > 1` in the walk's last `lstat`), decided before anything is opened.
+        What this does not close: a second name made between that `lstat` and the open. The descriptor's link count
+        is checked again after the open, so no bytes are returned, but the file was opened once."""
         real, info = self._inside(path, roots, "file", exact)
         fd = _open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | _NOFOLLOW, exact)
         try:
             opened = os.fstat(fd)
             if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
                 raise Refused("not_regular")
+            if exact and opened.st_nlink > 1:
+                raise Refused("link")
             chunks: list[bytes] = []
             size = 0
             while size <= MAX_READ:
