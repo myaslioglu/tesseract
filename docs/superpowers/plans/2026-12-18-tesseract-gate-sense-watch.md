@@ -883,6 +883,15 @@ def test_a_real_tick_sees_most_processes(tmp_path): ...      # macOS: meta last_
   - `evaluate.summary(verdicts: Sequence[Verdict], first_ts: int) -> list[DaySummary]`, where `DaySummary(day: str, baseline: bool, alerts: Mapping[str, int], acts: Mapping[str, int])` counts distinct subjects per subject kind per UTC day; `baseline` is true for the first `BASELINE_DAYS` days from `first_ts`.
   - `evaluate.meets_bar(days: Sequence[DaySummary]) -> tuple[bool, str]`: over the non-baseline days, at most 3 alerting subjects on every day and at most 1 acting subject in every 7 consecutive days; the string says which day broke it.
   - `reports.status(folder: Path, now: int) -> str` and `reports.report(folder: Path, day: str) -> str`, with the content in spec 5.7. Every name, path and address goes through `prompts.visible`. Both use `Store.open_readonly` and say so plainly when there is no store yet. A record that cannot be read (`StoreBroken`, `sqlite3.OperationalError`, `OSError`) is said plainly too, and the command exits 23; a report never moves the record aside. `status` shows `Store.bad_rows` when it is not 0 and meta `rules_error` when it is set. An `events()` iterator is always exhausted or closed.
+  - What the reports must know about the record and the organs (from their reviews):
+    - `open_readonly` gives `None` when there is no record or it is not set up yet; a report may leave `sense.db-shm` and an empty `sense.db-wal` beside the record;
+    - events come in stored order, so a report sorts them by time for display; a whole-record replay starts at `store.first_ts()`;
+    - meta keys: `last_tick`, `last_count`, `stretch`, `clock_high`, `reset_at`, `prune_hold` (the day pruning is held after a clock jump), `rules_error` (an empty text means none);
+    - every text that came from outside (a path, a label, a program, a user or host name, a subject) can hold newlines, terminal escapes and direction marks: it is printed through `prompts.visible`, one line each;
+    - a subject `script:claim:<hex>` is a script that could not be checked and whose text is not stored: show it as such; a `connection` event with `more` stands for that many connections left out; `(local)` is a sign-in with an empty host column;
+    - standing unreadable items are listed from the snapshots (a startup fingerprint or a gate file's value that begins `unreadable:`), since an unreadable item gives one event and is then silent;
+    - the day's report lists the `startup_item` and `gate_file` events themselves, not only verdicts: a second change inside the window raises no second verdict;
+    - one event can give two verdicts, and a verdict's time can be lower than an earlier one's; counts are of distinct subjects.
   - Commands, added as a `sense` group in `cli.py`; each calls into `sense/` and none needs an enrolled gate:
     - `gate sense run [--once] [--agent]` → `observer.run`;
     - `gate sense status`;
