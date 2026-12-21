@@ -11,6 +11,7 @@ address. A program can still arrange its sockets to look inbound; the evidence s
 from __future__ import annotations
 
 import ipaddress
+import random
 import re
 from collections import OrderedDict
 from collections.abc import Callable
@@ -216,16 +217,23 @@ class ConnectionOrgan:
     peer's changing ports give one event. Loopback is neither reported nor remembered. A connection once seen inbound
     stays inbound while it lasts.
 
-    At most `MAX_NEW` connection events per pid and poll, then one `more` event that counts the rest and says whether
-    an outbound one was among them. The order is not the program's to choose: connections left out earlier go
-    first, then outbound before inbound. A connection that is still there is reported within a few polls, unless
-    one process keeps more than `MAX_WAITING` connections waiting; beyond that they are only counted. The memory
-    holds at most `MAX_MEMORY` entries, oldest dropped first, so a long-lived connection may be reported again.
+    At most `MAX_NEW` connection events per process and poll, then one `more` event that counts the rest and says
+    whether an outbound one was among them. Which ones are reported is not the program's to choose: connections
+    left out earlier go first, in the order they were left out; then new outbound before new inbound, and inside
+    each of these two groups the organ's own random generator picks. A connection behind N new ones of its group
+    is named with probability about 50/(N+1) at each poll it is seen, whatever key it shows; once left out, it
+    waits for as long as the same key is in every good listing (a poll at which its process has no subject does
+    not cost it its place). A connection that waits is named after the ones left out before it, 50 per poll: a
+    process with thousands of steady connections takes as many polls as that divided by 50. The waiting memory
+    is one for all processes and holds at most `MAX_WAITING` keys; beyond that, left-out connections are only
+    counted. The memory holds at most `MAX_MEMORY` entries, oldest dropped first, so a long-lived connection may
+    be reported again.
     A listing that failed, or that held a line that could not be read, forgets nothing.
     """
 
-    def __init__(self, subject_of: Callable[[int], str | None]) -> None:
+    def __init__(self, subject_of: Callable[[int], str | None], *, rng: random.Random | None = None) -> None:
         self._subject_of = subject_of
+        self._rng = rng if rng is not None else random.Random()
         self._memory: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
         self._waiting: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
         self._inbound: set[tuple] = set()
@@ -285,7 +293,12 @@ class ConnectionOrgan:
         for (_pid, subject), found in candidates.items():
             waiting = sorted((key for key in found if key in rank), key=rank.__getitem__)
             fresh = [key for key in found if key not in self._waiting]
-            order = waiting + [k for k in fresh if k[2] == "out"] + [k for k in fresh if k[2] != "out"]
+            outbound = [k for k in fresh if k[2] == "out"]
+            inbound_keys = [k for k in fresh if k[2] != "out"]
+            if len(waiting) + len(fresh) > MAX_NEW:
+                self._rng.shuffle(outbound)
+                self._rng.shuffle(inbound_keys)
+            order = waiting + outbound + inbound_keys
             for key in order[:MAX_NEW]:
                 remote, proto, way = found[key]
                 events.append(Event(now, "connection", subject, {"remote": remote, "proto": proto, "direction": way}))
@@ -306,7 +319,8 @@ class ConnectionOrgan:
             for key in [k for k in self._memory if k[0] not in listing.pids]:
                 del self._memory[key]
             still = {key for found in candidates.values() for key in found}
-            for key in [k for k in self._waiting if k not in still]:
+            silent = {pid for pid, subject in subjects.items() if subject is None}     # no subject is no absence
+            for key in [k for k in self._waiting if k not in still and k[0] not in silent]:
                 del self._waiting[key]
         for key in reported:
             self._memory[key] = None

@@ -1,12 +1,12 @@
+import random
 import selectors
-import time
 import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from sense_helpers import compile_c, wait_for
 
@@ -43,6 +43,13 @@ def other(proto: str, name: str, fd: int = 11) -> str:
 
 def out_conn(port: int, remote: str, fd: int = 5) -> str:
     return tcp(f"{HOST}:{port}->{remote}", fd=fd)
+
+
+class ListingOrder:
+    """A stand-in generator that keeps the listing's order: the planted defect, and a way to pin an order."""
+
+    def shuffle(self, items):
+        pass
 
 
 class FakeLsof:
@@ -204,7 +211,7 @@ def test_parse_lsof_never_raises(text):
 
 
 PARTS = st.sampled_from(["p", "f", "PTCP", "PUDP", "PICMP", "n", "n*:", "n*:*->", "n1.2.3.4:", "n[::1]:5->1.2.3.4:",
-                         "n[:5->[::2]:", "n1.2.3.4:5->[zz]:", "TST=", "c\udcff", "\u2028", "٣", "->", ":", "*",
+                         "n[:5->[::2]:", "n1.2.3.4:5->[zz]:", "TST=", "c\udcff", "\u2028", "\u0663", "->", ":", "*",
                          "[", "]", "\n"])
 DIGITS = st.integers(0, 6000).map(lambda n: "9" * n)
 
@@ -232,6 +239,9 @@ FILE_SETS = st.builds(lambda proto, name, state: f"f3\ntIPv4\nP{proto}\nn{name}\
 
 @given(st.lists(st.tuples(st.one_of(st.integers(0, 10 ** 8).map(str), LONG), st.lists(FILE_SETS, max_size=4)),
                 max_size=6))
+@example([("1", ["f3\ntIPv4\nPTCP\nn192.0.2.10:" + "9" * 4301 + "->203.0.113.9:443\nTST=ESTABLISHED\n"])])
+@example([("1", ["f3\ntIPv4\nPTCP\nn192.0.2.10:1->203.0.113.9:" + "9" * 4301 + "\nTST=ESTABLISHED\n"])])
+@example([("9" * 4301, ["f3\ntIPv4\nPTCP\nn192.0.2.10:1->203.0.113.9:443\nTST=ESTABLISHED\n"])])
 def test_parse_lsof_never_raises_on_whole_file_sets(processes):
     text = "".join(f"p{pid}\ncprog\n" + "".join(sets) for pid, sets in processes)
     result = connections.read_lsof(text)
@@ -576,7 +586,7 @@ KEPT = tcp("192.0.2.10:51900->203.0.113.200:443", fd=900)
 
 def test_a_connection_kept_behind_fresh_decoys_is_named_at_the_second_poll(lsof):
     lsof(*((0, listing(proc(7, *_decoys(r), KEPT))) for r in range(4)))
-    organ = ConnectionOrgan({7: "loud"}.get)
+    organ = ConnectionOrgan({7: "loud"}.get, rng=ListingOrder())   # pins that waiting goes first
     first = organ.poll(1)
     assert "203.0.113.200:443" not in [e.attrs["remote"] for e in first]
     assert [dict(e.attrs)["more"] for e in first if "more" in e.attrs] == [1]
@@ -633,7 +643,7 @@ def test_steady_connections_are_all_reported_in_four_polls_once_each(lsof):
     assert organ.poll(1) == []
 
 
-def test_the_waiting_memory_is_bounded(lsof, monkeypatch):
+def test_the_waiting_memory_is_bounded(lsof, monkeypatch):  # listing order pinned by the stub
     assert connections.MAX_WAITING == 20_000
     monkeypatch.setattr(connections, "MAX_NEW", 2)
     monkeypatch.setattr(connections, "MAX_WAITING", 3)
@@ -643,7 +653,7 @@ def test_the_waiting_memory_is_bounded(lsof, monkeypatch):
         return (0, listing(proc(7, out_conn(50000 + r, f"198.51.100.{2 * r}:443", fd=3),
                                 out_conn(51000 + r, f"198.51.100.{2 * r + 1}:443", fd=4), *kept)))
     lsof(round_(0), round_(1), round_(2))
-    organ = ConnectionOrgan({7: "s"}.get)
+    organ = ConnectionOrgan({7: "s"}.get, rng=ListingOrder())
 
     def named(events):
         return [e.attrs["remote"] for e in events if "more" not in e.attrs]
@@ -659,7 +669,7 @@ def test_a_waiting_key_gone_from_a_good_listing_is_dropped(lsof, monkeypatch):
     b = out_conn(50001, "198.51.100.2:443", fd=900)
     d = out_conn(50002, "198.51.100.3:443", fd=4)
     lsof((0, listing(proc(7, a, b))), (0, listing(proc(7, a))), (0, listing(proc(7, a, d, b))))
-    organ = ConnectionOrgan({7: "s"}.get)
+    organ = ConnectionOrgan({7: "s"}.get, rng=ListingOrder())
     organ.poll(1)
     organ.poll(2)
     assert [e.attrs["remote"] for e in organ.poll(3) if "more" not in e.attrs] == ["198.51.100.3:443"]
@@ -684,7 +694,7 @@ def test_a_partly_unreadable_listing_keeps_waiting_keys(lsof, monkeypatch):
     b = out_conn(50001, "198.51.100.2:443", fd=900)
     d = out_conn(50002, "198.51.100.3:443", fd=4)
     lsof((0, listing(proc(7, a, b))), (0, listing(proc(7, a), "?odd\n")), (0, listing(proc(7, a, d, b))))
-    organ = ConnectionOrgan({7: "s"}.get)
+    organ = ConnectionOrgan({7: "s"}.get, rng=ListingOrder())
     organ.poll(1)
     organ.poll(2)
     assert [e.attrs["remote"] for e in organ.poll(3) if "more" not in e.attrs] == ["198.51.100.2:443"]
@@ -737,15 +747,141 @@ def test_the_inbound_set_holds_only_the_last_good_listing(lsof):
     assert len([e for e in organ.poll(2) if e.attrs.get("direction") == "out"]) == 4
 
 
-def test_many_listeners_of_one_pid_cost_little(lsof):
-    count = 20_000
+def test_each_pid_is_judged_against_one_listener_set(lsof, monkeypatch):
     socks = [tcp(f"127.0.0.1:{10000 + n}", "LISTEN", 3 + 2 * n) + tcp(f"192.0.2.10:{10000 + n}->203.0.113.9:443",
-                                                                       fd=4 + 2 * n) for n in range(count)]
-    lsof((0, listing(proc(3, *socks))))
+                                                                       fd=4 + 2 * n) for n in range(30)]
+    lsof((0, listing(proc(3, *socks), proc(4, *socks))))
+    seen = {}
+    real = connections.direction
+
+    def spy(sock, listeners):
+        seen.setdefault(sock.pid, set()).add(id(listeners))
+        return real(sock, listeners)
+
+    monkeypatch.setattr(connections, "direction", spy)
+    ConnectionOrgan({3: "a", 4: "b"}.get).poll(1)
+    assert {pid: len(ids) for pid, ids in seen.items()} == {3: 1, 4: 1}
+
+
+
+# --- round 3: the program cannot predict which new keys the cap reports --------------------------------------------
+
+def _renewing(round_: int) -> bytes:
+    """50 new decoys, and the real connection under a new key (three remote ports in turn) on a high descriptor."""
+    kept = tcp(f"192.0.2.10:{52000 + round_}->203.0.113.200:{443 + round_ % 3}", fd=900)
+    return listing(proc(7, *_decoys(round_), kept))
+
+
+def _named_at(organ, polls: int) -> int | None:
+    for n in range(1, polls + 1):
+        if any(str(e.attrs.get("remote", "")).startswith("203.0.113.200:") for e in organ.poll(n)):
+            return n
+    return None
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_a_renewed_connection_behind_fresh_decoys_is_named_within_a_few_polls(lsof, seed):
+    lsof(*((0, _renewing(r)) for r in range(10)))
+    assert _named_at(ConnectionOrgan({7: "loud"}.get, rng=random.Random(seed)), 3) is not None
+
+
+def test_in_listing_order_a_renewed_connection_is_never_named(lsof):
+    lsof(*((0, _renewing(r)) for r in range(30)))
+    assert _named_at(ConnectionOrgan({7: "loud"}.get, rng=ListingOrder()), 30) is None
+
+
+def test_the_organ_has_its_own_generator_when_none_is_given(lsof):
+    lsof(*((0, _renewing(r)) for r in range(10)))
+    assert _named_at(ConnectionOrgan({7: "loud"}.get), 10) is not None
+
+
+def test_the_random_choice_stays_inside_each_direction(lsof):
+    inbound = [tcp(f"192.0.2.10:8080->203.0.113.{n}:40000", fd=4 + n) for n in range(60)]
+    outbound = [out_conn(50000 + n, f"198.51.100.{n}:443", fd=200 + n) for n in range(30)]
+    for seed in range(10):
+        lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), *inbound, *outbound))))
+        events = ConnectionOrgan({3: "srv"}.get, rng=random.Random(seed)).poll(1)
+        plain = [e.attrs["direction"] for e in events if "more" not in e.attrs]
+        assert plain[:30] == ["out"] * 30 and plain[30:] == ["in"] * 20
+
+
+def test_waiting_keys_go_in_the_order_they_were_left_out(lsof):
+    def round_(r):
+        current = [udp(f"192.0.2.10:{20000 + r * 100 + n}->198.51.{r % 250}.{n}:53", fd=3 + (r % 2) * 100 + n)
+                   for n in range(100)]
+        older = [] if r == 0 else [udp(f"192.0.2.10:{20000 + (r - 1) * 100 + n}->198.51.{(r - 1) % 250}.{n}:53",
+                                       fd=3 + ((r - 1) % 2) * 100 + n) for n in range(100)]
+        return listing(proc(7, *sorted(current + older, key=lambda b: int(b.split("\n")[0][1:])), KEPT))
+    lsof(*((0, round_(r)) for r in range(6)))
+    organ = ConnectionOrgan({7: "loud"}.get, rng=ListingOrder())
+    assert _named_at(organ, 6) == 3
+
+
+def test_more_is_in_when_only_inbound_keys_were_left_out(lsof):
+    inbound = [tcp(f"192.0.2.10:8080->203.0.113.{n}:40000", fd=4 + n) for n in range(60)]
+    lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), *inbound, out_conn(51000, "198.51.100.77:443", fd=900)))))
+    events = ConnectionOrgan({3: "srv"}.get).poll(1)
+    assert [dict(e.attrs) for e in events if "more" in e.attrs] == [
+        {"remote": None, "proto": None, "direction": "in", "more": 11}]
+    assert "198.51.100.77:443" in [e.attrs["remote"] for e in events]
+
+
+def test_the_cap_is_per_process_not_per_subject(lsof):
+    blocks = [proc(pid, *(out_conn(50000 + n, f"198.51.{pid}.{n}:443", fd=10 + n) for n in range(40)))
+              for pid in range(1, 6)]
+    lsof((0, listing(*blocks)))
+    events = ConnectionOrgan(lambda pid: "one-program").poll(1)
+    assert len(events) == 200 and not [e for e in events if "more" in e.attrs]
+
+
+def test_one_lookup_failure_event_however_many_pids_raised(lsof):
+    lsof((0, listing(*(proc(pid, out_conn(51000, f"203.0.113.{pid}:443")) for pid in (7, 8, 9)))))
+
+    def subject_of(pid):
+        if pid != 9:
+            raise RuntimeError("kernel said no")
+        return "s9"
+
+    events = ConnectionOrgan(subject_of).poll(1)
+    assert failures(events) == ["subject lookup failed"]
+    assert summary(events) == [("connection", "s9", "203.0.113.9:443", "TCP", "out")]
+
+
+def test_a_partly_unreadable_listing_keeps_this_polls_inbound_judgements(lsof):
+    listener = tcp("*:8080", "LISTEN", 3)
+    a = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    b = tcp("192.0.2.10:8080->198.51.100.8:50124", fd=5)
+    lsof((0, listing(proc(3, listener, a))), (0, listing(proc(3, listener, a, b), "?odd\n")),
+         (0, listing(proc(3, a, b))))
     organ = ConnectionOrgan({3: "srv"}.get)
-    start = time.perf_counter()
     organ.poll(1)
-    assert time.perf_counter() - start < 2.0
+    organ.poll(2)
+    assert organ.poll(3) == []
+
+
+def test_the_pid_is_part_of_an_inbound_socket_identity(lsof):
+    accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
+    lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), accepted))), (0, listing(proc(4, accepted))))
+    organ = ConnectionOrgan({3: "srv", 4: "other"}.get)
+    organ.poll(1)
+    assert summary(organ.poll(2)) == [("connection", "other", "198.51.100.7:50123", "TCP", "out")]
+
+
+@pytest.mark.parametrize("lookup", ["none", "raise"])
+def test_a_waiting_key_keeps_its_place_when_its_pid_has_no_subject_at_one_poll(lsof, lookup):
+    lsof(*((0, listing(proc(7, *_decoys(r), KEPT))) for r in range(6)))
+    calls = {"n": 0}
+
+    def subject_of(pid):
+        calls["n"] += 1
+        if calls["n"] % 2 == 0:        # every second poll has no subject
+            if lookup == "raise":
+                raise RuntimeError("kernel said no")
+            return None
+        return "loud"
+
+    organ = ConnectionOrgan(subject_of, rng=ListingOrder())
+    assert _named_at(organ, 6) == 3
 
 
 # --- the real tool ---------------------------------------------------------------------------------------------------
