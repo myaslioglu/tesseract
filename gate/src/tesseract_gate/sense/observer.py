@@ -234,7 +234,8 @@ class Observer:
         self._rules = rules
         self._clock = clock
         self._watched = False                             # whether a tick has completed
-        self._told: dict[tuple[str, str, str], float] = {}     # organ, reason, scope -> when that failure was stored
+        # organ, reason, scope and UTC day -> when that failure was stored, on the scheduling clock
+        self._told: dict[tuple[str, str, str, int], float] = {}
         self._raised: set[str] = set()                    # organs that raised since they were built
         self._renewed: float | None = None                # when they were last built again for that reason
         self._cost: tuple[int, int] | None = None         # the last measured share in thousandths, and its time
@@ -354,9 +355,12 @@ class Observer:
             events = list(organ.poll(now))
             if not all(isinstance(event, Event) for event in events):
                 raise TypeError("an organ returned something that is not an event")
-            return events
         except Exception as error:                        # an organ never stops the tick
             return [self._raises(name, now, error)]
+        if self._watched:                                 # an organ that was built again cannot know that the cell ran
+            events = [Event(event.ts, event.kind, event.subject, {**event.attrs, "while_down": False})
+                      if event.attrs.get("while_down") is True else event for event in events]
+        return events
 
     def _snapshot(self, name: str, organ: Organ, now: int) -> tuple[dict[str, str] | None, list[Event]]:
         """The organ's snapshot, or None. Not from one that has raised: it may have taken note of a change that it did
@@ -380,12 +384,12 @@ class Observer:
     def _record(self, name: str, event: Event, look: _Look) -> None:
         """Apply an organ's event and store it with its keys and verdicts. One that the engine or the store cannot take
         is dropped and told as a failure of its organ, for it would come back at every rebuild. The same failure is
-        told once an hour."""
-        failure = None
+        told once an hour, and again on another UTC day: a report is about one day."""
+        failure, day = None, look.now // DAY
         if event.kind == "organ_failure":
             why, scope = event.attrs.get("why"), event.attrs.get("scope")
-            failure = (name, why if isinstance(why, str) else "", scope if isinstance(scope, str) else "")
-            if failure in self._told and look.mono - self._told[failure] < FAILURE_EVERY:
+            failure = (name, why if isinstance(why, str) else "", scope if isinstance(scope, str) else "", day)
+            if look.mono - self._told.get(failure, -math.inf) < FAILURE_EVERY:
                 return
         try:
             applied = self._engine.apply(event)
@@ -395,7 +399,7 @@ class Observer:
             raise                                         # not the event's fault: the next tick repeats it
         except Exception:
             self._warm()                                  # the engine may hold what the record does not
-            if failure == (name, REFUSED_EVENT, ""):
+            if failure == (name, REFUSED_EVENT, "", day):
                 raise
             self._record(name, Event(look.now, "organ_failure", f"organ:{name}", {"why": REFUSED_EVENT}), look)
             return
@@ -587,10 +591,15 @@ def _replace(folder: Path, clock: Clock, broken: StoreBroken) -> None:
 @contextlib.contextmanager
 def _told_to_stop(once: bool) -> Iterator[list[int]]:
     """A list that fills when SIGTERM or Ctrl-C arrives: the tick that runs is finished, then the loop ends as after
-    `stop`. One look needs no handler."""
+    `stop`. A second Ctrl-C does not wait for that tick, for a poll may hang. One look needs no handler."""
     told: list[int] = []
-    before = {number: signal.signal(number, lambda signum, frame: told.append(signum))
-              for number in (() if once else (signal.SIGTERM, signal.SIGINT))}
+
+    def note(number: int, frame: object) -> None:
+        if number == signal.SIGINT and number in told:
+            raise KeyboardInterrupt
+        told.append(number)
+
+    before = {number: signal.signal(number, note) for number in (() if once else (signal.SIGTERM, signal.SIGINT))}
     try:
         yield told
     finally:
@@ -627,8 +636,8 @@ def run(home: Home, *, once: bool = False, agent: bool = False, stop: Callable[[
         return refused
     try:
         return _serve(home, folder, guard, once, stop)
-    except KeyboardInterrupt:                             # during one look: what it had not finished is not saved
-        return 0
+    except KeyboardInterrupt:                             # in one look, or the second: what was not finished is not
+        return 0                                          # saved, and the next start repeats it
     finally:
         os.close(lock)                                    # closing the descriptor releases the lock
 

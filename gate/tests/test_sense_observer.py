@@ -403,6 +403,43 @@ def test_a_failure_whose_own_write_failed_is_told_by_the_next_tick(folder, monke
     assert [e.ts for e in stored(st)] == [T0 + 1]
 
 
+def test_an_organ_failure_is_told_again_on_another_utc_day(folder):
+    """A Mac that is awake for twenty minutes a day: each day's report must say that an organ sees nothing."""
+    fake = FakeClock(wall=T0 + 22 * HOUR)                  # an hour before a UTC midnight
+    organs = {"executions": Scripted(rest=RuntimeError("x")),
+              "startup": Scripted(rest=[failure("startup", "could not be listed", scope="user"),
+                                        failure("startup", "could not be listed", scope="daemon")])}
+    st, obs = make(folder, organs, fake)
+    days = []
+    for _ in range(5):
+        for _ in range(20):
+            obs.tick()
+            fake.step(MIN)
+        days.append(int(fake.wall) // DAY)
+        fake.sleep(DAY - 20 * MIN)
+    found = collections.Counter((e.ts // DAY, e.subject, e.attrs.get("scope")) for e in stored(st, "organ_failure"))
+    assert found == {(day, *what): 1 for day in days for what in (
+        ("organ:executions", None), ("organ:startup", "user"), ("organ:startup", "daemon"))}
+    fake.wall = (int(fake.wall) // DAY + 1) * DAY - 5 * MIN                # five minutes before midnight
+    before = len(stored(st, "organ_failure"))
+    for _ in range(50):                     # and an hour is still an hour within one day
+        obs.tick()
+        fake.step(MIN)
+    assert len(stored(st, "organ_failure")) == before + 6
+
+
+def test_a_clock_that_goes_back_over_midnight_and_forth_repeats_no_failure(folder):
+    """Within a day it is told at most once an hour, whichever day the clock came from."""
+    midnight = (T0 // DAY + 1) * DAY
+    fake = FakeClock(wall=midnight - 10)
+    st, obs = make(folder, {"executions": Scripted(rest=RuntimeError("x"))}, fake)
+    for by in (20, -20, 20, -20, 20):
+        obs.tick()
+        fake.set_by(by)
+        fake.step(2)
+    assert [e.ts for e in stored(st, "organ_failure")] == [midnight - 10, midnight + 12]
+
+
 def test_the_hour_between_two_failures_is_on_the_scheduling_clock(folder):
     fake = FakeClock()
     st, obs = make(folder, {"executions": Scripted(rest=RuntimeError("x"))}, fake)
@@ -704,6 +741,57 @@ def test_an_organ_that_keeps_raising_is_built_again_once_an_hour(folder):
         fake.step(MIN)
     assert built == 3                       # at once, and after each full hour
     assert len(stored(st, "organ_failure")) == 3
+
+
+class Reopened(Programs):
+    """As the executions organ does: what it knows from its snapshot and does not find ended while the cell was down."""
+
+    def __init__(self, world, known) -> None:
+        super().__init__(world, known)
+        self.unseen = set(known)
+
+    def poll(self, now):
+        found = [Event(e.ts, e.kind, e.subject, {**e.attrs, "while_down": e.attrs["exec"] in self.unseen})
+                 if e.kind == "exec_end" else e for e in super().poll(now)]
+        self.unseen = set()
+        return found
+
+
+def test_after_a_rebuild_nothing_ended_while_the_cell_was_down(folder, monkeypatch):
+    fake, running = FakeClock(), {f"{n}.1.1": exec_start(f"program:code:{n:040x}") for n in range(4)}
+
+    def ends(st):
+        return {e.attrs["exec"]: e.attrs["while_down"] for e in stored(st, "exec_end")}
+
+    st, obs = make(folder, {"executions": Reopened(running, {})}, fake)
+    obs.tick()
+    st.close()
+    del running["0.1.1"]                    # while the cell is down
+    fake.step(MIN)
+    st = open_store(folder)
+    obs = Observer(folder, st, {"executions": Reopened(running, st.snapshot_get("executions"))}, RULES, fake.clock())
+    with monkeypatch.context() as patch:
+        refuse(patch, "snapshot_set")       # its first tick fails, after it has stored the event
+        with pytest.raises(sqlite3.OperationalError):
+            obs.tick()
+    fake.step(1)
+    obs.rebuild({"executions": Reopened(running, st.snapshot_get("executions"))})
+    obs.tick()
+    assert ends(st) == {"0.1.1": True} and len(stored(st, "exec_end")) == 2          # so it was down, both times told
+    for gone, breaks in (("1.1.1", True), ("2.1.1", False)):
+        if breaks:                          # a tick fails; the program ends before the next one
+            fake.step(5)
+            organs = {"executions": Scripted(rest=[exec_start()])}
+            obs.rebuild(organs)
+            with monkeypatch.context() as patch:
+                refuse(patch, "add_event")
+                with pytest.raises(sqlite3.OperationalError):
+                    obs.tick()
+            obs.rebuild({"executions": Reopened(running, st.snapshot_get("executions"))})
+        del running[gone]
+        fake.step(5)
+        obs.tick()
+        assert ends(st)[gone] is False
 
 
 class Beyond(Items):
@@ -1055,6 +1143,16 @@ def test_a_clock_moving_back_is_recorded_and_sensing_goes_on(folder):
     st, obs = make(folder, {}, fake)
     obs.tick()
     assert len(told(st)) == 1
+
+
+@pytest.mark.parametrize("back", [1, 60, 119, 120, 121])
+def test_a_small_step_back_is_told_too(folder, back):
+    fake = FakeClock()
+    st, obs = make(folder, {"executions": Scripted()}, fake)
+    obs.tick()
+    fake.set_by(-back)
+    obs.tick()
+    assert told(st) == [("clock_back", {"from": T0, "to": T0 - back})]
 
 
 def test_a_key_first_seen_while_the_clock_is_behind_is_not_long_known(folder):
@@ -1932,6 +2030,18 @@ def test_pruning_runs_once_a_day(folder, monkeypatch):
     assert not old.exists()
 
 
+def test_the_day_of_a_prune_is_that_of_the_corrected_time(folder, monkeypatch):
+    fake, calls, real_prune = FakeClock(wall=MIDNIGHT - 6 * HOUR), [], Store.prune
+    monkeypatch.setattr(Store, "prune", lambda self, now, *more: calls.append(now) or real_prune(self, now, *more))
+    st, obs = busy(folder, fake)
+    obs.tick()
+    fake.set_by(400 * DAY + 3 * HOUR)       # now midnight is three hours away by this clock, and six in truth
+    for _ in range(8):
+        fake.step(HOUR)
+        obs.tick()
+    assert [now // DAY - MIDNIGHT // DAY for now in calls] == [-1, 0]
+
+
 def test_a_prune_that_fails_costs_one_tick_a_day(folder, monkeypatch):
     fake = FakeClock()
     refused = refuse(monkeypatch, "prune")
@@ -2552,6 +2662,28 @@ def test_nothing_moved_means_the_next_round_simply_opens(tmp_path, monkeypatch):
 
 
 @macos
+def test_the_time_of_a_move_is_kept_when_a_later_round_moves_nothing(tmp_path, monkeypatch):
+    """The first round moves a broken record. The second finds the new one broken too, but nothing to move."""
+    home = gate_home(tmp_path, monkeypatch)
+    folder = safety.cell_folder(home)
+    scripted_live(monkeypatch)
+    rounds, answers = [], [folder / "sense.db.broken-5", None]
+
+    def flaky(cls, folder, **kw):
+        rounds.append(1)
+        if len(rounds) <= 2:
+            raise StoreBroken("planted")
+        return REAL_OPEN(cls, folder, **kw)
+
+    monkeypatch.setattr(store.Store, "open", classmethod(flaky))
+    monkeypatch.setattr(store, "move_aside", lambda folder, now: moved.append(now) or answers.pop(0))
+    moved = []
+    assert observer.run(home, once=True) == 0
+    assert len(rounds) == 3 and len(moved) == 2
+    assert record_of(home).meta_get("reset_at") == str(moved[0])
+
+
+@macos
 def test_a_reset_that_could_not_be_noted_is_noted_by_the_next_start(tmp_path, monkeypatch, capsys):
     home = gate_home(tmp_path, monkeypatch)
     folder = safety.cell_folder(home)
@@ -2718,6 +2850,24 @@ def test_ten_minutes_without_a_completed_tick_end_the_loop_with_23(tmp_path, mon
     monkeypatch.setattr(Observer, "tick", failing)
     assert observer.run(home, stop=lambda: len(ticks) > 100) == 23
     assert len(ticks) == 2 + 9              # nine times 71 s
+
+
+@macos
+def test_the_ten_failing_minutes_do_not_count_sleep(tmp_path, monkeypatch):
+    """A tick fails just before the Mac falls asleep for the night: the next one is the second, not the last."""
+    home, fake = gate_home(tmp_path, monkeypatch), FakeClock()
+    scripted_time(monkeypatch, fake)
+    scripted_live(monkeypatch)
+    ticks = []
+
+    def failing(self):
+        ticks.append(1)
+        if len(ticks) < 4:
+            fake.sleep(8 * HOUR)
+            raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(Observer, "tick", failing)
+    assert observer.run(home, stop=lambda: len(ticks) >= 6) == 0
 
 
 @macos
@@ -2948,6 +3098,34 @@ def test_a_signal_during_the_pause_ends_the_loop_without_another_tick(tmp_path, 
     assert record_of(home).meta_get("last_tick") == str(T0 + 1)                  # a clean stop
 
 
+class Hangs(Scripted):
+    """A poll that does not come back; `signals` arrive while it hangs."""
+
+    def __init__(self, *signals) -> None:
+        super().__init__(snap={"a": "b"})
+        self.signals = list(signals)
+
+    def poll(self, now):
+        for number in self.signals:
+            signal.getsignal(number)(number, None)
+        return []
+
+
+@macos
+@pytest.mark.parametrize("signals, finished", [
+    ([signal.SIGINT], True), ([signal.SIGTERM, signal.SIGTERM], True), ([signal.SIGTERM, signal.SIGINT], True),
+    ([signal.SIGINT, signal.SIGINT], False), ([signal.SIGINT, signal.SIGTERM, signal.SIGINT], False)])
+def test_only_a_second_ctrl_c_does_not_wait_for_the_tick(tmp_path, monkeypatch, capsys, signals, finished):
+    home = gate_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(observer, "SLEEP", 0.0)
+    built = scripted_live(monkeypatch, {"executions": Hangs(*signals)})
+    assert observer.run(home) == 0
+    assert capsys.readouterr().err == "" and len(built) == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        built[0][0].meta_get("last_tick")   # the record is closed
+    assert record_of(home).snapshot_get("executions") == ({"a": "b"} if finished else {})
+
+
 @macos
 def test_a_signal_during_the_start_ends_it_before_the_first_tick(tmp_path, monkeypatch):
     home = gate_home(tmp_path, monkeypatch)
@@ -3050,6 +3228,43 @@ def test_sigterm_ends_the_loop_with_0(tmp_path, monkeypatch):
 @macos
 def test_ctrl_c_ends_the_loop_like_sigterm(tmp_path, monkeypatch):
     assert ended_by(gate_home(tmp_path, monkeypatch), signal.SIGINT) == (0, "")
+
+
+HANG = r"""
+import sys, time
+from pathlib import Path
+from tesseract_gate.home import Home
+from tesseract_gate.sense import observer
+class Hangs:
+    def poll(self, now):
+        print("polling", flush=True)
+        time.sleep(120)
+        return []
+    def snapshot(self): return {}
+observer.live_organs = lambda home, st, guard: {"executions": Hangs()}
+sys.exit(observer.run(Home(Path(sys.argv[1]))))
+"""
+
+
+@macos
+def test_a_second_ctrl_c_ends_a_poll_that_hangs(tmp_path, monkeypatch):
+    home = gate_home(tmp_path, monkeypatch)
+    child = subprocess.Popen([sys.executable, "-c", HANG, str(home.root)], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+    try:
+        assert child.stdout.readline().strip() == "polling"
+        child.send_signal(signal.SIGINT)
+        with pytest.raises(subprocess.TimeoutExpired):
+            child.wait(timeout=0.5)         # the first one asks for a clean stop: the tick is to be finished
+        child.send_signal(signal.SIGINT)
+        assert child.wait(timeout=10) == 0 and child.stderr.read() == ""
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+        child.stdout.close()
+        child.stderr.close()
+    assert observer.run(home, once=True) == 0                                    # and the next start goes on
 
 
 # --- run: the real organs --------------------------------------------------------------------------------------------
