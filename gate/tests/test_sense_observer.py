@@ -2346,6 +2346,27 @@ def test_the_day_of_a_prune_is_that_of_the_corrected_time(folder, monkeypatch):
     assert [now // DAY - MIDNIGHT // DAY for now in calls] == [-1, 0] and copy.exists()
 
 
+def test_a_broken_record_grows_old_by_the_time_that_passed(folder):
+    """Amendment 20: a clock that was set ahead makes no event old before its time, and no copy of a broken record."""
+    fake = FakeClock()
+    copy = folder / f"sense.db.broken-{T0 - 5 * DAY}"
+    copy.write_bytes(b"what was left of it")
+    st, obs = busy(folder, fake)
+    obs.tick()
+    fake.set_by(400 * DAY)
+    fake.step(MIN)
+    obs.tick()
+    fake.step(DAY)                          # under that clock the next day comes, and with it a prune
+    obs.tick()
+    assert st.meta_get("pruned_before") == str(T0 + MIN + DAY - RETAIN_DAYS * DAY) and copy.exists()
+    fake.set_by(-400 * DAY)                 # put right; and the copy, five days old when all this began, goes at 30
+    for day in range(2, RETAIN_DAYS - 5 + 1):
+        assert copy.exists(), day
+        fake.step(DAY)
+        obs.tick()
+    assert not copy.exists()
+
+
 def test_a_prune_that_fails_costs_one_tick_a_day(folder, monkeypatch):
     fake = FakeClock()
     refused = refuse(monkeypatch, "prune")

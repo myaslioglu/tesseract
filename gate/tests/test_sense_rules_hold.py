@@ -12,13 +12,14 @@ Run as a program, this file is that child: `python test_sense_rules_hold.py <an 
 from __future__ import annotations
 
 import ast
+import calendar
 import contextlib
+import dataclasses
 import fcntl
 import json
 import os
 import plistlib
 import re
-import sqlite3
 import subprocess
 import sys
 import urllib.parse
@@ -30,12 +31,12 @@ import pytest
 import sense_touch
 from hypothesis import given
 from hypothesis import strategies as st
-from sense_helpers import DAY, World, code, exec_start, startup_item
+from sense_helpers import code, exec_start, startup_item
 
 from tesseract_gate import prompts
 from tesseract_gate.home import Home
 from tesseract_gate.sense import evidence, install, observer, reports, rules, safety, store
-from tesseract_gate.sense.model import FACTS, ExecKey, Identity
+from tesseract_gate.sense.model import FACTS, Event, ExecKey, Identity
 from tesseract_gate.sense.organs import executions, kernel, selfwatch, startup
 
 TESTS = Path(__file__).resolve().parent
@@ -455,7 +456,7 @@ def test_code_given_to_an_interpreter_is_forgotten(owner, family):
 
 # --- rules that no organ's own tests hold -----------------------------------------------------------------------------
 
-BODY = ("model", "safety", "store", "evidence", "rules", "evaluate", "reports")
+BODY = ("model", "safety", "store", "evidence", "rules", "evaluate", "page", "reports")
 _IMPORT_AS = """
 import importlib, os, sys
 names = sys.argv[2:]
@@ -483,12 +484,35 @@ def test_body_modules_import_off_macos(platform):
         assert (done.returncode, done.stdout) == (0, f"{len(names)}\n"), done.stderr
 
 
+def _readme() -> str:
+    """The section about the cell."""
+    return (TESTS.parent / "README.md").read_text(encoding="utf-8").partition("## Self-perception")[2]
+
+
 def test_the_readme_shows_the_rules_the_cell_comes_with():
     """The owner tunes from that text; and every fact that a report can name is explained there."""
-    page = (TESTS.parent / "README.md").read_text(encoding="utf-8").partition("## Self-perception")[2]
+    page = _readme()
     shown, = re.findall(r"```json\n(.*?)```", page, re.DOTALL)
     assert rules.parse(shown.encode()) == rules.load(None)
     assert [fact for fact in FACTS if not re.search(rf"^\|.*`{fact}`.*\|", page, re.MULTILINE)] == []
+
+
+def test_the_readme_quotes_status_as_it_speaks(tmp_path, monkeypatch):
+    """After the first install the owner compares the page with these lines."""
+    page, at = _readme(), calendar.timegm((2027, 3, 1, 8, 15, 0))
+    quoted, = re.findall(r"```text\n(.*?)\n *```", page, re.DOTALL)
+    with contextlib.closing(store.Store.open(tmp_path / "sense")) as record:
+        record.add_event(Event(at, "organ_failure", "organ:self", {"why": "it broke"}))
+        record.add_event(Event(at, "clock_set", "observer", {"by": 60 * 3600}))
+        for key, value in {"last_tick": at, "last_count": 640, "cost_permille": 5, "cost_at": at - 300,
+                           "clock_offset": 60 * 3600}.items():
+            record.meta_set(key, str(value))
+    monkeypatch.setattr(reports, "_system_count", lambda: 643)
+    status = reports.status(tmp_path / "sense", at + 12)
+    assert {line.strip() for line in quoted.splitlines()} <= set(status.splitlines())
+    for start in ("organs whose newest event of the last hour is a failure: ", "the clock was set 2 days 12 h ahead: ",
+                  "gaps: "):
+        assert f"`{start}…`" in page and re.search(f"^{re.escape(start)}", status, re.MULTILINE), start
 
 
 def test_every_organ_starts_from_its_snapshot(tmp_path):
@@ -504,58 +528,23 @@ def test_every_organ_starts_from_its_snapshot(tmp_path):
         assert {name: organ.snapshot() for name, organ in organs.items()} == held
 
 
-@pytest.mark.parametrize("why", [{"readable": False, "why": "unfollowed:bad_path"}, {"inline": True}],
-                         ids=["not followed", "inline code"])
+@pytest.mark.parametrize("why", [{"readable": False, "why": "not_a_plist"}, {"inline": True}],
+                         ids=["not read", "inline code"])
 def test_an_item_that_joins_nothing_joins_no_earlier_start_either(why):
-    """Decision 6, in the order that is usual: launchd's start is seen before its item. An item that names a program and
-    does not tell for certain what it starts gives that program no evidence. (The control: one that does tell.)"""
+    """Decision 6, in the order that is usual: launchd's start is seen before its item. An item that was not read, or
+    that runs code from inside its own file, gives a program no evidence, whatever name stands in it. (The controls: one
+    that was followed to its end does; and so does one that was not, for it joins by the text it holds.)"""
+    program = "/Users/someone/bin/tool"
+
     def scored(**state):
         engine = evidence.Engine(rules.load(None))
-        engine.apply(exec_start(START, code(1), path="/Users/someone/bin/tool", launchd_child=True))
-        verdicts = engine.apply(startup_item(START + 60, program="/Users/someone/bin/tool", **state)).verdicts
-        return {verdict.subject for verdict in verdicts if verdict.subject == code(1)}
+        engine.apply(exec_start(START, code(1), path=program, launchd_child=True))
+        item = startup_item(START + 60, **state)               # without a name when it was not read: here it gets one
+        item = dataclasses.replace(item, attrs={**item.attrs, "program": program})
+        return {verdict.subject for verdict in engine.apply(item).verdicts if verdict.subject == code(1)}
 
     assert scored() == {code(1)} and scored(**why) == set()
-
-
-def test_a_broken_record_grows_old_by_the_time_that_passed(tmp_path):
-    """Amendment 20: a clock that was set ahead makes no event old before its time, and no copy of a broken record."""
-    folder, month = tmp_path / "sense", 30 * DAY
-    world = World(folder, START)
-    copy = folder / f"sense.db.broken-{START - 5 * DAY}"
-    copy.write_bytes(b"what was left of it")
-    world.tick(START, [exec_start(START, code(1))])
-    ahead = START + 400 * DAY
-    world.tick(ahead + 60, set_by=400 * DAY)
-    world.idle(ahead + 120, ahead + 1200)                  # long enough for a prune
-    assert START - 2 * month < int(world.store.meta_get("pruned_before")) < START and copy.exists()
-    world.tick(START + 1300, set_by=-400 * DAY)            # put right; and a month later it goes
-    for day in range(1, 27):
-        world.tick(START + day * DAY)
-    assert not copy.exists()
-    world.close()
-
-
-@pytest.mark.parametrize("number", [sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED], ids=["busy", "locked"])
-def test_a_locked_record_is_not_a_broken_one(number):
-    """Global Constraints: locked is waited for. A record that is called broken is moved aside."""
-    error = sqlite3.OperationalError("database is locked")
-    error.sqlite_errorcode = number
-    with pytest.raises(sqlite3.OperationalError), store._broken_is_store_broken():
-        raise error
-
-
-def test_a_record_that_others_hold_is_not_a_broken_one(tmp_path):
-    """Held against readers too, so that the first look at it finds it locked, before the one that writes."""
-    folder = tmp_path / "sense"
-    store.Store.open(folder).close()
-    with contextlib.closing(sqlite3.connect(folder / "sense.db", isolation_level=None)) as other:
-        for statement in ("PRAGMA locking_mode = EXCLUSIVE", "BEGIN EXCLUSIVE",
-                          "INSERT INTO meta(key, value) VALUES ('held', '1')", "COMMIT"):
-            other.execute(statement)
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
-            store.Store.open(folder, wait=0.2)
-    store.Store.open(folder).close()
+    assert scored(readable=False, why="unfollowed:bad_path") == {code(1)}
 
 
 # --- a whole cell, and what it does ----------------------------------------------------------------------------------
@@ -707,7 +696,7 @@ class Life:
                 self._item("tool", Program=program)
             if minutes == 6:
                 self.gate.config_file.write_text(f"# changed: {CONTENT}\n")
-        return minutes >= 15                                # long enough for a prune
+        return minutes >= 15                                # until every organ has looked again, and the cost is known
 
     def lead(self) -> dict:
         """Installed, at work for a quarter of an hour, reported on, begun again on a record that broke, and removed."""

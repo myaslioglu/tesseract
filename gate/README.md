@@ -454,16 +454,21 @@ All of it stays on this Mac, in `sense/` in the gate's home
 newest rows, in `sense.db-wal` beside it.
 
 - **Events go, what was seen stays.** Events and verdicts are deleted after
-  about 30 days. But every program, every script, every address that one of them
-  reached, every startup item and every sign-in source that the cell has ever
-  seen stays in the record, with the time it was first and last seen: that is
-  how the cell knows what is new. To forget all of it, run
-  `gate sense uninstall` and delete the folder `~/.tesseract-gate/sense/`.
-- **A broken record** is moved aside, kept as `sense.db.broken-…` for 30 days,
-  and a new one is begun. `status` and the reports speak of a reset then: from
-  that moment everything is new again.
+  about 30 days ("Time" below says when it can be more or less). What stays is
+  the newest event of each startup item, and a list of every program, every
+  script, every address that one of them reached, every startup item and every
+  sign-in source that the cell has ever seen, with the time it was first and
+  last seen: that is how the cell knows what is new. To forget all of it, run
+  `gate sense uninstall` and delete the folder `~/.tesseract-gate/sense/`. Your
+  own `rules.json` lies there too, if you have made one.
+- **A broken record** is moved aside, kept as `sense.db.broken-…` for about 30
+  days, and a new one is begun. `status` and the reports speak of a reset then:
+  from that moment everything is new again, and the three days of the baseline
+  (see below) begin again too.
 - **A cell that cannot use its record at all** ends. macOS starts it again every
-  30 seconds, and each time it adds a line to `agent.err` in the same folder.
+  30 seconds, and each time it writes the reason into `agent.err` in the same
+  folder. When that goes on and the disk is not full, delete the record as
+  above.
 
 ### What it never does
 
@@ -524,7 +529,7 @@ counted.
 | `gate sense status` | does it run, what did it see today, what can it not read, what does it cost |
 | `gate sense report [--day YYYY-MM-DD] [--all]` | what was new on one day (today without `--day`), what would have alerted and why, and first of all when nobody watched; a list stops at 20 without `--all` |
 | `gate sense eval --rules FILE [--days N]` | replay the record under other rules (see below) |
-| `gate sense run [--once]` | watch in this window instead, until Ctrl-C; with `--once` take one look |
+| `gate sense run [--once]` | watch in this window instead, until Ctrl-C (a second one does not wait for the look under way); with `--once` take one look |
 
 `status` and `report` exit 0 also when the cell does not run: read their first
 lines. They exit 23 when the record cannot be read. `install` and `uninstall`
@@ -555,10 +560,12 @@ are one small file. These are the ones the cell comes with:
    It goes through the record again and lists, day by day, what would have
    alerted or acted, and for which facts. `--days N` takes the last N days only.
 2. The first line says whether the **bar** is met: at most three subjects that
-   would alert on any day, and at most one that would act in any seven days, the
-   first three days not counted. The exit code says it too: **0** the bar is
-   met; **1** it is not met, or cannot be judged yet, or there is no record;
-   **2** the rule file cannot be used; **23** the record cannot be read.
+   would alert on any day, and at most one that would act in any seven days. The
+   first three days are not counted, and a day on which the cell saw nothing at
+   all, because it did not run or could read nothing, is not judged. The exit
+   code says it too: **0** the bar is met; **1** it is not met, or cannot be
+   judged yet, or there is no record; **2** the rule file cannot be used; **23**
+   the record cannot be read.
 3. When you are content, save the file as `rules.json` in the cell's folder
    (`~/.tesseract-gate/sense/`) and run `gate sense install` again: the cell
    reads it when it starts. When it cannot use the file, `gate sense status`
@@ -598,7 +605,8 @@ This stage is evidence, not a guard. Stated plainly:
   outside the guarded folders, in `/tmp` and your own temporary folder, in
   `/Users/Shared` and in Homebrew's folders; and only when it has a usual ending
   (`.py`, `.sh`, …), is one file with one name, and is not larger than 1 MiB.
-  Any other script is known by its path alone.
+  Any other script is known by its path alone, and one whose path cannot be told
+  for certain only as `a script that could not be checked`.
 
 **Startup items**
 
@@ -609,22 +617,38 @@ This stage is evidence, not a guard. Stated plainly:
     off inside a comment, a comment inside a value, a comment with `&` or `--`
     in it, Windows line ends, and other unusual forms (plain comments between
     the settings are fine). Or the file cannot be read at all;
-  - it runs a command from inside its own file (`sh -c …`, `python3 -m …`), or
-    names a script without its full path;
-  - its program or script lies in a guarded folder, or behind a link into one.
-    `~/Library` matters most here: many apps keep their updaters in it.
+  - it starts an interpreter with code that the cell cannot name: a command from
+    inside the item's own file (`sh -c …`), a module (`python3 -m …`), or a
+    script without its full path, which the cell then does not find;
+  - its program or script lies in a guarded folder or behind a link into one, or
+    its path cannot be followed for another reason, such as a folder that you
+    may not open. `~/Library` matters most here: many apps keep their updaters
+    in it.
 
   Such an item alerts when it is new or changed. When it is both within 25
-  hours, as with an installer that writes its file twice, it would act. It is
-  joined with what it starts only when it names a path in a guarded folder
-  outright.
+  hours, as with an installer that writes its file twice, it would act. In the
+  third case it can still be joined with what it starts, which then gets the
+  points of `started_by_startup`: with a program that it names by its own path
+  and not by a link's, and with a script in a guarded folder (`.sh`, `.py`, …)
+  either way.
+- When nothing stands at the full path that an item gives for its program or
+  script, that is as a rule one event and no alert of its own. So a script that
+  deletes itself as it starts, and is put back for the next login, stays quiet.
+  When the file comes later, that is a change of the item, and within 25 hours
+  it alerts.
 - An item that starts its program through a launcher such as `/usr/bin/env` is
   joined with the launcher alone. One that names its program without the full
   path is joined with nothing, unless that is an interpreter and its script has
   the full path. Neither alerts for that.
+- Two more stay quiet. An item can name its script as standard input
+  (`StandardInPath`) and let the shell read `/dev/stdin`: the report then shows
+  `/dev/fd/0` as the script. And a program that renames its own file as it
+  starts, or that has a second name (a hard link), can run under another name
+  than the item's: then the two are not joined.
 - An item whose file cannot be read at all, because it is a link to another
   place, larger than 1 MiB or not yours to read, is seen when it comes and goes,
-  not when its content is exchanged.
+  not when its content is exchanged. Nor does an item tell when something else
+  comes to stand behind a path that the cell does not follow.
 - The cell lists its own startup item like any other. Since that one starts a
   Python module, it alerts once, when you install the cell.
 
@@ -636,11 +660,12 @@ This stage is evidence, not a guard. Stated plainly:
   network services carry in ways that its list of connections does not show.
 - Which side began is worked out from that list. A program can arrange its
   connection so that it looks like a visitor's, which counts as nothing new.
-- Of one program at most 50 new connections are named at a look. The others are
-  counted, the report says how many, and those that last are named later. One
-  that looks like a visitor's and is opened anew before every look may never be
-  named. And when a program opens so many that the list takes more than five
-  seconds, no connection of that look is named; the report shows a failure then.
+- Of one running program at most 50 new connections are named at a look. The
+  others are counted, the report says how many, and those that last are named
+  later. One that looks like a visitor's and is opened anew before every look
+  may never be named. And when a program opens so many that the list takes more
+  than five seconds, no connection of that look is named; the report shows a
+  failure then.
 - A connection belongs to whoever holds it: what a script fetches with `curl` is
   `curl`'s. A script has its own connections only when the cell knows which
   script it is; all others share those of their interpreter.
@@ -658,13 +683,20 @@ This stage is evidence, not a guard. Stated plainly:
 **Time**
 
 - A day is a UTC day. The report of a day whose events are deleted says so.
-  After the clock was set ahead they are kept longer, and `status` says so.
+- Events are kept for about 30 days. After the clock was wrong, on a Mac that is
+  never on for more than a few minutes, and on a virtual one that is suspended
+  for days, some stay for weeks or months more, so that none goes too early. The
+  days by which the clock was set ahead do not count toward the 30, and `status`
+  says so.
 - The cell trusts the Mac's clock. While it runs, it notices a clock that is set
   back, or ahead by more than a day; ahead by less looks like time that nobody
-  watched. A clock that is already wrong when the cell starts is believed: after
-  ten minutes the cell may delete events that are younger than 30 days.
-- After the clock was set back, `gate sense eval --days N` can say something a
-  little different from what the cell said at the time.
+  watched. A clock that is already wrong when the cell starts is believed after
+  ten minutes. Then events can go before their 30 days, and all of them do when
+  it is a month ahead.
+- When the clock stands in 2001 for more than ten minutes, as with an empty
+  battery, `status` says from then on that the record began there.
+- After the clock was set by days, `gate sense eval` can say something a little
+  different from what the cell said at the time.
 
 **Paths**
 
@@ -703,7 +735,8 @@ gate sense install
 - A gate home of your own (`GATE_HOME`) goes into the startup item. Give the
   other commands the same one.
 - After `gate update` run `gate sense install` again. Until then the old code
-  goes on running.
+  goes on running. The report shows the update as a change of the gate file
+  `package`.
 - `uninstall` removes the startup item, stops the cell, and says `removed: …`
   only when launchd has answered that it is gone. The record stays in
   `~/.tesseract-gate/sense/`; delete that folder by hand. Run it before you
@@ -723,11 +756,21 @@ A few things only a real Mac can show. Go through them once:
    launchctl print gui/$(id -u)/local.tesseract-gate.sense | grep -E 'state =|pid =|exit'
    ```
 
-3. After a quarter of an hour `gate sense status` says `observer: running`, with
-   two numbers of processes that are close to each other, a cost under 2%, and
-   no organ whose newest event is a failure. The file
-   `~/.tesseract-gate/sense/agent.err` is empty, and macOS has not asked you
-   whether something may read a folder of yours.
+3. After a quarter of an hour `gate sense status` says, among other lines:
+
+   ```text
+   observer: running, last tick noted 12 s ago (2027-03-01 08:15 UTC)
+   processes at the last look: 640 (the system lists 643 now)
+   cost: 0.5% of one core, measured at 08:10 UTC
+   ```
+
+   The two numbers of processes are close to each other, the cost is under 2%,
+   and there is no line
+   `organs whose newest event of the last hour is a failure: …`. The file
+   `~/.tesseract-gate/sense/agent.err` is empty, or holds only the line
+   `tesseract-gate: dev mode (…)`, once for each start: a gate without a release
+   statement writes it (see "Updates" above). macOS has not asked you whether
+   something may read a folder of yours.
 4. `gate sense install` once more, while the cell runs: 0 again after a few
    seconds. The command of step 2 now shows another `pid`, and
    `pgrep -fl 'tesseract_gate.cli sense run'` exactly one process. Should the
@@ -736,9 +779,11 @@ A few things only a real Mac can show. Go through them once:
    2 finds nothing any more, and a second `uninstall` says `nothing was
    installed`.
 6. `gate sense install`, then log out and in: steps 2 and 3 hold again.
-7. After the first night `gate sense status` has no line about the clock: a
-   night's sleep must show as time that nobody watched, not as a clock that was
-   set.
+7. After the first night `gate sense status` shows the hours of sleep as time
+   that nobody watched (`gaps: …`), and no line begins with `the clock`. Look
+   again when the Mac has slept for more than a day. Only then could the cell
+   take sleep for a clock that was set, and this line would be wrong:
+   `the clock was set 2 days 12 h ahead: …`.
 
 ## Development
 

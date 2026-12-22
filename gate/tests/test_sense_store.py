@@ -300,6 +300,24 @@ def test_busy_past_the_wait_is_operational_error_not_broken(folder):
     Store.open(folder).close()                    # nothing was harmed
 
 
+@pytest.mark.parametrize("number", [sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED], ids=["busy", "locked"])
+def test_a_locked_record_is_not_a_broken_one(number):
+    """Global Constraints: locked is waited for. A record that is called broken is moved aside."""
+    error = sqlite3.OperationalError("database is locked")
+    error.sqlite_errorcode = number
+    with pytest.raises(sqlite3.OperationalError), store._broken_is_store_broken():
+        raise error
+
+
+def test_a_record_that_others_hold_is_not_a_broken_one(folder):
+    """Held against readers too, so that the first look at it finds it locked, before the one that writes."""
+    Store.open(folder).close()
+    with alarm(5), held(folder / "sense.db", "file"):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            Store.open(folder, wait=0.2)
+    Store.open(folder).close()
+
+
 def test_a_write_waits_for_a_busy_record(folder):
     record = Store.open(folder, wait=5)
     with alarm(5), held(folder / "sense.db") as holder:
