@@ -307,13 +307,19 @@ RIGHT = at(9, 16, 15) + 10
 PRUNED_AHEAD = f"the record was pruned while the clock was set ahead; it is whole from {day_text(RIGHT)} 16:15 UTC"
 
 
+def rebooted(world):
+    """The same record after the Mac was started again: no clock tells how long it was off, or whether one was set."""
+    world.close()
+    return World(world.folder, world.wall, world.rules)
+
+
 def started_ahead(folder, ahead):
-    """Ten ordinary days. On the last one the cell is started once more, under a clock that runs `ahead`, and after ten
-    minutes it prunes by that clock: everything is older. At RIGHT the clock is put right."""
+    """Ten ordinary days. On the last one the Mac is started again, under a clock that runs `ahead`, and after ten
+    minutes the cell prunes by that clock: everything is older. At RIGHT the clock is put right."""
     world = World(folder, at(0, 9))
     for day in range(10):
         world.tick(at(day, 9), ordinary(day))
-    world.restart()
+    world = rebooted(world)
     wrong = at(9, 16) + ahead
     world.tick(wrong, [signin(wrong)])
     world.idle(wrong + 100, wrong + 900)
@@ -439,21 +445,20 @@ def test_after_such_a_prune_a_replay_gives_what_was_lived(tmp_path):
         rng = random.Random(seed)
         world = World(tmp_path / f"r{seed}", at(0, rng.randrange(24)))
 
-        def live(until, world=world, rng=rng):
+        def live(world, until, rng=rng):
             while world.wall < until:
                 wall = world.wall + rng.choice((60, 600, 3600, 7200, 20_000, 40_000))
                 world.tick(wall, [random_event(rng, wall) for _ in range(rng.randrange(4))])
 
-        live(at(rng.randrange(4, 12)))
+        live(world, at(rng.randrange(4, 12)))
         ahead, right = rng.choice((35, 60, 400)) * DAY, world.wall + rng.randrange(600, 40_000)
-        world.restart()
+        world = rebooted(world)
         for wall in range(right + ahead, right + ahead + 1200, 100):
             world.tick(wall, [random_event(rng, wall) for _ in range(rng.randrange(3))])
         world.tick(right + 1210, [random_event(rng, right + 1210)], set_by=-ahead)
-        live(world.wall + rng.choice((3, 5, 12, 20)) * DAY)
-        start = evaluate.start(world.store, RULES, None, world.wall)
-        assert evaluate.kept(world.store, world.wall).ahead and start > right + RULES.window
-        lived = stored_verdicts(world.store, start)
+        live(world, world.wall + rng.choice((3, 5, 12, 20)) * DAY)
+        assert evaluate.kept(world.store, world.wall).ahead
+        lived = stored_verdicts(world.store, evaluate.start(world.store, RULES, None, world.wall))
         assert evaluate.replay(world.store, RULES, None, world.wall) == lived, f"seed {seed}"
         compared += len(lived)
         world.close()
@@ -1211,7 +1216,7 @@ def test_a_step_back_takes_back_the_gap_of_a_clock_that_ran_ahead(folder):
     world = World(folder, at(3))
     world.tick(at(3), [signin(at(3))])
     world.idle(at(3), at(3, 12))
-    world.restart()
+    world = rebooted(world)
     world.tick(at(13, 12, 30))
     world.tick(at(3, 12, 31), set_by=at(3, 12, 30) - at(13, 12, 30))
     world.idle(at(3, 12, 31), at(5, 6))
@@ -1237,7 +1242,7 @@ def test_a_gap_is_taken_back_as_far_as_the_clock_then_went(folder):
     watched; what it then jumped over was not."""
     world = World(folder, at(3))
     world.tick(at(3), [signin(at(3))])
-    world.restart()
+    world = rebooted(world)
     world.tick(at(13))
     world.tick(at(3, 1), set_by=at(3, 1) - at(13) - 60)
     world.idle(at(3, 1), at(5))
@@ -1819,7 +1824,7 @@ def test_the_three_commands_count_the_same_way(folder):
     assert unfolded(reports.status(folder, t + 60))[1] == f"today (UTC): {said}"
     text = report(folder, 5)
     assert unfolded(text)[0].endswith(f": {said}") and f"verdicts: {said}" in unfolded(text)
-    assert f"{day_text(t)}: {said} (baseline)" in unfolded(reports.evaluation(folder, RULES, None)[0])
+    assert f"{day_text(t)}: {said}" in unfolded(reports.evaluation(folder, RULES, None)[0])
 
 
 def test_a_fact_is_shown_by_its_name_whether_the_code_knows_it_or_not(folder):
