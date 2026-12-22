@@ -205,7 +205,7 @@ tells only that.
 ## The hive
 
 A shared board of marks. A mark says who left it, what it is (alarm, need, being
-repaired, "I learned this depth") and how strong; it fades in a few days. Beings
+repaired, "I learned this craft") and how strong; it fades in a few days. Beings
 leave marks by reflex in this stage: a being that is attacked leaves an alarm,
 one that is starving leaves need. They sense the marks as part of their own
 senses, and that is the only way beings affect each other's choices. The world
