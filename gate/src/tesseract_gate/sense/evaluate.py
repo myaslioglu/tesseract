@@ -32,8 +32,8 @@ DAY = 86_400
 WEEK_DAYS = 7
 MAX_ALERTS_A_DAY = 3
 MAX_ACTS_A_WEEK = 1
-_NO_ITEM = tuple(kind for kind in EVENT_KINDS if kind != "startup_item")     # what a prune keeps none of
-_NOTHING_SEEN = ("organ_failure", "gap", "clock_back", "clock_set")          # an organ or the observer about itself
+_NO_STATE = tuple(kind for kind in EVENT_KINDS if kind not in ("startup_item", "pace"))      # a prune keeps none of these
+_NOTHING_SEEN = ("organ_failure", "gap", "clock_back", "clock_set", "pace")  # an organ or the observer about itself
 _YEARS_1_TO_9999 = (-62_135_596_800, 253_402_300_799)
 _WHOLE = re.compile(r"-?[0-9]+", re.ASCII)
 
@@ -95,15 +95,16 @@ def kept(store: Store, now: int | None = None) -> Kept | None:
 
     A cutoff that is not RETAIN_DAYS old is from a prune under a clock that ran ahead. When that prune deleted all there
     was, whatever the record holds from before the cutoff was stored later, by a clock put right, and the record is
-    whole from the first of these events on. (A startup item is none of them: a prune keeps the newest event of each,
-    however old.) This goes on after the time has passed the cutoff, until a prune by the right clock gets there."""
+    whole from the first of these events on. (A startup item is none of them, nor is the cell's pace: a prune keeps the
+    newest event of each, however old.) This goes on after the time has passed the cutoff, until a prune by the right
+    clock gets there."""
     cutoff, start = pruned_before(store), began(store)
     if cutoff is None or start is None or cutoff <= start:
         return None
     if now is None or cutoff <= now - RETAIN_DAYS * DAY:
         return Kept(cutoff, False)
     unread = store.bad_rows
-    with contextlib.closing(store.events(since=start, kinds=_NO_ITEM)) as events:
+    with contextlib.closing(store.events(since=start, kinds=_NO_STATE)) as events:
         first = min((event.ts for event in events), default=cutoff)
     store.bad_rows = unread                                # only looked at: a row counts where it is read
     if first == start:                                     # what the record began with is still there

@@ -19,10 +19,10 @@ from pathlib import Path
 
 import pytest
 from sense_helpers import (D0, DAY, RULES, TOOL, World, build, code, connection, day_text, exec_start, failure,
-                           gate_file, last_when, rules_text, signin, startup_item, stored_verdicts, unfolded)
+                           gate_file, last_when, pace, rules_text, signin, startup_item, stored_verdicts, unfolded)
 
 from tesseract_gate.cli import main
-from tesseract_gate.sense import BASELINE_DAYS, RETAIN_DAYS, evaluate, evidence, reports, rules, store
+from tesseract_gate.sense import BASELINE_DAYS, RETAIN_DAYS, evaluate, evidence, observer, reports, rules, store
 from tesseract_gate.sense.evaluate import Kept
 from tesseract_gate.sense.evidence import Verdict
 from tesseract_gate.sense.model import Event
@@ -414,6 +414,7 @@ def test_a_record_with_only_startup_items_left_is_whole_from_the_cutoff(folder):
     with opened(folder) as st:
         st.touch("signin:alice@(local)", "signin", at(0, 8))           # its events are deleted
         st.add_event(startup_item(at(0, 9)))
+        st.add_event(pace(at(0, 10), 2))                               # and this a prune keeps in the same way
         st.meta_set("pruned_before", str(at(30)))                      # by a clock that ran ahead
         assert evaluate.kept(st, at(2)) == Kept(at(30), True)
         assert evaluate.start(st, RULES, None, at(2)) is None
@@ -583,7 +584,8 @@ def test_a_day_on_which_no_organ_saw_anything_is_not_judged(folder):
     """Every organ fails for a week, and the Mac sleeps at night: failures and gaps are events, and no sign of quiet."""
     world = World(folder, at(0, 9))
     for day in range(8):
-        world.tick(at(day, 9), [failure(at(day, 9), organ) for organ in ("executions", "connections", "startup")])
+        world.tick(at(day, 9), [failure(at(day, 9), organ) for organ in ("executions", "connections", "startup")]
+                   + [pace(at(day, 9), 1 + day % 2)])
     text, met = reports.evaluation(folder, RULES, None, world.wall)
     assert not met and unfolded(text)[0] == (
         "the bar cannot be judged yet: the replay holds no day to judge after the record's first 3")
@@ -1353,6 +1355,72 @@ def test_a_clock_that_was_set_is_told_and_is_no_gap(folder):
     assert head(report(folder, 12, at(5)))[1:3] == [
         "that day has not come yet; its events were stamped by a clock that ran ahead", said]
     assert "the clock stepped back: 1 time, by 10 days at most" in head(report(folder, 2, at(20)))
+
+
+def looks(folder, day, now=None):
+    """What the top of a day's page says of how often the cell looked."""
+    return [line for line in head(report(folder, day, now)) if "were looked at" in line]
+
+
+def test_a_report_says_from_when_on_how_often_the_cell_looked(folder):
+    """Slowed at 08:13 on day 4, and once more two hours later; on day 6 it comes back in two steps. While it looks as
+    often as it can, and of a day on which nobody watched, no page says a word of it."""
+    with opened(folder) as st:
+        for n in (3, 4, 5, 6, 7):
+            st.add_event(signin(at(n, 12)))
+        for ts, stretch in ((at(4, 8, 13), 2), (at(4, 10, 20), 4), (at(6, 14, 5), 2), (at(6, 15), 1), (at(7, 23), 2)):
+            st.add_event(pace(ts, stretch))
+        st.add_event(Event(at(9), "gap", "observer", {"from": at(7, 23, 30), "to": at(9)}))
+        st.touch("signin:alice@(local)", "signin", at(3))
+        st.meta_set("last_tick", str(at(9)))
+    slow = "programs were looked at every {} s and connections every {} s from {} on"
+    assert {n: looks(folder, n, at(12)) for n in range(2, 11)} == {
+        2: [], 3: [], 4: [slow.format(4, 30, "08:13"), slow.format(8, 60, "10:20")],
+        5: [slow.format(8, 60, "00:00")],
+        6: [slow.format(8, 60, "00:00"), slow.format(4, 30, "14:05"), slow.format(2, 15, "15:00")],
+        7: [slow.format(4, 30, "23:00")], 8: [], 9: [], 10: []}
+    top = head(report(folder, 8, at(12)))
+    assert "  not watched from 00:00 to 24:00" in top                  # and no gap is lost beside such an event
+    assert "how often" not in "".join(top)
+
+
+def test_a_change_at_midnight_is_one_line_and_an_unreadable_one_is_said(folder):
+    with opened(folder) as st:
+        for ts, stretch in ((at(3, 9), 2), (at(4), 1), (at(4, 9), "often"), (at(5, 9), 2)):
+            st.add_event(pace(ts, stretch))
+        for n in (4, 5):
+            st.add_event(signin(at(n, 12)))
+        st.meta_set("last_tick", str(at(6)))
+    unread = "how often programs and connections were looked at from {} on cannot be read"
+    assert looks(folder, 4) == ["programs were looked at every 2 s and connections every 15 s from 00:00 on",
+                                unread.format("09:00")]
+    assert looks(folder, 5) == [unread.format("00:00"), "programs were looked at every 4 s and connections every 30 s"
+                                                        " from 09:00 on"]
+
+
+def test_many_changes_are_a_list_that_is_cut_like_any_other(folder):
+    with opened(folder) as st:
+        for n in range(25):
+            st.add_event(pace(at(4, 1, 2 * n), 1 + n % 2))
+    assert len(looks(folder, 4)) == 20 and "... and 5 more (--all lists them)" in head(report(folder, 4))
+    assert sum("were looked at" in line for line in head(report(folder, 4, every=True))) == 25
+
+
+def test_the_page_reads_what_the_observer_tells_also_after_its_event_is_old(folder, monkeypatch):
+    """The cell is over its budget on day 1 and within it from then on, but never below half of it: it stays slowed. A
+    prune deletes what is older than thirty days, and the days after still say how often it looked."""
+    used, world = [0.0], World(folder, at(0, 9) - 60)
+    monkeypatch.setattr(observer, "_cpu", lambda: used[0])
+    for day in range(41):
+        used[0] += (world.passed + at(day, 9) - world.wall) * (0.05 if day == 1 else 0.0) + DAY * 0.015
+        world.tick(at(day, 9), [signin(at(day, 9))])
+    st = world.store
+    assert int(st.meta_get("pruned_before")) == at(10, 9) and st.meta_get("stretch") == "2"
+    assert [(event.ts, dict(event.attrs)) for event in st.events(kinds=("pace",))] == [(at(1, 9), {"stretch": 2})]
+    assert evaluate.start(st, RULES) == at(10, 9) + RULES.window       # such a kept row is no beginning
+    world.close()
+    slow = "programs were looked at every 4 s and connections every 30 s from 00:00 on"
+    assert looks(folder, 12, at(40, 10)) == looks(folder, 40, at(40, 10)) == [slow]
 
 
 def test_the_top_says_baseline_and_reset(folder):
@@ -2210,7 +2278,7 @@ def test_events_whose_attributes_have_other_types_stop_no_command(folder):
         "startup_item": ("change", "scope", "readable", "why", "label", "program", "program_location", "script",
                          "inline"),
         "signin": ("tty", "when"), "gate_file": ("change",), "organ_failure": ("why", "scope"), "gap": ("from",),
-        "clock_set": ("by",), "clock_back": ("from", "to")}
+        "clock_set": ("by",), "clock_back": ("from", "to"), "pace": ("stretch",)}
     subjects = ("", ":", "program:", "program:code:", "script:", "startup:", "signin:", "gatefile:", "organ:",
                 "nothing")
     build(folder, [(at(0, 9), [signin(at(0, 9))])])

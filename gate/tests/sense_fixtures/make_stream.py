@@ -48,9 +48,11 @@ def _hash(name: str, digits: int) -> str:
 
 
 def _program(cls: str, name: str, location: str, path: str, *, own: bool = True) -> dict:
+    """Local code is known by its hash; what it calls itself is no more than a claim."""
     subject = {"platform": f"program:platform:com.example.{name}", "local": f"program:code:{_hash(name, 40)}",
                "team": f"program:team:EXAMPLE123:com.example.{name}"}[cls]
-    return {"subject": subject, "cls": cls, "location": location, "path": path, "own": own}
+    return {"subject": subject, "cls": cls, "cdhash": _hash(name, 40), "location": location, "path": path, "own": own,
+            "claimed_identifier": name if cls == "local" else None}
 
 
 def _script(path: str, location: str, *, read: bool) -> dict:
@@ -89,17 +91,24 @@ class Mac:
         self.pids[program["subject"]] = pid, _ = (1 if program is LAUNCHD else self.last_pid), ts
         ppid = 0 if program is LAUNCHD else self.pids[parent["subject"]][0]
         self.say(ts, "exec_start", program["subject"], exec=f"{pid}.{ts}000000.1", cls=program["cls"],
+                 cdhash=program["cdhash"], claimed_identifier=program["claimed_identifier"],
                  location=program["location"], path=program["path"], ppid=ppid,
                  parent=parent["subject"] if ppid else None, own=program["own"], launchd_child=ppid == 1,
                  responsible=(program if ppid == 1 else parent)["subject"] if program["own"] else None,
                  self=False, **script)
 
-    def end(self, ts: int, program: dict) -> None:
-        pid, started = self.pids.pop(program["subject"])
-        self.say(ts, "exec_end", program["subject"], exec=f"{pid}.{started}000000.1", while_down=False)
+    def _execution(self, program: dict) -> str:
+        pid, started = self.pids[program["subject"]]
+        return f"{pid}.{started}000000.1"
 
-    def connect(self, ts: int, subject: str, remote: str, direction: str = "out") -> None:
-        self.say(ts, "connection", subject, remote=remote, proto="TCP", direction=direction)
+    def end(self, ts: int, program: dict) -> None:
+        self.say(ts, "exec_end", program["subject"], exec=self._execution(program), while_down=False)
+        del self.pids[program["subject"]]
+
+    def connect(self, ts: int, program: dict, remote: str, direction: str = "out", script: dict = NO_SCRIPT) -> None:
+        """A connection belongs to the script, when the program runs one."""
+        self.say(ts, "connection", script["script"] or program["subject"], exec=self._execution(program), remote=remote,
+                 proto="TCP", direction=direction)
 
     def item(self, ts: int, path: str, change: str, program: str | None, *, scope: str = "user-agent",
              script: str | None = None, location: str = "unknown", why: str | None = None) -> None:
@@ -116,9 +125,9 @@ class Mac:
         self.say(ts, "signin", f"signin:alice@{source}", tty=tty, when=when)
 
     def one_run(self, ts: int, program: dict, remote: str, parent: dict = LAUNCHD, script: dict = NO_SCRIPT) -> None:
-        """It starts, connects out and ends. A connection belongs to the script, when one runs."""
+        """It starts, connects out and ends."""
         self.start(ts, program, parent, script)
-        self.connect(ts + 15, script["script"] or program["subject"], remote)
+        self.connect(ts + 15, program, remote, script=script)
         self.end(ts + 30, program)
 
 
@@ -144,11 +153,11 @@ def _a_day(mac: Mac, day: int) -> None:
     mac.sign_in(morning)
     mac.start(morning, updater)
     mac.start(morning + 2, TERMINAL)
-    mac.connect(morning + 15, updater["subject"], server)
+    mac.connect(morning + 15, updater, server)
     mac.one_run(at(1, 30), NOTES, "192.0.2.25:443", TERMINAL)
     if day >= 3:
         mac.start(at(2, 10), EDITOR)
-        mac.connect(at(2, 10) + 15, EDITOR["subject"], "[2001:db8::40]:443")
+        mac.connect(at(2, 10) + 15, EDITOR, "[2001:db8::40]:443")
     mac.start(at(4, 40), PYTHON, script=BACKUP)
     mac.end(at(4, 40) + 90, PYTHON)
     _of_its_own(mac, day, at)
@@ -164,7 +173,7 @@ def _of_its_own(mac: Mac, day: int, at) -> None:
         mac.one_run(at(7, 30), package, f"198.51.100.{day}:443", TERMINAL)
     if day == 2:
         mac.start(at(8, 30), PYTHON, TERMINAL)
-        mac.connect(at(8, 30) + 30, PYTHON["subject"], "192.0.2.77:50123", "in")
+        mac.connect(at(8, 30) + 30, PYTHON, "192.0.2.77:50123", "in")
         mac.end(at(8, 30) + 60, PYTHON)
     if day == 3:
         mac.say(at(9, 30), "organ_failure", "organ:connections", why="lsof gave no answer")
@@ -176,7 +185,7 @@ def _of_its_own(mac: Mac, day: int, at) -> None:
         begun = at(6, 30)
         mac.one_run(begun, CONVERTER, "203.0.113.80:443", TERMINAL)
         mac.start(begun + 120, CONVERTER)
-        mac.connect(begun + 135, CONVERTER["subject"], "203.0.113.80:443")
+        mac.connect(begun + 135, CONVERTER, "203.0.113.80:443")
         mac.item(begun + 180, CONVERTER_ITEM, "new", CONVERTER["path"])
     if day == 7:
         mac.end(at(3), CONVERTER)
@@ -186,7 +195,7 @@ def _of_its_own(mac: Mac, day: int, at) -> None:
         mac.item(at(3), f"{HOME}/Library/LaunchAgents/com.example.menu.plist", "new", None, why="not_a_plist")
     if day == 10:
         mac.start(at(0, 10), GAME, TERMINAL)
-        mac.connect(at(9, 30), GAME["subject"], "203.0.113.10:443")
+        mac.connect(at(9, 30), GAME, "203.0.113.10:443")
         mac.end(at(9, 30) + 30, GAME)
 
 

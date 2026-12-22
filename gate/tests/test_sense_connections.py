@@ -325,7 +325,7 @@ def test_organ_reports_the_fixture_with_directions(lsof):
         ("connection", i, "192.0.2.1", "ICMP", "out"),
         ("connection", i, "198.51.100.30:22", "TCP", "out"),
     ])
-    assert all(set(e.attrs) == {"remote", "proto", "direction"} for e in events if e.kind == "connection")
+    assert all(set(e.attrs) == {"exec", "remote", "proto", "direction"} for e in events if e.kind == "connection")
     assert failures(events) == ["lsof output not understood"]
     assert [e.subject for e in events if e.kind == "organ_failure"] == ["organ:connections"]
 
@@ -409,7 +409,7 @@ def test_at_most_max_new_events_per_pid_per_poll(lsof):
     text = listing(proc(7, *(out_conn(50000 + n, f"198.51.100.{n % 250}:{1000 + n}", fd=10 + n) for n in range(200))),
                    proc(8, out_conn(51000, "203.0.113.9:443")))
     lsof((0, text))
-    organ = ConnectionOrgan({7: "busy", 8: "calm"}.get)
+    organ = ConnectionOrgan({7: "busy", 8: "calm"}.get, {7: "7.1.1", 8: "8.1.1"}.get)
     seen = set()
     for left in (150, 100, 50, 0):
         events = organ.poll(1)
@@ -420,7 +420,7 @@ def test_at_most_max_new_events_per_pid_per_poll(lsof):
         seen.update(e.attrs["remote"] for e in plain)
         if left:
             assert [dict(e.attrs) for e in more] == [
-                {"remote": None, "proto": None, "direction": "out", "more": left}]
+                {"exec": "7.1.1", "remote": None, "proto": None, "direction": "out", "more": left}]
         else:
             assert more == []
     assert len(seen) == 200
@@ -561,6 +561,49 @@ def test_a_reused_pid_with_another_subject_starts_fresh(lsof):
     assert summary(organ.poll(2)) == [("connection", "program:new", "203.0.113.9:443", "TCP", "out")]
 
 
+def told(events):
+    """(subject, execution, address) of each connection, in the order of the listing."""
+    return [(e.subject, e.attrs["exec"], e.attrs["remote"]) for e in events if e.kind == "connection"]
+
+
+def test_a_connection_names_the_execution_it_belongs_to(lsof):
+    """Three of one program run at once, and two of them reach the same address."""
+    lsof((0, listing(proc(7, out_conn(50000, "203.0.113.9:443")), proc(8, out_conn(50001, "203.0.113.9:443")),
+                     proc(9, out_conn(50002, "198.51.100.1:80")))))
+    organ = ConnectionOrgan(lambda pid: "program:platform:com.example.curl", lambda pid: f"{pid}.1000.{pid + 1}")
+    curl = "program:platform:com.example.curl"
+    assert told(organ.poll(1)) == [(curl, "7.1000.8", "203.0.113.9:443"), (curl, "8.1000.9", "203.0.113.9:443"),
+                                   (curl, "9.1000.10", "198.51.100.1:80")]
+    assert organ.poll(2) == []
+
+
+def test_a_connection_of_another_execution_of_the_same_program_is_told_again(lsof):
+    """A server that starts itself anew inside its process keeps its pid, its name and its address: without this the
+    record would say that the second one never connected."""
+    lsof((0, listing(proc(7, out_conn(50000, "203.0.113.9:443")))))
+    running = {7: "7.1000.1"}
+    organ = ConnectionOrgan({7: "program:x"}.get, running.get)
+    assert told(organ.poll(1)) == [("program:x", "7.1000.1", "203.0.113.9:443")]
+    running[7] = "7.1000.2"
+    assert told(organ.poll(2)) == [("program:x", "7.1000.2", "203.0.113.9:443")] and organ.poll(3) == []
+
+
+def test_an_execution_that_cannot_be_asked_for_leaves_the_connection_for_the_next_look(lsof):
+    lsof((0, listing(proc(7, out_conn(50000, "203.0.113.9:443")))))
+    broken = [True]
+
+    def exec_of(pid):
+        if broken[0]:
+            raise RuntimeError("kernel said no")
+        return "7.1.1"
+
+    organ = ConnectionOrgan({7: "program:x"}.get, exec_of)
+    first = organ.poll(1)
+    assert told(first) == [] and failures(first) == ["subject lookup failed"]
+    broken[0] = False
+    assert told(organ.poll(2)) == [("program:x", "7.1.1", "203.0.113.9:443")]
+
+
 def test_snapshot_is_empty(lsof):
     lsof((0, FIXTURE.read_bytes()))
     organ = ConnectionOrgan(SUBJECTS.get)
@@ -619,9 +662,9 @@ def test_the_more_event_says_which_kind_was_left_out(lsof):
     lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), *inbound))),
          (0, listing(proc(4, tcp("*:8080", "LISTEN", 3), *inbound, *outbound))))
     only_in = [dict(e.attrs) for e in ConnectionOrgan({3: "srv"}.get).poll(1) if "more" in e.attrs]
-    assert only_in == [{"remote": None, "proto": None, "direction": "in", "more": 10}]
+    assert only_in == [{"exec": None, "remote": None, "proto": None, "direction": "in", "more": 10}]
     mixed = [dict(e.attrs) for e in ConnectionOrgan({4: "srv"}.get).poll(1) if "more" in e.attrs]
-    assert mixed == [{"remote": None, "proto": None, "direction": "out", "more": 70}]
+    assert mixed == [{"exec": None, "remote": None, "proto": None, "direction": "out", "more": 70}]
 
 
 def test_more_counts_distinct_keys(lsof):
@@ -843,7 +886,7 @@ def test_more_is_in_when_only_inbound_keys_were_left_out(lsof):
     lsof((0, listing(proc(3, tcp("*:8080", "LISTEN", 3), *inbound, out_conn(51000, "198.51.100.77:443", fd=900)))))
     events = ConnectionOrgan({3: "srv"}.get).poll(1)
     assert [dict(e.attrs) for e in events if "more" in e.attrs] == [
-        {"remote": None, "proto": None, "direction": "in", "more": 11}]
+        {"exec": None, "remote": None, "proto": None, "direction": "in", "more": 11}]
     assert "198.51.100.77:443" in [e.attrs["remote"] for e in events]
 
 

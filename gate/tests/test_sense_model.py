@@ -66,8 +66,9 @@ def test_event_attrs_are_checked():
 
 def test_the_kinds_of_events():
     assert EVENT_KINDS == ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure",
-                           "gap", "clock_back", "clock_set")
+                           "gap", "clock_back", "clock_set", "pace")
     assert dict(Event(1, "clock_set", "observer", {"by": 86_401}).attrs) == {"by": 86_401}
+    assert dict(Event(1, "pace", "observer", {"stretch": 2}).attrs) == {"stretch": 2}
 
 
 def test_event_attrs_are_a_copy():

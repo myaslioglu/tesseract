@@ -986,7 +986,8 @@ def test_exec_start_attributes(home, guard):
     py = pids[30]
     assert py.subject == "program:platform:com.apple.python3"
     assert dict(py.attrs) == {
-        "exec": "30.1000000.1", "cls": "platform", "location": "other", "path": PY_EXE, "ppid": 20,
+        "exec": "30.1000000.1", "cls": "platform", "cdhash": "aa" * 20, "claimed_identifier": None,
+        "location": "other", "path": PY_EXE, "ppid": 20,
         "parent": "program:team:TEAM123456:com.example.term", "own": True, "launchd_child": False,
         "responsible": "program:team:TEAM123456:com.example.term", "self": False, "script": sha(script),
         "script_how": "identifier", "script_path": os.path.realpath(script), "script_location": "user_writable",
@@ -996,6 +997,28 @@ def test_exec_start_attributes(home, guard):
     assert term.attrs["script"] is None and term.attrs["script_checked"] is False
     assert term.attrs["script_how"] is None and term.attrs["script_path"] is None
     assert pids[1].attrs["own"] is False and pids[1].attrs["parent"] is None
+    assert term.attrs["cdhash"] == "34" * 20 and term.attrs["claimed_identifier"] is None      # it is in the subject
+
+
+def test_what_local_code_calls_itself_is_kept_as_a_claim_and_recognises_nothing(home, guard):
+    """Local code chooses that text itself: here the names of an interpreter and of another program."""
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(20, identity=Identity("local", None, "com.apple.python3", "56" * 20), path="/Users/x/tool",
+             args=["tool", str(script)])
+    fake.add(21, identity=Identity("local", None, "com.apple.python3", "78" * 20), path="/Users/x/tool")
+    fake.add(22, identity=Identity("local", None, None, "9a" * 20), path="/Users/x/nameless")
+    fake.add(23, identity=Identity("unsigned", None, None, None), path="/Users/x/unsigned")
+    fake.add(24, identity=Identity.unknown(), path="/Users/x/unknown")
+    organ = organ_over(fake, guard)
+    pids = by_pid(organ.poll(now()))
+    assert {pid: (e.subject, e.attrs["cdhash"], e.attrs["claimed_identifier"]) for pid, e in pids.items()} == {
+        20: ("program:code:" + "56" * 20, "56" * 20, "com.apple.python3"),
+        21: ("program:code:" + "78" * 20, "78" * 20, "com.apple.python3"),
+        22: ("program:code:" + "9a" * 20, "9a" * 20, None),
+        23: ("program:exec:23.1000000.1", None, None), 24: ("program:exec:24.1000000.1", None, None)}
+    assert pids[20].attrs["script"] is None and pids[20].attrs["script_how"] is None
+    assert "com.apple.python3" not in json.dumps(organ.snapshot())
 
 
 def test_parent_and_responsible_are_found_in_the_same_poll_whatever_the_order(guard):
@@ -1231,6 +1254,29 @@ def test_subject_of_answers_the_script(home, guard):
     # one entry per open execution (the observer counts them); a script rides in its execution's value
     assert organ.snapshot() == {"310.1000000.1": json.dumps(["program:platform:com.apple.python3", sha(script)]),
                                 "311.1000000.1": "program:platform:com.apple.sleep"}
+
+
+def test_exec_of_answers_the_execution_that_subject_of_speaks_of(home, guard):
+    """With the text that its exec_start has: also for a script, after an exec in the same process and after a restart.
+    What the organ does not announce, a tool of the cell's own and a process that execs while it is read, has none."""
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(312, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    fake.add(313)
+    fake.add(314, ppid=CELL, path="/usr/sbin/lsof")
+    fake.add(315, moved=True)
+    organ = organ_over(fake, guard)
+    assert organ.exec_of(312) is None                     # as subject_of: not before a poll has succeeded
+    events = organ.poll(now())
+    assert {pid: organ.exec_of(pid) for pid in range(311, 316)} == {
+        311: None, 312: "312.1000000.1", 313: "313.1000000.1", 314: None, 315: None}
+    assert {e.attrs["exec"] for e in starts(events)} == {"312.1000000.1", "313.1000000.1"}
+    fake.add(313, gen=2)
+    (_, start) = [e for e in organ.poll(now()) if e.attrs["exec"].startswith("313.")]
+    assert organ.exec_of(313) == start.attrs["exec"] == "313.1000000.2"
+    again = organ_over(fake, guard, organ.snapshot())
+    assert again.exec_of(312) is None and again.poll(now()) == []
+    assert again.exec_of(312) == "312.1000000.1" and again.subject_of(312) == sha(script)
 
 
 def test_a_restarted_organ_still_answers_the_script(home, guard):
@@ -1633,7 +1679,8 @@ def test_a_borrowed_identifier_is_recognised_by_name(tmp_path, home, organ, chil
     child = spawn(children, [str(exe), str(script)])
     events = poll_until_seen(organ, child.pid)
     (start,) = starts(events, child.pid)
-    assert start.attrs["cls"] == "local"
+    assert start.attrs["cls"] == "local" and start.attrs["claimed_identifier"] == "com.apple.python3"
+    assert start.subject == f"program:code:{start.attrs['cdhash']}"
     assert start.attrs["script"] == sha(script) and start.attrs["script_how"] == "name"
 
 

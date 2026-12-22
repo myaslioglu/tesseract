@@ -1141,6 +1141,21 @@ def test_prune_keeps_the_newest_startup_item_of_every_subject(folder):
     record.close()
 
 
+def test_prune_keeps_the_last_word_on_how_often_the_cell_looked(folder):
+    """As the state of a startup item: a page of the days after the cutoff needs what was said before it, once."""
+    record = Store.open(folder)
+    now = 100 * DAY
+    old = now - RETAIN_DAYS * DAY - 1
+    ids = [record.add_event(event(ts, kind="pace", subject="observer", stretch=stretch))
+           for ts, stretch in ((old - 30, 2), (old - 10, 4), (old - 20, 2), (now, 1))]     # the third: the clock was set
+    record.add_event(event(old, kind="gap", subject="observer"))
+    item = record.add_event(event(old, kind="startup_item", subject="startup:/a.plist", change="new"))
+    assert record.prune(now) == 3
+    assert peek(folder, "SELECT id FROM events ORDER BY id") == [(ids[2],), (ids[3],), (item,)]
+    assert [e.kind for e in record.warmup(now + 1, DAY)[1]] == ["startup_item"]            # the engine has no use for it
+    record.close()
+
+
 def test_prune_keeps_what_was_stored_from_an_event_on_whatever_its_stamp(folder):
     """What a clock that was behind has stamped looks old and is not; the observer says from which event on."""
     record = Store.open(folder)

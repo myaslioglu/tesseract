@@ -45,7 +45,7 @@ GAP = 120                   # seconds of wall time between ticks beyond which a 
 FAILURE_EVERY = 3600        # one organ_failure per organ, reason and scope per hour; one word on failing ticks per hour
 COST_EVERY = 600            # seconds between two measurements of the cell's own cost
 RELAX_AFTER = 1800          # seconds below half the budget before the stretch halves
-MAX_STRETCH = 4
+PACES = (1, 2, 4)           # by how much the pauses between looks may be stretched
 PRUNE_AFTER = 600           # seconds of running before a clock is believed that is more than a day ahead at a start, or
                             # earlier than the record's start
 NOTE_EVERY = 30             # seconds between two writes of `last_tick`
@@ -53,7 +53,7 @@ MAX_FAILING_TICKS = 10      # in a row
 MAX_FAILING_TIME = 600      # seconds without a complete tick
 OPEN_ROUNDS = 3             # moves aside of a broken record before the start gives up
 SLEEP = 1.0
-SUBJECT = "observer"        # the subject of gap, clock_back and clock_set events
+SUBJECT = "observer"        # the subject of gap, clock_back, clock_set and pace events
 REFUSED_EVENT = "refused event"
 META = ("last_tick", "last_count", "stretch", "clock_offset", "clock_steps", "clock_zero", "cost_permille", "cost_at",
         "started_at")
@@ -93,7 +93,7 @@ def live_organs(home: Home, store: Store, guard: safety.Guard) -> Organs:
 
     executions = ExecutionOrgan(kernel, guard, os.geteuid(), store.snapshot_get("executions"))
     return {"executions": executions,
-            "connections": ConnectionOrgan(executions.subject_of),
+            "connections": ConnectionOrgan(executions.subject_of, executions.exec_of),
             "startup": StartupOrgan(guard, store.snapshot_get("startup")),
             "self": SelfOrgan(home, guard, store.snapshot_get("self")),
             "signins": SigninOrgan(store.snapshot_get("signins"))}
@@ -104,6 +104,11 @@ def _whole(text: str | None) -> int | None:
         return int(text) if text is not None else None
     except ValueError:
         return None
+
+
+def _pace(stretch: int | None) -> int:
+    """By how much the pauses between looks are stretched, as the record has it: 1 where it says nothing that can be."""
+    return stretch if stretch in PACES else 1
 
 
 def _cpu() -> float:
@@ -251,7 +256,7 @@ class Observer:
         self._last: tuple[int, float | None] | None = None if last is None else (              # wall, steady
             last, None if zero is None else last - zero)
         self._last_count = self._number("last_count")
-        self._stretch = stretch if stretch in (1, 2, 4) else 1
+        self._stretch = _pace(stretch)
         steps, offset = _read_steps(self._meta["clock_steps"]), self._number("clock_offset")
         if steps is None:                                 # without the list, what it summed up to is held anew
             steps = (_Step(store.last_id() + 1, last, offset, 0),) if last is not None and (offset or 0) > DAY else ()
@@ -297,10 +302,8 @@ class Observer:
         self._incomplete = True                           # until its last write: a tick that raises moved nothing
         look = self._look()
         snapshots: dict[str, dict[str, str]] = {}
-        for name in INTERVALS:
-            organ, last = self._organs.get(name), self._ran.get(name)
-            if organ is None or last is not None and look.mono - last < INTERVALS[name] * self._stretch:
-                continue
+        for name in self._due(look.mono):
+            organ = self._organs[name]
             self._ran[name] = look.mono
             events = self._poll(name, organ, look.now)
             values, failed = self._snapshot(name, organ, look.now)
@@ -314,6 +317,15 @@ class Observer:
         self._prune(look)
         self._complete(look, snapshots)
         self._incomplete = False
+
+    def _due(self, mono: float) -> list[str]:
+        """The organs that look now, in their order. A look at connections brings one at executions with it, whatever the
+        pause of that organ says: a listed connection is told only when it is known which execution it belongs to."""
+        due = {name for name, seconds in INTERVALS.items() if name in self._organs and (
+            name not in self._ran or mono - self._ran[name] >= seconds * self._stretch)}
+        if "connections" in due:
+            due.add("executions")
+        return [name for name in INTERVALS if name in due and name in self._organs]
 
     def _look(self) -> _Look:
         """Read the clocks. What the wall clock moved beyond the steady one since the last complete tick, when it is
@@ -422,7 +434,7 @@ class Observer:
         cpu = _cpu()
         share = (cpu - self._cost_cpu) / elapsed
         if share > BUDGET:
-            self._stretch = min(MAX_STRETCH, self._stretch * 2)
+            self._stretch = min(PACES[-1], self._stretch * 2)
             self._low_since = None
         elif share < BUDGET / 2:
             if self._low_since is None:
@@ -477,7 +489,10 @@ class Observer:
         noted = self._number("last_tick")
         if noted is None or not 0 <= look.now - noted < NOTE_EVERY:
             rows["last_tick"] = str(look.now)
-        self._write(look.events, snapshots, rows)
+        events = look.events
+        if self._stretch != _pace(self._number("stretch")):
+            events += (Event(look.now, "pace", SUBJECT, {"stretch": self._stretch}),)
+        self._write(events, snapshots, rows)
         self._last, self._early_at = (look.now, look.steady), early_at
         self._steps, self._unsure_at, self._watched = look.steps, look.unsure_at, True
 

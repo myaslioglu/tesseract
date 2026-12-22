@@ -66,18 +66,22 @@ def code(n: int) -> str:
     return f"program:code:{n:040x}"
 
 
+def _execution(ts, subject) -> str:
+    return f"{1000 + sum(subject.encode()) % 30000}.{ts}000000.1"
+
+
 def exec_start(ts, subject, *, cls="unsigned", location="downloads", path="/Users/someone/Downloads/tool", **extra):
-    attrs = {"exec": f"{1000 + sum(subject.encode()) % 30000}.{ts}000000.1", "cls": cls, "location": location,
-             "path": path, "ppid": 77, "parent": None, "own": True, "launchd_child": False, "responsible": None,
-             "self": False, "script": None, "script_how": None, "script_path": None, "script_location": None,
-             "script_checked": False}
+    attrs = {"exec": _execution(ts, subject), "cls": cls, "cdhash": None, "claimed_identifier": None,
+             "location": location, "path": path, "ppid": 77, "parent": None, "own": True, "launchd_child": False,
+             "responsible": None, "self": False, "script": None, "script_how": None, "script_path": None,
+             "script_location": None, "script_checked": False}
     attrs.update(extra)
     return Event(ts, "exec_start", subject, attrs)
 
 
 def connection(ts, subject=TOOL, remote="203.0.113.7:443", direction="out", **extra):
-    return Event(ts, "connection", subject, {"remote": remote, "proto": "TCP" if remote else None,
-                                             "direction": direction, **extra})
+    return Event(ts, "connection", subject, {"exec": _execution(ts, subject), "remote": remote,
+                                             "proto": "TCP" if remote else None, "direction": direction, **extra})
 
 
 def startup_item(ts, path="/Users/someone/Library/LaunchAgents/com.example.helper.plist", change="new", *,
@@ -104,6 +108,10 @@ def signin(ts, user="alice", source="(local)", tty="console", when=None):
 
 def gate_file(ts, name="trust/root.json", change="changed"):
     return Event(ts, "gate_file", f"gatefile:{name}", {"change": change})
+
+
+def pace(ts, stretch):
+    return Event(ts, "pace", "observer", {"stretch": stretch})
 
 
 def failure(ts, organ="connections", why="lsof gave no answer", **extra):

@@ -137,7 +137,9 @@ def test_the_stream_has_only_values_the_organs_know():
     starts = [event for event in told(40) if event.kind == "exec_start"]
     assert {event.attrs["cls"] for event in starts} <= set(CLASSES)
     assert {event.attrs[name] for event in starts for name in ("location", "script_location")} <= {*LOCATIONS, None}
-    assert len({event.attrs["exec"] for event in starts}) == len(starts)               # each execution starts once
+    begun = {event.attrs["exec"]: {event.subject, event.attrs["script"]} for event in starts}
+    assert len(begun) == len(starts)                                                   # each execution starts once
+    assert all(event.subject in begun[event.attrs["exec"]] for event in told(40) if event.kind == "connection")
 
 
 @pytest.fixture(scope="module")
@@ -177,6 +179,26 @@ def test_the_report_of_day_six_names_the_program(every_morning):
     words = " ".join(reports.report(every_morning, "2027-03-05", now).split())         # the script of day 4
     assert "(UTC): 1 would alert, 0 of them would act" in words
     assert 'would alert script "/Users/alice/Downloads/convert.py" (not hashed)' in words
+
+
+ADDED = {"exec_start": ("cdhash", "claimed_identifier"), "connection": ("exec",)}        # later than the first records
+
+
+def test_an_older_record_and_one_that_says_more_are_scored_and_read_alike(tmp_path, every_morning):
+    """What was added to the record is for whoever reads it later. The engine makes nothing of it, nor of how often the
+    cell looked; and a record that was written before that gives the same pages."""
+    older = [dataclasses.replace(event, attrs={name: value for name, value in event.attrs.items()
+                                               if name not in ADDED.get(event.kind, ())}) for event in told()]
+    slowed = [change for event in told() for change in (event, Event(event.ts, "pace", "observer", {"stretch": 2}))]
+    assert older != told() and one_engine(older) == one_engine(slowed) == one_engine(told())
+    folder, now = lived(tmp_path / "sense", older, watched=True), DAY0 + 9 * DAY + 20 * 60 * MINUTE
+    with opened(folder) as record:
+        assert list(record.events()) != list(told()) and record.bad_rows == 0
+        assert stored_verdicts(record) == evaluate.replay(record, RULES) == one_engine(told())
+    for day in range(10):
+        date = time.strftime("%Y-%m-%d", time.gmtime(DAY0 + day * DAY))
+        assert reports.report(folder, date, now, every=True) == reports.report(every_morning, date, now, every=True)
+    assert reports.evaluation(folder, RULES, None, now) == reports.evaluation(every_morning, RULES, None, now)
 
 
 @pytest.mark.parametrize("minutes", [-30, 30])

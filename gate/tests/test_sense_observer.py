@@ -29,8 +29,10 @@ from sense_helpers import wait_for
 
 from tesseract_gate.home import Home
 from tesseract_gate.sense import INTERVALS, RETAIN_DAYS, evidence, observer, rules, safety, store
-from tesseract_gate.sense.model import FACTS, Event
+from tesseract_gate.sense.model import FACTS, Event, ExecKey, Identity
 from tesseract_gate.sense.observer import Clock, Observer
+from tesseract_gate.sense.organs import executions
+from tesseract_gate.sense.organs.connections import ConnectionOrgan
 from tesseract_gate.sense.store import Store, StoreBroken
 
 macos = pytest.mark.skipif(sys.platform != "darwin", reason="macOS organ")
@@ -288,7 +290,7 @@ def test_an_organ_runs_only_when_its_interval_has_passed(folder):
     for _ in range(31):                     # mono 1000 .. 1030, one tick a second
         obs.tick()
         fake.step(1)
-    assert len(organs["executions"].calls) == 16          # 0, 2, ..., 30
+    assert len(organs["executions"].calls) == 17          # 0, 2, ..., 14, then 15 with the connections, 17, ..., 29, 30
     assert len(organs["connections"].calls) == 3          # 0, 15, 30
     assert [len(organs[n].calls) for n in ("startup", "self", "signins")] == [1, 1, 1]
     fake.step(1599 - fake.mono)                           # mono 1599: signins not yet due, self is
@@ -299,23 +301,50 @@ def test_an_organ_runs_only_when_its_interval_has_passed(folder):
     assert len(organs["signins"].calls) == 2
 
 
+class Noting(Scripted):
+    """Writes down when it is asked, in a list that it shares with the others."""
+
+    def __init__(self, name, order) -> None:
+        super().__init__()
+        self.name, self.order = name, order
+
+    def poll(self, now):
+        self.order.append((self.name, now))
+        return []
+
+
 def test_organs_run_in_the_stated_order(folder):
-    fake = FakeClock()
-    order = []
-
-    class Noting(Scripted):
-        def __init__(self, name):
-            super().__init__()
-            self.name = name
-
-        def poll(self, now):
-            order.append(self.name)
-            return []
-
-    organs = {name: Noting(name) for name in reversed(list(INTERVALS))}
+    fake, order = FakeClock(), []
+    organs = {name: Noting(name, order) for name in reversed(list(INTERVALS))}
     st, obs = make(folder, organs, fake)
     obs.tick()
-    assert order == ["executions", "connections", "startup", "self", "signins"]
+    assert [name for name, _ in order] == ["executions", "connections", "startup", "self", "signins"]
+
+
+@pytest.mark.parametrize("stretch", [1, 2, 4])
+def test_connections_that_are_due_bring_the_look_at_what_runs_forward(folder, stretch):
+    """A listed connection needs to know whose it is, so that look comes first in the same tick, whatever its own
+    interval says. Without connections to look at it comes as often as before."""
+    fake, order = FakeClock(), []
+    st = open_store(folder)
+    st.meta_set("stretch", str(stretch))
+    obs = Observer(folder, st, {name: Noting(name, order) for name in ("executions", "connections")}, RULES,
+                   fake.clock())
+    for _ in range(8 * 15 * stretch + 1):
+        obs.tick()
+        fake.step(1)
+    at = {name: [now - T0 for who, now in order if who == name] for name in ("executions", "connections")}
+    assert at["connections"] == [n * 15 * stretch for n in range(9)]
+    for now in at["connections"]:
+        assert order.index(("executions", T0 + now)) + 1 == order.index(("connections", T0 + now)), now
+    between = {late - early for early, late in zip(at["executions"], at["executions"][1:])}
+    assert max(between) == 2 * stretch and len(at["executions"]) == len(set(at["executions"]))
+    obs.rebuild({"executions": Noting("executions", order)})
+    order.clear()
+    for _ in range(20 * stretch):
+        obs.tick()
+        fake.step(1)
+    assert len(order) == 10
 
 
 def test_a_raising_organ_is_recorded_and_the_others_still_run(folder):
@@ -2385,6 +2414,81 @@ def test_a_prune_that_fails_costs_one_tick_a_day(folder, monkeypatch):
     assert len(stored(st, "exec_start")) == 48
 
 
+# --- whose a connection is -------------------------------------------------------------------------------------------
+
+class Downloads:
+    """A kernel and a listing of connections for the two real organs: programs of one kind that come and go, each with
+    one connection. `running`: pid -> its key and its address."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.running, self.gen, self.listed = {}, 0, set()
+        monkeypatch.setattr(safety, "run_tool", self.lsof)
+
+    def start(self, pid, remote) -> None:
+        self.gen += 1
+        self.running[pid] = ExecKey(pid, self.gen * 1_000_000, self.gen), remote
+
+    def lsof(self, name, args, **kw):
+        self.listed |= {(str(key), remote) for key, remote in self.running.values()}
+        return 0, "".join(f"p{pid}\ncx\nf5\nPTCP\nn192.0.2.10:50000->{remote}\nTST=ESTABLISHED\n"
+                          for pid, (_, remote) in self.running.items()).encode() or b"p1\ncx\n"
+
+    def organs(self, st, guard):
+        organ = executions.ExecutionOrgan(self, guard, 501, st.snapshot_get("executions"), cell_pid=-1)
+        return {"executions": organ, "connections": ConnectionOrgan(organ.subject_of, organ.exec_of)}
+
+    def list_pids(self):
+        return [1, *self.running]
+
+    def key(self, pid):
+        return ExecKey(1, 1, 0) if pid == 1 else self.running[pid][0]
+
+    def exec_gen(self, pid):
+        return self.key(pid).gen
+
+    def proc(self, pid):
+        return types.SimpleNamespace(ppid=1, uid=501)
+
+    def identity(self, pid):
+        return Identity("platform", "platform", "com.example.curl", "cc" * 20)
+
+    def path(self, pid):
+        return "/usr/bin/curl"
+
+    def args_cwd(self, pid):
+        return ("curl",), "/"
+
+    def responsible(self, pid):
+        return None
+
+
+@pytest.mark.parametrize("stretch", [1, 2])
+def test_every_listed_connection_is_told_with_the_execution_it_belongs_to(folder, monkeypatch, tmp_path, stretch):
+    """Two hours of downloads that take two seconds and a half: many of them start after the last look at what runs and
+    end before the next one. Whatever a listing holds is in the record, under the key that its start has there; also
+    when the cell is started again on the way."""
+    fake, mac, rng, guard = FakeClock(), Downloads(monkeypatch), random.Random(20261222), safety.Guard(tmp_path)
+    st = open_store(folder)
+    st.meta_set("stretch", str(stretch))
+    obs, ends = Observer(folder, st, mac.organs(st, guard), RULES, fake.clock()), {}
+    for second in range(2 * HOUR):
+        for pid in [pid for pid, end in ends.items() if end <= fake.mono]:
+            del mac.running[pid], ends[pid]
+        if rng.random() < 0.25:
+            pid = 100 + second % 900
+            mac.start(pid, f"198.51.100.{rng.randrange(250)}:{1000 + second}")
+            ends[pid] = fake.mono + 2.5
+        if second % 1500 == 1499:
+            st.close()
+            st = open_store(folder)
+            obs = Observer(folder, st, mac.organs(st, guard), RULES, fake.clock())
+        obs.tick()
+        fake.step(1.03)
+    told, starts = stored(st, "connection"), {e.attrs["exec"]: e.subject for e in stored(st, "exec_start")}
+    assert len(mac.listed) > 100 and {(e.attrs["exec"], e.attrs["remote"]) for e in told} == mac.listed
+    assert all(starts[e.attrs["exec"]] == e.subject for e in told)
+
+
 # --- cost ------------------------------------------------------------------------------------------------------------
 
 class Meter:
@@ -2431,6 +2535,37 @@ def test_over_budget_stretches_and_under_budget_relaxes(folder, monkeypatch):
     assert st.meta_get("stretch") == "1"
     run_for(1800, 0.0)
     assert st.meta_get("stretch") == "1"    # at least 1
+    # Each change is one event, stamped with the tick that made it; so the record says when the cell looked less often.
+    assert [(e.ts - T0, dict(e.attrs)) for e in stored(st, "pace")] == [
+        (600, {"stretch": 2}), (1200, {"stretch": 4}), (3600, {"stretch": 2}), (6000, {"stretch": 1})]
+    assert {e.subject for e in stored(st)} == {"observer"}
+
+
+def test_a_change_of_the_pace_is_told_once_whatever_fails(folder, monkeypatch):
+    """The event and the noted pace are one write: a tick that fails tells neither, and the next one tells both."""
+    fake, meter, organs = FakeClock(), Meter(monkeypatch), {"executions": Scripted()}
+    st, obs = make(folder, organs, fake)
+    obs.tick()
+    assert stored(st, "pace") == []         # a record begins with the usual pace, and nothing is said of that
+    meter.used["self", "user"] += 60
+    fake.step(600)
+    with monkeypatch.context() as patch:
+        refuse(patch, "meta_set", when=lambda key, value: key == "last_tick")
+        with pytest.raises(sqlite3.OperationalError):
+            obs.tick()
+    assert stored(st, "pace") == [] and st.meta_get("stretch") == "1"
+    fake.step(1)
+    obs.rebuild(organs)
+    obs.tick()
+    for restart in (False, True):
+        if restart:
+            st.close()
+            st, obs = make(folder, organs, fake)
+        fake.step(2)
+        obs.tick()
+        assert [(e.ts, dict(e.attrs)) for e in stored(st, "pace")] == [(T0 + 601, {"stretch": 2})]
+        assert st.meta_get("stretch") == "2"
+    assert all_verdicts(st) == [] and st.entities_before(2 ** 62) == {}          # it is evidence of nothing
 
 
 @pytest.mark.parametrize("who", ["self", "children"])
@@ -3729,3 +3864,4 @@ def test_the_connections_organ_asks_the_executions_organ_whose_a_process_is(tmp_
     (own,) = [e for e in organs["executions"].poll(T0) if e.attrs.get("self") is True]
     (seen,) = organs["connections"].poll(T0)
     assert (seen.kind, seen.subject, seen.attrs["remote"]) == ("connection", own.subject, "203.0.113.9:443")
+    assert seen.attrs["exec"] == own.attrs["exec"] and seen.attrs["exec"].startswith(f"{os.getpid()}.")

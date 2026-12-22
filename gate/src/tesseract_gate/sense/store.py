@@ -93,6 +93,8 @@ _TIMES = (("events", "ts"), ("verdicts", "ts"), ("entities", "first_seen"), ("en
 # the item's state then.
 _STATE_BEFORE = "SELECT max(id) FROM events WHERE kind = 'startup_item' AND ts < ? GROUP BY subject"
 _STATE_BEFORE_ID = "SELECT max(id) FROM events WHERE kind = 'startup_item' AND id < ? GROUP BY subject"
+# What a prune leaves of the events before a time: those states, and the last word on how often the cell looked.
+_KEPT_BEFORE = "SELECT max(id) FROM events WHERE kind IN ('startup_item', 'pace') AND ts < ? GROUP BY subject"
 
 
 def _decode(value: object) -> str:
@@ -769,6 +771,7 @@ class Store:
     def prune(self, now: int, keep_from: int = _INT_MAX) -> int:
         """Delete events and verdicts older than RETAIN_DAYS, except, for every subject, the newest startup_item event
         among those older than the cutoff: the item's state at the cutoff (the startup map is rebuilt from the record).
+        The newest pace event is kept in the same way: a report says how often the cell looked on the days after it.
         From the event with the id `keep_from` on all are kept, whatever their stamps, and the verdicts they raised.
         Entities are kept. The cutoff goes into meta `pruned_before`, in the same transaction and never downward: every
         event stamped from there on is still in the record. Returns the number of rows removed.
@@ -777,7 +780,7 @@ class Store:
         checkpoint cannot truncate, and that is not an error."""
         cutoff, keep_from = max(_INT_MIN, _int(now, "now") - RETAIN_DAYS * DAY), _int(keep_from, "keep_from")
         with self.transaction() as conn:
-            removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id < ? AND id NOT IN ({_STATE_BEFORE})",
+            removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id < ? AND id NOT IN ({_KEPT_BEFORE})",
                                    (cutoff, keep_from, cutoff)).rowcount
             removed += conn.execute("DELETE FROM verdicts WHERE ts < ? AND ts NOT IN"       # it has its event's ts
                                     " (SELECT ts FROM events WHERE ts < ? AND id >= ?)",

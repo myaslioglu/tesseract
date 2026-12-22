@@ -37,6 +37,8 @@ _PID = re.compile(r"[0-9]{1,7}", re.ASCII)
 _PROTO = re.compile(r"[A-Za-z0-9]{1,16}", re.ASCII)
 _LOOPBACK_V4 = ipaddress.ip_network("127.0.0.0/8")
 _LOOPBACK_V6 = ipaddress.IPv6Address("::1")
+_Owner = tuple[str, str | None]             # whose a connection is: the subject, and the execution's key
+_Key = tuple[int, _Owner, str, str]         # what is told once: pid, owner, direction, address (with the port when out)
 
 
 @dataclass(frozen=True)
@@ -212,7 +214,8 @@ def _storable(subject: object) -> str | None:
 
 
 class ConnectionOrgan:
-    """Reports each connection of a program once while its pid stays in the listing.
+    """Reports each connection of an execution once while its pid stays in the listing, with that execution's key: many of
+    one program can run at a time. `subject_of` and `exec_of` tell whose the connections of a pid are.
 
     Outbound connections are remembered by remote address and port; inbound ones by the peer's address alone, so a
     peer's changing ports give one event. Loopback is neither reported nor remembered. A connection once seen inbound
@@ -245,19 +248,21 @@ class ConnectionOrgan:
     A listing that failed, or that held a line that could not be read, forgets nothing.
     """
 
-    def __init__(self, subject_of: Callable[[int], str | None], *, rng: random.Random | None = None) -> None:
-        self._subject_of = subject_of
+    def __init__(self, subject_of: Callable[[int], str | None], exec_of: Callable[[int], str | None] = lambda pid: None,
+                 *, rng: random.Random | None = None) -> None:
+        self._subject_of, self._exec_of = subject_of, exec_of
         # The stored events show what was drawn, and the next draws of `random.Random` could be worked out from that;
         # the system's cannot. Tests pass a seeded generator.
         self._rng = rng if rng is not None else random.SystemRandom()
-        self._memory: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
-        self._waiting: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
+        self._memory: OrderedDict[_Key, None] = OrderedDict()
+        self._waiting: OrderedDict[_Key, None] = OrderedDict()
         self._inbound: set[tuple] = set()
 
-    def _subject(self, pid: int) -> tuple[str | None, bool]:
-        """(subject or None, whether the lookup raised)."""
+    def _owner(self, pid: int) -> tuple[_Owner | None, bool]:
+        """(whose its connections are, None when that is not known; whether the lookup raised)."""
         try:
-            return _storable(self._subject_of(pid)), False
+            subject = _storable(self._subject_of(pid))
+            return None if subject is None else (subject, _storable(self._exec_of(pid))), False
         except Exception:               # a fault elsewhere: this pid is unknown at this poll
             return None, True
 
@@ -275,10 +280,10 @@ class ConnectionOrgan:
         listeners = {pid: frozenset(found) for pid, found in built.items()}
         none: frozenset[tuple[str, str | None, int]] = frozenset()
 
-        # This poll's candidates per (pid, subject): key -> (remote text, proto, direction), first socket wins.
-        candidates: dict[tuple[int, str], dict[tuple[int, str, str, str], tuple[str, str, str]]] = {}
+        # This poll's candidates per (pid, owner): key -> (remote text, proto, direction), first socket wins.
+        candidates: dict[tuple[int, _Owner], dict[_Key, tuple[str, str, str]]] = {}
         inbound: dict[tuple, None] = {}         # in the order of the listing
-        subjects: dict[int, str | None] = {}
+        owners: dict[int, _Owner | None] = {}
         lookup_failed = False
         for sock in listing.sockets:
             if sock.remote is None:
@@ -290,23 +295,23 @@ class ConnectionOrgan:
                 way = "in"
             if way == "in":
                 inbound[_identity(sock)] = None
-            if sock.pid not in subjects:
-                subjects[sock.pid], raised = self._subject(sock.pid)
+            if sock.pid not in owners:
+                owners[sock.pid], raised = self._owner(sock.pid)
                 lookup_failed = lookup_failed or raised
-            subject = subjects[sock.pid]
-            if subject is None:
+            owner = owners[sock.pid]
+            if owner is None:
                 continue
             remote = _remote_text(sock.remote)
-            key = (sock.pid, subject, way, sock.remote[0] if way == "in" else remote)
+            key = (sock.pid, owner, way, sock.remote[0] if way == "in" else remote)
             if key in self._memory:
                 continue
-            candidates.setdefault((sock.pid, subject), {}).setdefault(key, (remote, sock.proto, way))
+            candidates.setdefault((sock.pid, owner), {}).setdefault(key, (remote, sock.proto, way))
 
         events: list[Event] = []
-        reported: list[tuple[int, str, str, str]] = []
-        left_out: list[tuple[int, str, str, str]] = []
+        reported: list[_Key] = []
+        left_out: list[_Key] = []
         rank = {key: n for n, key in enumerate(self._waiting)}
-        for (_pid, subject), found in candidates.items():
+        for (_pid, (subject, execution)), found in candidates.items():
             waiting = sorted((key for key in found if key in rank), key=rank.__getitem__)
             fresh = [key for key in found if key not in self._waiting]
             outbound = [k for k in fresh if k[2] == "out"]
@@ -319,13 +324,14 @@ class ConnectionOrgan:
             taken = new[:MAX_NEW - len(line)]
             for key in line + taken:
                 remote, proto, way = found[key]
-                events.append(Event(now, "connection", subject, {"remote": remote, "proto": proto, "direction": way}))
+                events.append(Event(now, "connection", subject, {"exec": execution, "remote": remote, "proto": proto,
+                                                                 "direction": way}))
                 reported.append(key)
             rest = waiting[len(line):] + new[len(taken):]
             if rest:
                 way = "out" if any(key[2] == "out" for key in rest) else "in"
-                events.append(Event(now, "connection", subject, {"remote": None, "proto": None, "direction": way,
-                                                                 "more": len(rest)}))
+                events.append(Event(now, "connection", subject, {"exec": execution, "remote": None, "proto": None,
+                                                                 "direction": way, "more": len(rest)}))
                 left_out.extend(rest)
         # What is known as inbound stays known (after a good listing: if it is still there); then new ones, if they fit.
         known = self._inbound & inbound.keys() if complete else set(self._inbound)
@@ -344,7 +350,7 @@ class ConnectionOrgan:
             for key in [k for k in self._memory if k[0] not in listing.pids]:
                 del self._memory[key]
             still = {key for found in candidates.values() for key in found}
-            silent = {pid for pid, subject in subjects.items() if subject is None}     # no subject is no absence
+            silent = {pid for pid, owner in owners.items() if owner is None}           # no owner is no absence
             for key in [k for k in self._waiting if k not in still and k[0] not in silent]:
                 del self._waiting[key]
         for key in reported:

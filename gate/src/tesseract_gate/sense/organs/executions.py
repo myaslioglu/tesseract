@@ -505,7 +505,10 @@ class ExecutionOrgan:
             return None
         subject = identity.subject(key)
         attrs = {
-            "exec": str(key), "cls": identity.cls, "location": self._guard.location_class(path), "path": path,
+            "exec": str(key), "cls": identity.cls, "cdhash": identity.cdhash,
+            # What local code says of itself. It chose that text, so nothing is ever recognised by it.
+            "claimed_identifier": identity.identifier if identity.cls == "local" else None,
+            "location": self._guard.location_class(path), "path": path,
             "ppid": ppid, "parent": None, "own": own, "launchd_child": None if ppid is None else ppid == 1,
             "responsible": None, "self": key.pid == self._cell_pid,
             "script": None, "script_how": "unreadable" if unreadable else None, "script_path": None,
@@ -526,3 +529,7 @@ class ExecutionOrgan:
         until a poll has succeeded: after a restart the snapshot's pids may belong to other programs."""
         key = self._running.get(pid)
         return None if key is None else self._evidence.get(str(key))
+
+    def exec_of(self, pid: int) -> str | None:
+        """Beside `subject_of`: the key of the execution that it answers for, as it stands in its `exec_start`."""
+        return None if self.subject_of(pid) is None else str(self._running[pid])

@@ -26,10 +26,10 @@ from pathlib import Path
 
 from tesseract_gate.home import Home
 
-from . import BASELINE_DAYS, BUDGET, RETAIN_DAYS, evaluate, page
+from . import BASELINE_DAYS, BUDGET, INTERVALS, RETAIN_DAYS, evaluate, page
 from .evidence import EXEC_PREFIX, QUIET_CLASSES, VERDICTS, Verdict
 from .model import Event
-from .observer import GAP
+from .observer import GAP, PACES
 from .organs import kernel
 from .rules import Rules
 from .safety import MAX_PATH
@@ -50,7 +50,8 @@ _NAMELESS = ("program:code:", EXEC_PREFIX, "script:sha256:")  # and those whose 
 _ORGAN_OF = {"exec_start": "executions", "exec_end": "executions", "connection": "connections",
              "startup_item": "startup", "gate_file": "self", "signin": "signins"}
 _CLOCK = ("clock_back", "clock_set")
-_OWN = ("gap", *_CLOCK)                                        # what the observer says of itself
+_OWN = ("gap", *_CLOCK)                                        # when nobody watched, as the observer tells it
+_ITSELF = (*_OWN, "pace")                                      # and all else that it says of itself
 # Why the guard did not follow a path to its end, for a path that is not in a guarded folder as it is written.
 _UNFOLLOWED = {"guarded": "a link into a folder the cell does not look into", "link": "a link the cell does not follow",
                "loop": "links that lead in a circle, or too many of them",
@@ -257,6 +258,8 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     gaps: list[tuple[int | None, int]] = []
     older, begun = 0, None                                 # how many of them came before the clock was set, and to when
     for event in own:
+        if event.kind not in _OWN:
+            continue
         evaluate.utc(event.ts)                             # a stamp that fits no clock would touch every day
         before, by = event.attrs.get("from"), event.attrs.get("by")
         if event.kind == "gap":
@@ -476,7 +479,7 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
             return page.folded(_no_record(folder))
         events = sorted(_events(st, start, end), key=lambda event: event.ts)       # stored order, shown by time
         seen = _Day(start, end, events, _own_events(st, start, end), frozenset(st.entities_between(start, end)), every)
-        top = [*_not_watched(st, seen, now), *_gaps(seen), *_clock_changes(seen),
+        top = [*_not_watched(st, seen, now), *_gaps(seen), *_clock_changes(seen), *_how_often(seen),
                *_baseline_and_reset(st, seen), *_unread(st.bad_rows), *_failures(seen),
                f"events that day: {len(events)}"]
         stored = _stored_verdicts(st, start, end)
@@ -493,14 +496,14 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
 
 def _own_events(st: Store, start: int, end: int) -> list[Event]:
     """What the observer says of itself in the whole record, in stored order: a gap is stamped at its end, which can be
-    days after the day in question, and a step back can take away what was stored before it.
+    days after the day in question, a step back can take away what was stored before it, and a pace holds until the next.
 
     A row that cannot be read counts where it can be missing: for the day's own rows that is done, and a gap that ended
     before the day is none of its."""
     unread = st.bad_rows
-    own = _events(st, None, None, _OWN)
+    own = _events(st, None, None, _ITSELF)
     st.bad_rows = unread
-    _events(st, None, start, _CLOCK)
+    _events(st, None, start, (*_CLOCK, "pace"))
     _events(st, end, None, _OWN)
     return own
 
@@ -604,6 +607,27 @@ def _clock_changes(day: _Day) -> list[str]:
     return [_set_ahead(event) for event in day.own
             if event.kind == "clock_set" and event.ts >= day.start and _set_from(event) < day.end] + \
         _steps_back(day.of("clock_back"))
+
+
+def _how_often(day: _Day) -> list[str]:
+    """From when on how often programs and connections were looked at: every change of the day, and a pace that is not
+    the usual one where the day begins with it. Nothing is said of the usual one, nor of a day on which no organ saw
+    anything: nobody may have looked at all."""
+    paces = [event for event in day.own if event.kind == "pace"]
+    changes = sorted((event for event in paces if day.start <= event.ts < day.end), key=lambda event: event.ts)
+    since = [(event.ts, event.attrs.get("stretch")) for event in changes]
+    held = [event.attrs.get("stretch") for event in paces if event.ts < day.start][-1:]
+    looked = any(event.kind not in (*_ITSELF, "organ_failure") for event in day.events)
+    if held and held != [1] and looked and not (since and since[0][0] < day.start + 60):
+        since.insert(0, (day.start, held[0]))
+    return page.listed([[_pace(ts, stretch)] for ts, stretch in since], day.every)
+
+
+def _pace(since: int, stretch: object) -> str:
+    if not _whole(stretch) or stretch not in PACES:
+        return f"how often programs and connections were looked at from {page.clock(since)} on cannot be read"
+    programs, connections = (INTERVALS[organ] * stretch for organ in ("executions", "connections"))
+    return f"programs were looked at every {programs} s and connections every {connections} s from {page.clock(since)} on"
 
 
 def _baseline_and_reset(st: Store, day: _Day) -> list[str]:
