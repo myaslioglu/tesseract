@@ -13,6 +13,7 @@ import gc
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import sqlite3
@@ -1795,6 +1796,56 @@ def test_a_record_damaged_on_any_kind_of_page_is_put_right_at_the_first_start(tm
     (folder / "sense.db").write_bytes(sound)               # and a sound one is kept
     assert observer.run(home, once=True) == 0 and asides(home) == []
     assert len(stored(record_of(home), "connection")) == 700
+
+
+def one_byte_damages(db: Path, kind: str) -> list[tuple[int, int]]:
+    """Places in the file, each with the value that a wrong byte has there."""
+    data, pages, rng = db.read_bytes(), pages_of(db), random.Random(20261222)
+    if kind == "page 1":                    # the header and the tables' text, without the two bytes that stay a limit:
+        places = [at for at in range(4096) if data[at] and at not in (18, 47)]       # the write version and the format
+    elif kind == "the snapshots' index":
+        page = pages["sqlite_autoindex_snapshots_1", "leaf"] - 1
+        places = [at for at in range(page * 4096, page * 4096 + 4096) if data[at]]
+    else:                                   # the byte in a row's header that says: this is a number of four bytes
+        places = []
+        for table, before in (("events", rb"[\x05-\x09]\x00"), ("entities", rb"[\x07-\x0a].{1,2}\x15"),
+                              ("verdicts", rb"[\x07-\x0a]\x00")):
+            page = data[(pages[table, "leaf"] - 1) * 4096:pages[table, "leaf"] * 4096]
+            found = [match.end() for match in re.finditer(before + rb"(?=\x04)", page, re.DOTALL)]
+            assert len(found) > 10, table
+            places += [(pages[table, "leaf"] - 1) * 4096 + at for at in rng.sample(found, 10)]
+        return [(at, 0x15) for at in places]                              # and now it is a text of four bytes
+    return [(at, rng.choice([value for value in range(256) if value != data[at]])) for at in rng.sample(places, 90)]
+
+
+@macos
+@pytest.mark.parametrize("kind", ["page 1", "the snapshots' index", "a stored time"])
+def test_one_wrong_byte_never_keeps_the_cell_off(tmp_path, monkeypatch, capsys, kind):
+    """The first start after the damage watches again, with the record as it is or with a new one beside the copy."""
+    home, world = gate_home(tmp_path, monkeypatch), World()
+    folder = safety.cell_folder(home)
+    db = folder / "sense.db"
+    world.programs.update({f"{n}.1.1": exec_start(f"program:code:{n:040x}") for n in range(12)})
+    world.items.update({PLIST: AGENT_PATH, PLIST + "2": AGENT_PATH})
+    world.links.append((PROGRAM, "203.0.113.7:443"))
+    scripted_live(monkeypatch, world.organs)
+    before = (int(time.time()) - 2 * HOUR) // 256 * 256 + 0xC0          # times whose bytes are no text
+    st = REAL_OPEN(Store, folder)
+    for n in range(32):
+        st.record(connection(remote=f"203.0.113.{n}:80")(before + n), [(f"dest:{n}", "dest")], [
+            (before + n, PROGRAM, 80, "would_alert", ("new_code",), RULES.id)])
+    st.close()
+    assert observer.run(home, once=True) == 0
+    sound, copies = db.read_bytes(), 0
+    for at, value in one_byte_damages(db, kind):
+        for path in folder.iterdir():
+            path.unlink()
+        db.write_bytes(sound[:at] + bytes([value]) + sound[at + 1:])
+        assert observer.run(home, once=True) == 0, (kind, at, value)
+        copies += len(asides(home))
+        said = capsys.readouterr().err
+        assert len(said.splitlines()) == len(asides(home)) <= 1 and "Traceback" not in said
+    assert copies > 5                       # and in that sample there were some that hurt
 
 
 @macos

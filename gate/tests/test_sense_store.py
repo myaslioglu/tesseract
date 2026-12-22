@@ -760,6 +760,75 @@ def test_check_finds_damage_that_opening_does_not_see(folder):
     record.close()
 
 
+def test_check_compares_every_index_with_its_table(folder):
+    """One bit in an index entry leads to another row. Only the write that meets it would fail, at every tick."""
+    record = Store.open(folder)
+    record.snapshot_set("startup", {f"/Library/LaunchAgents/{n}.plist": "x" for n in range(9)})
+    record.close()
+    db = folder / "sense.db"
+    data = db.read_bytes()
+    (page,), = peek(folder, "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_snapshots_1'")
+    entry = b"startup/Library/LaunchAgents/4.plist"
+    at = data.index(entry, (page - 1) * 4096) + len(entry)
+    assert at < page * 4096 and data[at] == 5              # the row it leads to follows its text
+    db.write_bytes(data[:at] + bytes([data[at] ^ 1]) + data[at + 1:])
+    record = Store.open(folder)
+    with pytest.raises(StoreBroken, match="damaged inside"):
+        record.check()
+    record.close()
+    assert store.move_aside(folder, 5) == folder / "sense.db.broken-5"         # it finds the same
+
+
+def test_the_tables_are_written_down_as_sqlite_spells_them(folder):
+    """A schema that is not written down could not be compared with the record's."""
+    Store.open(folder).close()
+    rows = peek(folder, "SELECT type, name, tbl_name, sql FROM sqlite_master")
+    assert sorted(rows, key=str) == sorted(store.MADE[store.SCHEMA], key=str) and len(rows) == 11
+
+
+@pytest.mark.parametrize("text, damaged", [
+    (b"first_event INTEGER", b"first_evenu INTEGER"), (b"value TEXT NOT NULL)", b"valua TEXT NOT NULL)"),
+    (b"CREATE INDEX events_ts ON events(ts, id)", b"CREATE INDEX events_ts ON events(id, id)"),
+    (b"CREATE TABLE sqlite_sequence(name,seq)", b"CREATE TABLE sqlite_sequence(name,saq)"),
+    (b"ts INTEGER NOT NULL, kind", b"ts INTEGER NOT\xceNULL, kind"), (b"last_seen INTEGER", b"last_seen\xccINTEGER"),
+    (b"ON verdicts(ts, id)", b"ON verdi\xccts(ts, id)")])
+def test_tables_that_this_code_does_not_make_are_store_broken(folder, text, damaged):
+    """SQLite reads most of these without a word, and a later statement fails. The last one it does notice, and says so
+    with the damaged name in its words, which are no text then."""
+    record = Store.open(folder)
+    record.add_event(event(1))
+    record.close()
+    db = folder / "sense.db"
+    data = db.read_bytes()
+    assert len(text) == len(damaged) and data.count(text) == 1
+    db.write_bytes(data.replace(text, damaged))
+    for opener in (Store.open, Store.open_readonly):
+        with pytest.raises(StoreBroken) as caught:
+            opener(folder)
+        assert str(caught.value).startswith("the record") and "verd" not in str(caught.value)
+    assert store.move_aside(folder, 5) == folder / "sense.db.broken-5"
+    Store.open(folder).close()
+
+
+@pytest.mark.parametrize("table, column", [("events", "ts"), ("verdicts", "ts"), ("entities", "first_seen"),
+                                           ("entities", "last_seen")])
+@pytest.mark.parametrize("damaged", ["CAST(X'6B2A41DE' AS TEXT)", "'soon'", "X'6B2A41DE'", "1.5"])
+def test_a_stored_time_that_is_no_whole_number_is_damage(folder, table, column, damaged):
+    """One wrong byte in a row's header makes a time a text, and one that is not UTF-8 ends the read of all others."""
+    record = Store.open(folder)
+    record.record(event(10, subject="program:a"), [("program:a", "program")], [VERDICT])
+    record.check()
+    record.close()
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute(f"UPDATE {table} SET {column} = {damaged}")
+    conn.close()
+    record = Store.open(folder)
+    with pytest.raises(StoreBroken, match="damaged inside"):
+        record.check()
+    record.close()
+    assert store.move_aside(folder, 5) == folder / "sense.db.broken-5"
+
+
 def test_move_aside_holds_the_creation_lock(folder, monkeypatch):
     folder.mkdir(mode=0o700)
     (folder / "sense.db").write_bytes(b"not a database")
@@ -1030,6 +1099,23 @@ def test_prune_keeps_the_newest_startup_item_of_every_subject(folder):
     record.close()
 
 
+def test_prune_keeps_what_was_stored_from_an_event_on_whatever_its_stamp(folder):
+    """What a clock that was behind has stamped looks old and is not; the observer says from which event on."""
+    record = Store.open(folder)
+    now = 100 * DAY
+    old, behind, later = event(5, subject="program:a"), event(7, subject="program:b"), event(8, subject="program:c")
+    ids = [record.record(e, [], [(e.ts, e.subject, 80, "would_alert", (), "r")]) for e in (old, behind, later)]
+    record.record(event(now, subject="program:d"), [], [])
+    assert record.prune(now, ids[1]) == 2                  # the first event and its verdict
+    assert [e.ts for e in record.events()] == [7, 8, now]
+    assert [r["ts"] for r in record.verdicts(0, now)] == [7, 8]
+    assert record.meta_get("pruned_before") == str(now - RETAIN_DAYS * DAY)
+    assert record.prune(now, ids[2]) == 2 and [e.ts for e in record.events()] == [8, now]
+    assert record.prune(now) == 2 and [e.ts for e in record.events()] == [now]
+    assert record.verdicts(0, now) == []
+    record.close()
+
+
 def test_pruned_events_leave_no_trace_while_the_store_stays_open(folder):
     record = Store.open(folder)
     for ts in range(50):
@@ -1214,6 +1300,9 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         lambda: record.warmup(100, bad_int),
         lambda: record.tail(bad_int, ["exec_start"]),
         lambda: record.tail(10, [bad_text]),
+        lambda: record.tail_start(bad_int, ["exec_start"]),
+        lambda: record.tail_start(10, [bad_text]),
+        lambda: record.prune(1, bad_int),
         lambda: record.entities_between(bad_int, 1),
         lambda: record.entities_between(1, bad_int),
         lambda: record.record(event(1), [(bad_text, "program")], []),
@@ -1710,6 +1799,21 @@ def test_tail_is_cut_in_stored_order_by_the_forward_steps(folder):
     record.close()
 
 
+def test_the_tails_start_is_the_id_of_its_first_event(folder):
+    record = Store.open(folder)
+    assert record.last_id() == 0 and record.tail_start(DAY, USED) > 10 ** 18       # nothing to spare: above every id
+    t = 100 * DAY
+    ids = [keep(record, ts, f"program:{n}") for n, ts in enumerate((t, t + 10 * HOUR, t + 8 * HOUR, t + 30 * HOUR))]
+    ids.append(record.add_event(event(t + 31 * HOUR, kind="gap", subject="observer")))
+    assert ids == sorted(ids) and record.last_id() == ids[-1]
+    for window in (HOUR, 22 * HOUR, 22 * HOUR + 1, 32 * HOUR + 1):
+        first = record.tail(window, USED)[2][0]
+        assert ids[int(first.subject[-1])] == record.tail_start(window, USED), window
+    assert [record.tail_start(window, USED) for window in (HOUR, 32 * HOUR + 1)] == [ids[3], ids[0]]
+    record.add_event(event(t + 32 * HOUR))         # the read has ended: the store can write again
+    record.close()
+
+
 def test_tail_counts_only_the_steps_the_engine_takes(folder):
     record = Store.open(folder)
     t = 100 * DAY
@@ -1875,6 +1979,38 @@ def test_started_is_the_lowest_first_seen_of_the_entities(folder):
     reader = Store.open_readonly(folder)
     assert reader.started() == 10
     reader.close()
+
+
+def test_started_is_what_the_observer_has_noted(folder):
+    record = Store.open(folder)
+    record.touch("program:a", "program", 20)
+    record.meta_set("started_at", "15")
+    assert record.started() == 15
+    record.close()
+    reader = Store.open_readonly(folder)
+    assert reader.started() == 15
+    reader.close()
+    record = Store.open(folder)
+    for damaged in ("", "then", "1.5"):
+        record.meta_set("started_at", damaged)
+        assert record.started() == 20              # without it, the lowest first_seen
+    record.close()
+
+
+def test_a_sighting_from_before_the_record_began_does_not_make_a_key_older(folder):
+    """One tick under a clock that is years behind: the key is still new on the day on which it was."""
+    record = Store.open(folder)
+    record.meta_set("started_at", str(100 * DAY))
+    record.touch("program:a", "program", 103 * DAY)
+    for ts in (5, 100 * DAY - 1):
+        assert record.touch("program:a", "program", ts) is False
+        assert record.first_seen("program:a") == 103 * DAY
+    assert record.entities_between(103 * DAY, 104 * DAY) == {"program:a": 103 * DAY}
+    record.touch("program:a", "program", 102 * DAY)        # the clock had only run ahead
+    assert record.first_seen("program:a") == 102 * DAY
+    record.touch("program:a", "program", 100 * DAY)
+    assert record.first_seen("program:a") == 100 * DAY == record.started()
+    record.close()
 
 
 def test_size_bytes_is_the_size_of_the_record(folder):
