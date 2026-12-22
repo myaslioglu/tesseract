@@ -1112,16 +1112,17 @@ def test_install_says_when_the_package_cannot_be_read(stand, capsys):
                                         ("unreadable:", "a path in it cannot be examined")])
 def test_the_package_line_says_why_in_plain_words(stand, monkeypatch, capsys, value, why):
     asked = []
-    monkeypatch.setattr(install.SelfOrgan, "_package", lambda self: asked.append(1) or value)
+    monkeypatch.setattr(install.selfwatch, "package_value", lambda guard, root: asked.append((guard, root)) or value)
     assert stand.install() == 0
     assert _said(capsys) == [_installed(stand), "the cell cannot watch its own code: its package cannot be read in full"
                                                 f" ({why})"]
-    assert asked == [1]                                              # the value is computed once
+    (guard, root), = asked                                           # the value is computed once
+    assert guard.home_dir == stand.home_dir and root == stand.package
 
 
-@pytest.mark.parametrize("broken", [_raises(RuntimeError("boom")), lambda self: None])
+@pytest.mark.parametrize("broken", [_raises(RuntimeError("boom")), lambda guard, root: None])
 def test_install_says_plainly_when_the_package_check_fails(stand, monkeypatch, capsys, broken):
-    monkeypatch.setattr(install.SelfOrgan, "_package", broken)
+    monkeypatch.setattr(install.selfwatch, "package_value", broken)
     assert stand.install() == 0
     assert _said(capsys) == [_installed(stand), "whether the cell can watch its own code could not be checked"]
 

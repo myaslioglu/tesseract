@@ -34,7 +34,7 @@ from tesseract_gate import prompts
 from tesseract_gate.prompts import say, visible
 
 from . import safety
-from .organs.selfwatch import SelfOrgan
+from .organs import selfwatch
 
 LABEL = safety.AGENT_LABEL
 OK, OFF_MACOS, REFUSED, OWNER_NEEDED = 0, 2, 20, 22
@@ -360,10 +360,10 @@ class _Attempt:
 
 # --- the two commands ------------------------------------------------------------------------------------------
 
-def _package_line(home: Home, home_dir: Path, package: Path) -> str | None:
+def _package_line(home_dir: Path, package: Path) -> str | None:
     """One line when the self organ cannot read the package in full; None when it can."""
     try:
-        value = SelfOrgan(home, safety.Guard(home_dir), {}, package_root=package)._package()
+        value = selfwatch.package_value(safety.Guard(home_dir), package)
         if not value.startswith("unreadable:"):
             return None
         why = value.split(":", 2)[1]
@@ -413,7 +413,7 @@ def install(home: Home, home_dir: Path, python: Path, package: Path) -> int:
         return REFUSED
     say("installed: the cell is loaded and starts at every login; look at `gate sense status` in ten minutes; the"
         f" record is in {visible(cell)}")                 # loaded, not running: a `gate sense run` may hold the lock
-    line = _package_line(home, home_dir, package)
+    line = _package_line(home_dir, package)
     if line is not None:
         say(line)
     return OK
