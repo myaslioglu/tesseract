@@ -637,8 +637,8 @@ class Life:
         """A script and programs with a secret inside, and a secret among the arguments of what runs."""
         for path in ("home/bin/job.py", "home/Downloads/tool", "home/Documents/item.plist", "gate/keys/sign.key",
                      "home/Library/Application Support/Vendor/updater", "home/Library/LaunchAgents/readme",
-                     "gate/config.toml", "gate/trust/certs/a.json", "system/readme", "tools/readme", "elsewhere/readme",
-                     "tool/bin/python3", "tool/lib/tesseract_gate/__init__.py"):
+                     "gate/config.toml", f"gate/trust/certs/{'0a' * 32}/{'0b' * 16}.json", "system/readme",
+                     "tools/readme", "elsewhere/readme", "tool/bin/python3", "tool/lib/tesseract_gate/__init__.py"):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(f"# {CONTENT}\n")
         job = ("/usr/bin/python3", f"{self.home}/bin/job.py", f"--token={ARGUMENT}")

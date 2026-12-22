@@ -15,7 +15,9 @@ import pytest
 
 import sense_touch
 import tesseract_gate
+from conftest import ROOT_PASS, SIGN_PASS
 from tesseract_gate import release
+from tesseract_gate.cli import main
 from tesseract_gate.home import Home
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.organs import selfwatch
@@ -34,12 +36,17 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+KID = "0a" * 32                    # a key's id: the core keeps that key's certificates in a folder of this name
+CERTS = f"trust/certs/{KID}"
+
+
 @pytest.fixture
 def gate_home(tmp_path):
-    """A gate home under a stand-in home: <tmp>/h/.tesseract-gate, a guard over <tmp>/h, a package under <tmp>/pkg."""
+    """A gate home under a stand-in home: <tmp>/h/.tesseract-gate, a guard over <tmp>/h, a package under <tmp>/pkg. It
+    is laid out as the core lays it out, which `test_every_file_of_a_gate_that_the_core_made_is_watched` holds."""
     stand_in = tmp_path / "h"
     root = stand_in / ".tesseract-gate"
-    for folder in ("keys", "trust/certs", "sense"):
+    for folder in ("keys", CERTS, "sense"):
         (root / folder).mkdir(parents=True)
     for folder in ("Desktop", "Documents", ".ssh"):
         (stand_in / folder).mkdir()
@@ -48,8 +55,8 @@ def gate_home(tmp_path):
     (root / "config.toml").write_text("machine = 'laptop'\n")
     (root / "keys" / "sign.key").write_bytes(b"k1")
     (root / "trust" / "root.json").write_text("{}")
-    (root / "trust" / "certs" / "a.json").write_text("{\"a\": 1}")
-    (root / "trust" / "certs" / "b.json").write_text("{\"b\": 2}")
+    (root / CERTS / "a.json").write_text("{\"a\": 1}")
+    (root / CERTS / "b.json").write_text("{\"b\": 2}")
     (root / "sense" / "sense.db").write_bytes(b"record")
     package = tmp_path / "pkg" / "tesseract_gate"
     (package / "sense" / "__pycache__").mkdir(parents=True)
@@ -104,8 +111,8 @@ def test_watched_names_the_gate_files(gate_home):
         "config.toml": root / "config.toml",
         "keys/sign.key": root / "keys" / "sign.key",
         "trust/root.json": root / "trust" / "root.json",
-        "trust/certs/a.json": root / "trust" / "certs" / "a.json",
-        "trust/certs/b.json": root / "trust" / "certs" / "b.json",
+        f"{CERTS}/a.json": root / CERTS / "a.json",
+        f"{CERTS}/b.json": root / CERTS / "b.json",
     }
 
 
@@ -125,26 +132,26 @@ def test_first_poll_is_a_baseline(gate_home):
     snap = organ.snapshot()
     assert snap["config.toml"] == _sha(b"machine = 'laptop'\n")
     assert snap["keys/sign.key"] == _sha(b"k1")
-    assert snap["trust/certs/a.json"] == _sha(b"{\"a\": 1}")
+    assert snap[f"{CERTS}/a.json"] == _sha(b"{\"a\": 1}")
     assert snap["package"] == _expected_package(gate_home.package)
-    assert set(snap) == {"config.toml", "keys/sign.key", "trust/root.json", "trust/certs/a.json",
-                         "trust/certs/b.json", "package", MARKER}
+    assert set(snap) == {"config.toml", "keys/sign.key", "trust/root.json", f"{CERTS}/a.json", f"{CERTS}/b.json",
+                         "package", MARKER}
 
 
 def test_changed_new_and_removed_gate_files(gate_home):
     root = gate_home.home.root
     organ = _organ(gate_home)
     organ.poll(100)
-    with open(root / "trust" / "certs" / "a.json", "a") as f:
+    with open(root / CERTS / "a.json", "a") as f:
         f.write("more")
     (root / "keys" / "new.key").write_bytes(b"k2")
-    (root / "trust" / "certs" / "b.json").unlink()
+    (root / CERTS / "b.json").unlink()
     events = organ.poll(200)
-    assert _changes(events) == [("gatefile:keys/new.key", "new"), ("gatefile:trust/certs/a.json", "changed"),
-                                ("gatefile:trust/certs/b.json", "removed")]
+    assert _changes(events) == [("gatefile:keys/new.key", "new"), (f"gatefile:{CERTS}/a.json", "changed"),
+                                (f"gatefile:{CERTS}/b.json", "removed")]
     assert len(events) == 3 and all(e.ts == 200 for e in events)
     assert organ.poll(300) == []
-    assert "trust/certs/b.json" not in organ.snapshot()
+    assert f"{CERTS}/b.json" not in organ.snapshot()
 
 
 def test_each_watched_name_stands_on_its_own(gate_home):
@@ -154,7 +161,7 @@ def test_each_watched_name_stands_on_its_own(gate_home):
         path.rmdir() if path.is_dir() else path.unlink()
     gate_home.home.trust.rmdir()
     events = organ.poll(200)
-    assert _changes(events) == [("gatefile:trust/certs/a.json", "removed"), ("gatefile:trust/certs/b.json", "removed"),
+    assert _changes(events) == [(f"gatefile:{CERTS}/a.json", "removed"), (f"gatefile:{CERTS}/b.json", "removed"),
                                 ("gatefile:trust/root.json", "removed")]
     assert len(events) == 3
     assert {"config.toml", "keys/sign.key"} <= set(organ.snapshot())
@@ -193,6 +200,120 @@ def test_a_read_error_is_unreadable_io(gate_home, monkeypatch):
     assert organ.snapshot()["keys/sign.key"] == "unreadable:io"
 
 
+# --- a gate that the core made --------------------------------------------------------------------------------------
+
+@pytest.fixture
+def enrolled(tmp_path, monkeypatch, fast_kdf, frozen_now, scripted, root_dir):
+    """A gate made by the core's own commands, `gate init` and `gate enroll`, and nothing else."""
+    monkeypatch.setenv("GATE_HOME", str(tmp_path / "h" / ".tesseract-gate"))
+    scripted.answers = [ROOT_PASS, ROOT_PASS]
+    assert main(["init", "--root-dir", str(root_dir), "--force"]) == 0
+    scripted.answers = [SIGN_PASS, SIGN_PASS, ROOT_PASS]
+    assert main(["enroll", "--machine", "laptop", "--root-dir", str(root_dir), "--force"]) == 0
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("x = 1\n")
+    return types.SimpleNamespace(home=Home(tmp_path / "h" / ".tesseract-gate"), guard=safety.Guard(tmp_path / "h"),
+                                 package=package)
+
+
+def test_every_file_of_a_gate_that_the_core_made_is_watched(enrolled):
+    root = enrolled.home.root
+    (root / "config.toml").write_text("machine = 'laptop'\n")
+    there = {path.relative_to(root).as_posix(): path for folder in ("keys", "trust")
+             for path in (root / folder).rglob("*") if path.is_file()}
+    assert sum(name.startswith("trust/certs/") for name in there) == 2 and "trust/root.json" in there
+    assert selfwatch.watched(enrolled.home, enrolled.guard) == {"config.toml": root / "config.toml", **there}
+    organ = _organ(enrolled)
+    assert organ.poll(100) == [] and organ.poll(200) == []
+    assert [name for name, value in organ.snapshot().items() if value.startswith("unreadable:")] == []
+
+
+def test_a_certificate_that_is_changed_added_or_removed_is_one_event(enrolled):
+    organ, root = _organ(enrolled), enrolled.home.root
+    organ.poll(100)
+    one, two = sorted(enrolled.home.certs.rglob("*.json"))
+
+    def told(now):
+        events = organ.poll(now)
+        assert len(events) <= 1 and organ.poll(now + 1) == []
+        return [(event.subject.removeprefix("gatefile:"), event.attrs["change"]) for event in events]
+
+    def named(path):
+        return path.relative_to(root).as_posix()
+
+    one.write_bytes(one.read_bytes().replace(b"laptop", b"lapt0p"))
+    assert told(200) == [(named(one), "changed")]
+    renewed = two.with_name("ff" * 16 + ".json")            # a second certificate for the same key, as after a renewal
+    renewed.write_bytes(two.read_bytes())
+    assert told(300) == [(named(renewed), "new")]
+    two.unlink()
+    assert told(400) == [(named(two), "removed")]
+    other = enrolled.home.certs / ("ab" * 32) / ("cd" * 16 + ".json")                        # and one for another key
+    other.parent.mkdir()
+    assert told(500) == []                                  # an empty folder holds no certificate
+    other.write_text("{}")
+    assert told(600) == [(named(other), "new")]
+
+
+def test_what_is_no_folder_among_the_certificates_is_watched_as_a_file(gate_home):
+    certs = gate_home.home.certs
+    organ = _organ(gate_home)
+    organ.poll(100)
+    (certs / "stray.json").write_text("{}")
+    os.mkfifo(certs / "pipe")
+    (certs / KID / "deeper").mkdir()
+    with _bounded():
+        events = organ.poll(200)
+    assert _changes(events) == [(f"gatefile:{CERTS}/deeper", "new"), ("gatefile:trust/certs/pipe", "new"),
+                                ("gatefile:trust/certs/stray.json", "new")] and _failures(events) == []
+    snap = organ.snapshot()
+    assert snap["trust/certs/stray.json"] == _sha(b"{}")
+    assert snap["trust/certs/pipe"] == snap[f"{CERTS}/deeper"] == "unreadable:not_regular"
+
+
+def test_a_keys_folder_of_certificates_that_cannot_be_listed_is_a_failure_and_no_absence(gate_home, monkeypatch):
+    organ, other = _organ(gate_home), gate_home.home.certs / ("0b" * 32)
+    other.mkdir()
+    (other / "c.json").write_text("{}")
+    organ.poll(100)
+    known, real = organ.snapshot(), safety.Guard.listdir
+
+    def failing(self, folder, roots, **kwargs):
+        if os.fspath(folder) == os.fspath(gate_home.home.root / CERTS):
+            raise PermissionError(13, "no")
+        return real(self, folder, roots, **kwargs)
+
+    monkeypatch.setattr(safety.Guard, "listdir", failing)
+    (gate_home.home.root / CERTS / "a.json").unlink()       # not seen while the folder cannot be listed
+    (other / "c.json").unlink()                             # and what stands beside it is
+    events = organ.poll(200)
+    assert _failures(events) == [f"cannot list {CERTS}: io"]
+    assert _changes(events) == [(f"gatefile:trust/certs/{'0b' * 32}/c.json", "removed")] and len(events) == 2
+    assert {**organ.snapshot(), f"trust/certs/{'0b' * 32}/c.json": _sha(b"{}")} == known
+    monkeypatch.undo()
+    assert _changes(organ.poll(300)) == [(f"gatefile:{CERTS}/a.json", "removed")]
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_the_names_of_certificates_are_bounded_as_those_of_the_package(gate_home, monkeypatch, over):
+    monkeypatch.setattr(selfwatch, "PACKAGE_MAX_NAMES", 12)               # one key with two certificates: three names
+    organ = _organ(gate_home)
+    organ.poll(100)
+    known = organ.snapshot()
+    more = gate_home.home.certs / ("0b" * 32)
+    more.mkdir()
+    for n in range(8 + over):
+        (more / f"{n}.json").write_text("{}")
+    calls = _guard_calls(monkeypatch)
+    events = organ.poll(200)
+    if over:                                                # none of them is read, and nothing counts as removed
+        assert _failures(events) == ["cannot list trust/certs: too_large"] and len(events) == 1
+        assert organ.snapshot() == known and calls.count("read") < 12
+    else:
+        assert _failures(events) == [] and len(_changes(events)) == 8
+
+
 # --- links: the organ is never led anywhere -----------------------------------------------------------------------
 
 def _link_into_cell(g, where):
@@ -204,11 +325,13 @@ def _link_into_cell(g, where):
         (root / "keys" / "sign.key").unlink()
         (root / "keys").rmdir()
         (root / "keys").symlink_to(sense)
-    elif where == "trust/certs":
+    elif where in ("trust/certs", CERTS):
         for name in ("a.json", "b.json"):
-            (root / "trust" / "certs" / name).unlink()
-        (root / "trust" / "certs").rmdir()
-        (root / "trust" / "certs").symlink_to(sense)
+            (root / CERTS / name).unlink()
+        (root / CERTS).rmdir()
+        if where == "trust/certs":
+            (root / where).rmdir()
+        (root / where).symlink_to(sense)
     elif where == "config.toml":
         (root / "config.toml").unlink()
         (root / "config.toml").symlink_to(sense / "sense.db")
@@ -220,7 +343,9 @@ def _link_into_cell(g, where):
 @pytest.mark.parametrize("where,name,value,failure", [
     ("under keys", "keys/x", "unreadable:link", None),
     ("keys", "keys/sign.key", "@kept", "cannot list keys: link"),
-    ("trust/certs", "trust/certs/a.json", "@kept", "cannot list trust/certs: link"),
+    ("trust/certs", f"{CERTS}/a.json", "@kept", "cannot list trust/certs: link"),
+    (CERTS, CERTS, "unreadable:link", None),
+    (CERTS, f"{CERTS}/a.json", "@kept", None),
     ("config.toml", "config.toml", "unreadable:link", None),
     ("trust/root.json", "trust/root.json", "unreadable:link", None),
 ])
@@ -290,7 +415,7 @@ def test_a_trust_folder_that_is_a_link_is_not_followed(gate_home, monkeypatch):
     assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
     assert organ.snapshot()["trust/root.json"] == "unreadable:link"
     assert _failures(events) == ["cannot list trust/certs: link"]
-    assert organ.snapshot()["trust/certs/a.json"] == known["trust/certs/a.json"]
+    assert organ.snapshot()[f"{CERTS}/a.json"] == known[f"{CERTS}/a.json"]
     assert root.exists()
 
 
@@ -326,7 +451,7 @@ def _opens_of(seen, target) -> list:
     return found
 
 
-@pytest.mark.parametrize("name", ["keys/x", "config.toml", "trust/certs/c.json"])
+@pytest.mark.parametrize("name", ["keys/x", "config.toml", f"{CERTS}/c.json", "trust/certs/c.json"])
 def test_a_second_name_for_the_record_is_not_read(gate_home, monkeypatch, name):
     root = gate_home.home.root
     record = root / "sense" / "sense.db"
@@ -437,7 +562,7 @@ def test_a_change_while_down_is_seen_at_start(gate_home):
 def test_with_the_marker_every_file_without_a_row_is_new(gate_home):
     events = _organ(gate_home, previous={MARKER: "taken"}).poll(100)
     assert _changes(events) == [(f"gatefile:{name}", "new") for name in (
-        "config.toml", "keys/sign.key", "package", "trust/certs/a.json", "trust/certs/b.json", "trust/root.json")]
+        "config.toml", "keys/sign.key", "package", f"{CERTS}/a.json", f"{CERTS}/b.json", "trust/root.json")]
     assert len(events) == 6                                       # and no word about the marker
 
 

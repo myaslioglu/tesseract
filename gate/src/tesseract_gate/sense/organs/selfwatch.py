@@ -64,20 +64,51 @@ def _scan(home: Home, guard: safety.Guard) -> tuple[dict[str, tuple[Path, list[P
         "trust/root.json": (home.pin_file, [home.root]),
     }
     failed: list[tuple[str, str]] = []
-    for rel, folder in (("keys", home.keys), ("trust/certs", home.certs)):
-        try:
-            names = guard.listdir(folder, [home.root], exact=True)
-        except (safety.Refused, OSError) as error:
-            if _why(error) != "missing":
-                failed.append((rel, _why(error)))
-            continue
-        for item in names:
-            found[f"{rel}/{_name(item)}"] = (folder / item, [home.root])
+    names, why = _listed(home, guard, home.keys)
+    if why is not None:
+        failed.append(("keys", why))
+    found |= {f"keys/{_name(item)}": (home.keys / item, [home.root]) for item in names}
+    found |= {name: (path, [home.root]) for name, path in _certificates(home, guard, failed).items()}
     return found, failed
 
 
+def _listed(home: Home, guard: safety.Guard, folder: Path) -> tuple[list[str], str | None]:
+    """The names in a folder, and why it could not be listed. A folder that does not exist has no names."""
+    try:
+        return guard.listdir(folder, [home.root], exact=True), None
+    except (safety.Refused, OSError) as error:
+        return [], None if _why(error) == "missing" else _why(error)
+
+
+def _certificates(home: Home, guard: safety.Guard, failed: list[tuple[str, str]]) -> dict[str, Path]:
+    """The core keeps the certificates of each key in a folder of its own, `trust/certs/<key id>/<serial>.json`. So the
+    names in every such folder are watched, and of `trust/certs` itself whatever is no folder: a file, or a link that is
+    not followed. The names of all these folders together are bounded as the package's: past PACKAGE_MAX_NAMES no
+    certificate is looked at, and what was known of them stays known."""
+    found: dict[str, Path] = {}
+    keys, why = _listed(home, guard, home.certs)
+    names = len(keys)
+    for key in keys:
+        if names > PACKAGE_MAX_NAMES:
+            break
+        rel, folder = f"trust/certs/{_name(key)}", home.certs / key
+        serials, refused = _listed(home, guard, folder)
+        if refused in ("not_a_folder", "link"):
+            found[rel] = folder
+        elif refused is not None:
+            failed.append((rel, refused))
+        names += len(serials)
+        found |= {f"{rel}/{_name(serial)}": folder / serial for serial in serials}
+    if names > PACKAGE_MAX_NAMES:
+        found, why = {}, "too_large"
+    if why is not None:
+        failed.append(("trust/certs", why))
+    return found
+
+
 def watched(home: Home, guard: safety.Guard) -> dict[str, Path]:
-    """Relative name to path for config.toml, every name under keys/, trust/root.json, every name under trust/certs/."""
+    """Relative name to path for config.toml, every name under keys/, trust/root.json, and every certificate under
+    trust/certs/, one folder deeper."""
     return {name: path for name, (path, _) in _scan(home, guard)[0].items()}
 
 
@@ -161,7 +192,8 @@ class SelfOrgan:
             if value is not None:
                 current[name] = value
         events = [Event(now, "organ_failure", ORGAN, {"why": f"cannot list {rel}: {why}"}) for rel, why in failed]
-        for rel, _ in failed:
+        links = [name for name, value in current.items() if value == "unreadable:link"]        # not looked behind
+        for rel in [rel for rel, _ in failed] + links:
             for name, value in self._known.items():
                 if name.startswith(f"{rel}/"):
                     current[name] = value
