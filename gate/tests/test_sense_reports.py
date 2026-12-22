@@ -2280,7 +2280,11 @@ def test_the_place_of_a_record_that_is_not_there_is_shown_as_such_a_text_too(tmp
     for text in (reports.status(folder, D0), report(folder, 0), reports.evaluation(folder, RULES, None)[0]):
         assert_plain(text)
         assert f'"/nowhere/home{SHOWN}/sense"' in text
-    assert_plain(reports.status(tmp_path / ("x" * 200) / ("y" * 200), D0))
+    long = tmp_path / ("x" * 200) / ("y" * 200)
+    assert_plain(reports.status(long, D0))
+    whole = report(long, 0, every=True)
+    assert_plain(whole)
+    assert f'  "{long}" ({len(str(long))} characters)' in unfolded(whole)
 
 
 HOSTILE = {

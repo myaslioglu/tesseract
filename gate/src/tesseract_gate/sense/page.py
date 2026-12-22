@@ -101,7 +101,7 @@ def _fold(line: str) -> list[str]:
 
 
 def _over_rows(row: str, indent: str) -> list[str]:
-    """A row that ends with a quoted text wider than itself, as the rows that the text needs. They go on at `indent`. No
+    """A row that ends with a quoted text too wide for it, as the rows that this text needs; they go on at `indent`. No
     escape is broken, and no row ends or begins with a space of the text, which nobody would see there: the break goes a
     letter or two back, or the space is shown as an escape."""
     before, _, text = row[:-1].partition('"')

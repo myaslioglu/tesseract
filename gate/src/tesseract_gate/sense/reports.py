@@ -535,7 +535,7 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
     start, end = day_bounds(day)
     with _opened(folder) as st:
         if st is None:
-            return page.folded(_no_record(folder))
+            return page.folded(_no_record(folder), every)
         events = sorted(_events(st, start, end), key=lambda event: event.ts)       # stored order, shown by time
         seen = _Day(start, end, events, _own_events(st, start, end), frozenset(st.entities_between(start, end)), every)
         top = [*_not_watched(st, seen, now), *_gaps(seen), *_clock_changes(seen), *_how_often(seen),
