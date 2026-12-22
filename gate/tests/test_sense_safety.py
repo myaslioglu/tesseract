@@ -908,6 +908,11 @@ def test_read_closes_its_descriptor_on_every_way_out(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "close", lambda fd: (closed.append(fd), real_close(fd))[1])
     assert guard.read(root / "a.plist", [root]) == b"x"
     _refused("too_large", guard.read, root / "big", [root])
+    a, late, recording_open = root / "a.plist", root / "late", os.open
+    monkeypatch.setattr(os, "open", lambda *args, **k: (os.link(a, late), recording_open(*args, **k))[1])
+    _refused("link", guard.read, a, [root], exact=True)      # a second name made just before the open
+    monkeypatch.setattr(os, "open", recording_open)
+    os.unlink(late)
     real_fstat = os.fstat
     monkeypatch.setattr(os, "fstat", lambda fd: os.stat(root / "other"))
     _refused("not_regular", guard.read, root / "a.plist", [root])
@@ -916,7 +921,7 @@ def test_read_closes_its_descriptor_on_every_way_out(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         guard.read(root / "a.plist", [root])
     monkeypatch.undo()
-    assert len(opened) == 4 and sorted(opened) == sorted(closed)
+    assert len(opened) == 5 and sorted(opened) == sorted(closed)
 
 
 def test_tools_start_from_their_absolute_paths_with_the_default_timeout(monkeypatch):
@@ -1420,3 +1425,144 @@ def test_exact_refuses_a_second_name_made_just_before_the_open(tmp_path, monkeyp
 
     monkeypatch.setattr(os, "open", linking_open)
     _refused("link", guard.read, root / "a.plist", [root], exact=True)
+
+
+# --- round 5: an error that is no link, and where the kernel looked -------------------------------------------------
+
+def test_exact_answers_bad_path_when_the_kernel_refuses_a_name_that_is_no_link(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    guard = safety.Guard(home)
+    long_name = root / ("n" * 300)                           # ENAMETOOLONG
+    with pytest.raises(OSError) as e:
+        os.lstat(long_name)
+    assert e.value.errno == errno.ENAMETOOLONG
+    for op in (guard.read, guard.listdir):
+        _refused("bad_path", op, long_name, [root], exact=True)
+        _refused("bad_path", op, long_name / "x", [root], exact=True)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may search every folder")
+def test_exact_answers_bad_path_below_a_folder_without_search_permission(tmp_path):
+    home, root = _exact_tree(tmp_path)
+    locked = root / "locked"
+    (locked / "deeper").mkdir(parents=True)
+    (locked / "f.plist").write_bytes(b"x")
+    guard = safety.Guard(home)
+    os.chmod(locked, 0)
+    try:
+        with pytest.raises(PermissionError):
+            os.lstat(locked / "f.plist")
+        _refused("bad_path", guard.read, locked / "f.plist", [root], exact=True)
+        _refused("bad_path", guard.listdir, locked / "deeper", [root], exact=True)
+    finally:
+        os.chmod(locked, 0o700)
+    assert guard.read(locked / "f.plist", [root], exact=True) == b"x"
+
+
+def _vol(folder):
+    st = _REAL["lstat"](folder)
+    return f"/.vol/{st.st_dev}/{st.st_ino}"
+
+
+_LAST = os.O_RDONLY | os.O_NOFOLLOW                          # refuses a link at the last name
+_ANY = os.O_RDONLY | getattr(os, "O_NOFOLLOW_ANY", 0)        # refuses a link at any name
+# Calls the kernel refuses with ELOOP, given the folder outside and `g`, the stand-in guarded one: whether it had looked
+# a name up in `g` until then.
+LOOKED_INSIDE = {
+    "a loop in g": lambda out, g: os.stat(g / "loop"),
+    "a loop in g, through a link": lambda out, g: os.stat(out / "into" / "loop"),
+    "a loop in g as a middle name": lambda out, g: os.stat(out / "into" / "loop" / "x"),
+    "a loop in g as a middle name, lstat": lambda out, g: os.lstat(out / "into" / "loop" / "x"),
+    "a last name that leads to a loop in g": lambda out, g: os.stat(out / "to_loop"),
+    "the same, by a relative link": lambda out, g: os.stat(out / "to_loop_too"),
+    "the same, behind a second link": lambda out, g: os.stat(out / "chain"),
+    "the same, os.open": lambda out, g: os.open(out / "to_loop", os.O_RDONLY),
+    "the same, open": lambda out, g: open(out / "to_loop", "rb"),
+    "the same, io.open": lambda out, g: (out / "to_loop").read_bytes(),
+    "the same, listdir": lambda out, g: os.listdir(out / "to_loop"),
+    "the same, scandir": lambda out, g: os.scandir(out / "to_loop"),
+    "a link in g, the last name refused": lambda out, g: os.open(out / "into" / "alink", _LAST),
+    "through g and out, the last name refused": lambda out, g: os.open(out / "through" / "alink", _LAST),
+}
+LOOKED_OUTSIDE = {
+    "a loop outside": lambda out, g: os.stat(out / "loop"),
+    "a loop outside as a middle name": lambda out, g: os.stat(out / "loop" / "x"),
+    "a link into g, the last name refused": lambda out, g: os.open(out / "final", _LAST),
+}
+LOOKED_INSIDE_MACOS = {
+    "a link in g, any link refused": lambda out, g: os.open(g / "alink", _ANY),
+    "a middle link in g, any link refused": lambda out, g: os.lstat("/.nofollow" + str(g / "dirlink" / "x")),
+    "a loop in g, by /.vol": lambda out, g: os.stat(_vol(g) + "/loop"),
+}
+LOOKED_OUTSIDE_MACOS = {
+    "a link into g, any link refused": lambda out, g: os.open(out / "into" / "alink", _ANY),
+    "the same, the flags by keyword": lambda out, g: os.open(out / "into" / "alink", flags=_ANY),
+    "the same, by /.nofollow": lambda out, g: os.lstat("/.nofollow" + str(out / "into" / "alink")),
+    "a loop outside, by /.vol": lambda out, g: os.stat(_vol(out) + "/loop"),
+}
+
+
+def _links_in_and_out(tmp_path):
+    """A stand-in guarded folder and a folder outside, with links and loops in both. Returns (outside, guarded)."""
+    home, out = _home(tmp_path)
+    g = home / "Downloads"
+    (g / "dir").mkdir()
+    (out / "file").write_bytes(b"x")
+    for folder, links in ((g, {"alink": "secret.plist", "dirlink": "dir", "loop": "loop", "leave": out}),
+                          (out, {"into": g, "final": g / "secret.plist", "to_loop": g / "loop", "loop": "loop",
+                                 "to_loop_too": "../../Downloads/loop", "chain": "to_loop", "alink": "file",
+                                 "through": g / "leave", "to_nothing": g / "nothing",
+                                 "to_the_file": g / "leave" / "file"})):
+        for name, target in links.items():
+            (folder / name).symlink_to(target)
+    return out, g
+
+
+_ON_MACOS = pytest.mark.skipif(sys.platform != "darwin", reason="macOS spellings and flags")
+REFUSED_CALLS = [pytest.param(call, touch, id=name, marks=marks)
+                 for calls, touch, marks in ((LOOKED_INSIDE, True, ()), (LOOKED_OUTSIDE, False, ()),
+                                             (LOOKED_INSIDE_MACOS, True, _ON_MACOS),
+                                             (LOOKED_OUTSIDE_MACOS, False, _ON_MACOS))
+                 for name, call in calls.items()]
+
+
+@pytest.mark.parametrize("call,touch", REFUSED_CALLS)
+def test_the_recorder_judges_a_refused_call_by_where_the_kernel_looked(call, touch, tmp_path, monkeypatch):
+    out, g = _links_in_and_out(tmp_path)
+    ids = sense_touch.guarded_ids([g])
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    with pytest.raises(OSError) as e:
+        call(out, g)
+    monkeypatch.undo()
+    assert e.value.errno == errno.ELOOP and len(seen) == 1
+    assert at_call == (seen if touch else [])
+
+
+@pytest.mark.parametrize("name,call,touch", [
+    ("stat", lambda out: os.stat(out / "to_nothing"), True),                        # a link to a missing name in g
+    ("access", lambda out: os.access(out / "to_nothing", os.R_OK), True),
+    ("access", lambda out: os.access(out / "to_loop", os.R_OK), True),              # it gives False and raises nothing
+    ("stat", lambda out: os.stat(out / "to_the_file"), True),                       # through g to a file outside
+    ("stat", lambda out: os.stat(out / "into" / "leave" / "file"), True),
+    ("stat", lambda out: os.stat(f"{out}/into/../src"), True),                      # `..` is a name looked up in g
+    ("lstat", lambda out: os.lstat(out / "to_nothing"), False),                     # the link itself, not followed
+    ("lstat", lambda out: os.lstat(f"{out}/to_nothing/"), True),                    # a slash after it: followed
+    ("readlink", lambda out: os.readlink(out / "to_loop"), False),
+    ("stat", lambda out: os.stat(out / "alink"), False),
+    ("stat", lambda out: os.stat(out / "missing" / "x"), False),
+    ("stat", lambda out: os.stat(f"{out}/file/../into/alink"), False),              # the kernel stops at the file
+], ids=["stat, to nothing", "access, to nothing", "access, to a loop", "through g and out", "through g by its folders",
+        "through g by its parent", "lstat", "lstat with a slash", "readlink", "a link outside", "missing outside",
+        "a name after a file"])
+def test_the_recorder_judges_any_other_call_by_where_the_kernel_looked(name, call, touch, tmp_path, monkeypatch):
+    out, g = _links_in_and_out(tmp_path)
+    ids = sense_touch.guarded_ids([g])
+    seen: list = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        call(out)
+    monkeypatch.undo()
+    assert [n for n, _ in seen] == [name]
+    assert at_call == (seen if touch else [])
+    assert sense_touch.touches(seen, ids) == at_call         # judged afterwards, with nothing moved: the same
