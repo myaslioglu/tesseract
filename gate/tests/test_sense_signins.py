@@ -6,7 +6,7 @@ import unicodedata
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from tesseract_gate.sense import evidence, rules, safety
@@ -178,10 +178,11 @@ def test_an_at_sign_in_the_user_leaves_the_empty_host_local():
 
 
 _HOST_PIECES = st.sampled_from(["(local)", "@", " ", "x", "(", ")", "\t", "\n", "\x1b", "\u2028", "\xa0", "\udcff",
-                                "192.0.2.17"])
+                                "192.0.2.17", "time"])
 
 
 @given(st.lists(_HOST_PIECES, max_size=6).map("".join) | st.text(max_size=22))
+@example("time")                                           # no `<word> time` line of the tool's: it is passed over
 def test_every_host_gives_one_signin_and_only_an_empty_column_is_local(host):
     column = host.encode("utf-8", "surrogatepass")[:22]
     listing = OPEN.encode() + _printed(column) + LATER.encode()

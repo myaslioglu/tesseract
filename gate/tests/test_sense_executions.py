@@ -390,6 +390,8 @@ def test_script_roots(tmp_path):
     ("ksh", ["ksh", "+", "x.sh"], "x.sh"),                    # and ends the options for ksh and zsh:
     ("ksh", ["ksh", "+", "-e", "x.sh"], "-e"),                # they look for a script named -e
     ("zsh", ["zsh", "+", "-e", "x.zsh"], "-e"),
+    ("zsh", ["zsh", "-help", "x.sh", "y.sh"], "x.sh"),        # letters: only bash and sh read a long name here
+    ("ksh", ["ksh", "-help", "x.sh", "y.sh"], "x.sh"),
     ("tcsh", ["tcsh", "-t", "x.csh"], None),                  # one line of standard input
     ("bash", ["bash", "-ooe", "errexit", "nounset", "x.sh", "y.sh"], "x.sh"),     # each `o` takes one
     ("bash", ["bash", "-oO", "errexit", "extglob", "x.sh", "y.sh"], "x.sh"),
@@ -411,6 +413,8 @@ def test_script_roots(tmp_path):
     ("php", ["php", "--process-end", "CODE", "x.php"], None),
     ("php", ["php", "--file=x.php", "argument.php"], "x.php"),
     ("php", ["php", "--file", "x.php", "argument.php"], "x.php"),
+    ("php", ["php", "--file=", "argument.php"], None),        # an empty or blank file is no claim
+    ("php", ["php", "--file=   ", "argument.php"], None),
     # an empty argument is never a claim: processes that set their title blank their argument area
     ("node", ["node", "", "", ""], None),
     ("python", ["python3", "-u", ""], None),
@@ -470,6 +474,14 @@ def test_the_long_names_of_bash(family):
         if found != (ran if ran.endswith(".sh") else None):
             wrong.append((text, ran, found))
     assert wrong == []
+
+
+@pytest.mark.parametrize("family", ["zsh", "dash", "ksh", "tcsh"])
+def test_the_other_shells_have_no_long_names_after_one_dash(family):
+    """`-help` is `--help` to bash and sh alone. zsh and ksh, asked on a real Mac, run the script behind it. dash and
+    tcsh refuse the letters and run nothing; no long name is read there either."""
+    assert script_argument(family, [family, "-help", "x.sh", "y.sh"]) == "x.sh"
+    assert script_argument(family, [family, "--help", "x.sh", "y.sh"]) is None
 
 
 @macos
@@ -1207,7 +1219,8 @@ def test_a_snapshot_value_that_does_not_parse_is_ignored(guard):
              "332.1.1": json.dumps([program]), "333.1.1": json.dumps([program, 5]),
              "334.1.1": json.dumps([script, program]), "335.1.1": json.dumps([program, program]),
              "336.1.1": json.dumps([script, script]), "337.1.1": json.dumps(["x", script]), "338.1.1": deep,
-             "339.1.1": "hello", "340.1.1": "", "341.1.1": script, "342.1.1": " " + json.dumps([program, script])}
+             "339.1.1": "hello", "340.1.1": "", "341.1.1": script, "342.1.1": " " + json.dumps([program, script]),
+             "343.1.1": "program", "344.1.1": "programs:platform:x"}
     organ = organ_over(fake, guard, known)
     assert organ.snapshot() == {"330.1000000.1": "program:platform:com.apple.sleep"}
     assert organ.poll(now()) == []

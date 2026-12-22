@@ -734,13 +734,20 @@ def test_a_later_outbound_connection_to_a_peer_that_connected_in_is_out(lsof):
     assert summary(organ.poll(2)) == [("connection", "srv", "198.51.100.7:443", "TCP", "out")]
 
 
-def test_an_inbound_socket_of_an_unknown_subject_stays_inbound(lsof):
+@pytest.mark.parametrize("lookup", ["none", "raise"])
+def test_an_inbound_socket_of_an_unknown_subject_stays_inbound(lsof, lookup):
     listener = tcp("*:8080", "LISTEN", 3)
     accepted = tcp("192.0.2.10:8080->198.51.100.7:50123", fd=4)
     lsof((0, listing(proc(3, listener, accepted))), (0, listing(proc(3, accepted))))
     subjects = {}
-    organ = ConnectionOrgan(subjects.get)
-    assert organ.poll(1) == []
+
+    def subject_of(pid):
+        if pid not in subjects and lookup == "raise":
+            raise RuntimeError("kernel said no")
+        return subjects.get(pid)
+
+    organ = ConnectionOrgan(subject_of)
+    assert summary(organ.poll(1)) == []
     subjects[3] = "srv"
     assert summary(organ.poll(2)) == [("connection", "srv", "198.51.100.7:50123", "TCP", "in")]
 
@@ -978,6 +985,20 @@ def test_a_new_outbound_connection_does_not_wait_behind_waiting_inbound_peers(ls
     assert "198.51.100.77:443" in remotes(organ.poll(2))
 
 
+@pytest.mark.parametrize("waiting,outbound,named", [(0, 49, True), (0, 50, False), (25, 24, True), (25, 25, False)])
+def test_a_new_inbound_connection_gets_the_places_the_new_outbound_ones_leave(lsof, waiting, outbound, named):
+    """The limit in the docstring: behind how many a program keeps a connection unnamed that it makes look inbound."""
+    steady = [out_conn(40000 + n, f"203.0.113.{n}:2000", fd=3 + n) for n in range(50 + waiting)]
+    looks_inbound = [tcp("*:52000", "LISTEN", 900), tcp("192.0.2.10:52000->203.0.113.200:443", fd=901)]
+    lsof((0, listing(proc(7, *steady))), (0, listing(proc(7, *steady, *_decoys(1, outbound), *looks_inbound))))
+    organ = ConnectionOrgan({7: "loud"}.get)
+    organ.poll(1)                                 # names 50 of the steady ones: `waiting` wait
+    second = organ.poll(2)
+    assert ("203.0.113.200:443" in remotes(second)) == named
+    more = [(e.attrs["more"], e.attrs["direction"]) for e in second if "more" in e.attrs]
+    assert more == ([] if named else [(1, "in")])
+
+
 KEYS = st.frozensets(st.integers(0, 14))
 
 
@@ -1130,6 +1151,7 @@ def test_a_full_inbound_set_adds_nothing_and_counts_what_it_left_out(lsof, monke
     second = organ.poll(2)
     assert _left_out(second) == [3]               # 2 took the last place
     assert failures(second) == ["inbound memory full", "lsof output not understood"]
+    assert {e.subject for e in second if e.kind == "organ_failure"} == {"organ:connections"}
     assert _left_out(organ.poll(3)) == [3]        # counted at every poll, not added up
     assert summary(organ.poll(4)) == [("connection", "srv", f"203.0.113.{n}:40000", "TCP", "out") for n in (3, 4, 5)]
 

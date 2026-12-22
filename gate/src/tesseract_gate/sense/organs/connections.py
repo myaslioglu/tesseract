@@ -236,7 +236,7 @@ class ConnectionOrgan:
     What this does not cover:
     - A new inbound connection gets only the places the new outbound ones leave. A program that listens on the local
       port of its connection makes it look inbound; if it also renews it before every poll, behind 50 new outbound
-      ones, its address is never named and only the `more` event counts it.
+      ones, or 25 while 25 others wait, its address is never named and only the `more` event counts it.
     - A flood that keeps the tool from answering within `LSOF_TIMEOUT` seconds: every poll is an `organ_failure`.
 
     The waiting memory is one for all processes and holds at most `MAX_WAITING` keys; beyond that, a connection that
