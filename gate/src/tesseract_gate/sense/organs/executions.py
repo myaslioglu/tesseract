@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +53,7 @@ FAMILIES = frozenset({"python", "node", "bash", "sh", "zsh", "dash", "ksh", "tcs
                       "osascript", "php", "lua", "deno", "bun"})
 _ALIASES = {"csh": "tcsh"}
 _VERSION = re.compile(r"-?[0-9]+(?:\.[0-9]+)*$", re.ASCII)
+_MAX_NAME = 64                                             # characters of an interpreter's name with its version
 
 SCRIPT_EXTS = (".py", ".sh", ".bash", ".zsh", ".command", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php", ".lua")
 CLAIM_HEX = 32
@@ -65,20 +67,24 @@ def _f(*names: str) -> frozenset[str]:
 _SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
 _HELP = ("--help", "--version")
 
-# Options after which there is no script: inline code, a module, standard input, help or version.
+# Options after which there is no script: inline code, a module, standard input, help or version. (bash's `--wordexp`
+# expands its words, and runs the commands in them.)
 STOP_OPTIONS: Mapping[str, frozenset[str]] = MappingProxyType({
     "python": _f("-c", "-m", "-", "-h", "-?", "--help", "--help-env", "--help-xoptions", "--help-all", "-V",
                  "--version"),
-    **{shell: _f("-c", "-s", *_HELP) for shell in _SHELLS},
-    "tcsh": _f("-c", "-s", "--", *_HELP),                 # tcsh refuses `--`
+    **{shell: _f("-c", "+c", "-s", "+s", "--wordexp", *_HELP) for shell in ("bash", "sh")},
+    **{shell: _f("-c", "+c", "-s", *_HELP) for shell in ("zsh", "dash")},
+    "ksh": _f("-c", "-s", *_HELP),                        # `+c` is a plain flag here
+    "tcsh": _f("-c", "-s", "-t", "--", *_HELP),           # `-t`: a line of standard input; tcsh refuses `--`
     "fish": _f("-c", "--command", "-v", "--version", "-h", "--help", "-"),
     "perl": _f("-e", "-E", "-v", "-V", "-h", "-"),
     "ruby": _f("-e", "-h", "--help", "--version", "--copyright", "-"),
     "node": _f("-e", "--eval", "-p", "--print", "-i", "--interactive", "-h", "--help", "-v", "--version", "--run",
                "-"),
     "deno": _f("-h", "--help", "-V", "--version", "-"),
-    "bun": _f("-e", "--eval", "-p", "--print", "-h", "--help", "-v", "--version", "--revision"),
-    "php": _f("-r", "-a", "-h", "-v", "-i", "-m", "-B", "-R", "-E", "-", "--", "--help", "--version"),  # `--`: args
+    "bun": _f("-e", "--eval", "-p", "--print", "-h", "--help", "-v", "--version", "--revision", "-"),
+    "php": _f("-r", "--run", "-B", "--process-begin", "-R", "--process-code", "-E", "--process-end", "-a", "-h", "-v",
+              "-i", "-m", "-", "--", "--help", "--version"),                      # after `--`: arguments, no script
     "lua": _f("-e", "-"),
     "osascript": _f("-e", "-i", "-"),
 })
@@ -111,22 +117,33 @@ OPTIONS_WITH_VALUE: Mapping[str, frozenset[str]] = MappingProxyType({
                "--watch-kill-signal", "--network-family-autoselection-attempt-timeout", "--trace-require-module",
                "--experimental-sea-config", "--allow-fs-read", "--allow-fs-write", "--test-coverage-include",
                "--test-coverage-exclude", "--test-coverage-lines", "--test-coverage-branches",
-               "--test-coverage-functions", "--experimental-config-file", "--cpu-prof-interval",
+               "--test-coverage-functions", "--test-isolation", "--experimental-test-isolation",
+               "--test-random-seed", "--test-rerun-failures", "--experimental-package-map", "--cpu-prof-interval",
                "--heap-prof-interval", "--stack-trace-limit"),
     "deno": _f("-c", "--config", "-L", "--log-level", "--import-map", "--location", "--seed", "--cert", "--ext",
-               "--preload", "--require", "--conditions", "--lock", "--minimum-dependency-age", "--cpu-prof-dir"),
+               "--preload", "--require", "--conditions", "--lock", "--minimum-dependency-age", "--min-dep-age",
+               "--node-modules-linker", "--cpu-prof-dir", "--port", "--host"),
     "bun": _f("-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--tsconfig-override", "--port",
               "--main-fields", "--extension-order", "--conditions", "-d", "--define", "-l", "--loader", "--title",
-              "--user-agent", "--install", "--jsx-factory", "--jsx-fragment", "--jsx-import-source",
+              "-u", "--user-agent", "--install", "--jsx-factory", "--jsx-fragment", "--jsx-import-source",
               "--jsx-runtime", "--dns-result-order", "--unhandled-rejections", "--console-depth",
               "--max-http-header-size", "--feature", "--shell", "--filter", "-F", "--elide-lines",
-              "--watch-excludes", "--cpu-prof-name", "--cpu-prof-dir", "--heap-prof-name", "--heap-prof-dir",
+              "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval", "--heap-prof-name", "--heap-prof-dir",
               "--drop"),
     "php": _f("-c", "-d", "-z", "-t", "-S"),
     "lua": _f("-l"),
     "osascript": _f("-l", "-s"),
 })
 
+# The long names bash reads after one dash as after two, each with the spelling the tables use. It knows them only
+# before the first word of letters: in `-e -posix` the second word is letters too. (`pretty-print` is bash 5's.)
+_ONE_DASH: Mapping[str, Mapping[str, str]] = {
+    shell: {f"-{name}": f"--{name}" for name in (
+        "debug", "debugger", "dump-po-strings", "dump-strings", "help", "init-file", "login", "noediting",
+        "noprofile", "norc", "posix", "pretty-print", "protected", "rcfile", "restricted", "verbose", "version",
+        "wordexp")}
+    for shell in ("bash", "sh")
+}
 # Short options whose value is only the rest of the same argument, possibly empty; never the next argument.
 _ATTACHED: Mapping[str, frozenset[str]] = {
     "perl": _f("-M", "-m", "-x", "-i", "-C", "-D", "-F", "-V"),
@@ -135,7 +152,7 @@ _ATTACHED: Mapping[str, frozenset[str]] = {
 }
 # Short options followed by an optional value of this shape in the same argument, after which the cluster goes on
 # (`perl -l0e CODE`, `perl -de CODE`, `ruby -W0e CODE`).
-_DIGITS: Mapping[str, Mapping[str, re.Pattern[str]]] = {
+_OPTIONAL_VALUE: Mapping[str, Mapping[str, re.Pattern[str]]] = {
     "perl": {"-l": re.compile(r"[0-7]*"), "-0": re.compile(r"x[0-9a-fA-F]+|[0-7]*"),
              "-d": re.compile(r"t?(?:[:=].*)?", re.DOTALL)},
     "ruby": {"-0": re.compile(r"[0-7]*"), "-W": re.compile(r":.*|[0-9]?", re.DOTALL),
@@ -145,15 +162,16 @@ _DIGITS: Mapping[str, Mapping[str, re.Pattern[str]]] = {
 # (`bash -eou pipefail x.sh`).
 _NEXT_IN_CLUSTER = frozenset({"bash", "sh", "dash"})
 # Options whose value is the script itself.
-_SCRIPT_VALUE: Mapping[str, frozenset[str]] = {"php": _f("-f")}
+_SCRIPT_VALUE: Mapping[str, frozenset[str]] = {"php": _f("-f", "--file")}
 # Arguments that end the options: the next argument is the script.
 _END: Mapping[str, frozenset[str]] = {
     **{shell: _f("--", "-") for shell in _SHELLS},
     "zsh": _f("--", "-", "-b", "+"),
+    "ksh": _f("--", "-", "+"),
     "tcsh": _f("-b"),
     "php": _f(),
 }
-_PLUS = frozenset(_SHELLS)                                 # `+x` is an option for the shells
+_PLUS = frozenset(_SHELLS)                                 # `+x` is an option for the shells, `+` one without letters
 # Subcommands: the words stepped over before the script, and the words after which there is none.
 _RUN_WORDS: Mapping[str, frozenset[str]] = {"deno": _f("run", "serve"), "bun": _f("run")}
 _OTHER_WORDS: Mapping[str, frozenset[str]] = {
@@ -168,7 +186,10 @@ _NONE: frozenset[str] = frozenset()
 
 
 def interpreter_family(name: str) -> str | None:
-    """The interpreter family of an executable name: lower-cased, a trailing version removed."""
+    """The interpreter family of an executable name: lower-cased, a trailing version removed. A name longer than
+    `_MAX_NAME` characters has none; that is decided first, because the pattern's work grows with the square of it."""
+    if len(name) > _MAX_NAME:
+        return None
     base = _VERSION.sub("", name.lower())
     base = _ALIASES.get(base, base)
     return base if base in FAMILIES else None
@@ -196,18 +217,20 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
     """The script an interpreter of `family` is asked to run, read from `argv` alone; None when there is none.
 
     Options are read per family: an option that means inline code, a module, standard input, help or version ends
-    the search with None; an option that takes a value skips it; short options may be clustered. An option the
-    tables do not know is a plain flag. An argument longer than `safety.MAX_PATH` bytes ends the search. The work
-    is linear in the length of what is read. No file is asked."""
+    the search with None; an option that takes a value skips it; a word after one dash is a long name where the
+    interpreter reads it so, else letters, which may be clustered. An option the tables do not know is a plain flag.
+    An argument longer than `safety.MAX_PATH` bytes ends the search. The work is linear in the length of what is
+    read. No file is asked."""
     stop = STOP_OPTIONS.get(family, _f("-"))
     with_value = OPTIONS_WITH_VALUE.get(family, _NONE)
     attached = _ATTACHED.get(family, _NONE)
-    digits = _DIGITS.get(family, {})
+    optional = _OPTIONAL_VALUE.get(family, {})
     script_value = _SCRIPT_VALUE.get(family, _NONE)
     end = _END.get(family, _f("--"))
     run_words = _RUN_WORDS.get(family, _NONE)
     other_words = _OTHER_WORDS.get(family, _NONE)
     next_in_cluster = family in _NEXT_IN_CLUSTER
+    one_dash = _ONE_DASH.get(family, {})
     subcommand_done = not run_words
     index = 1
     while index < len(argv):
@@ -215,6 +238,7 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
         if _too_long(arg):
             return None
         index += 1
+        arg = one_dash.get(arg, arg)
         if arg in end:
             return _claim(argv, index)
         if arg in stop:
@@ -224,11 +248,12 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
             if name in stop:
                 return None
             if name in script_value:
-                return (value or None) if equals else _claim(argv, index)
+                return _claim([value], 0) if equals else _claim(argv, index)
             if name in with_value and not equals:
                 index += 1
             continue
-        if len(arg) > 1 and (arg[0] == "-" or (arg[0] == "+" and family in _PLUS)):
+        if (len(arg) > 1 and arg[0] == "-") or (arg.startswith("+") and family in _PLUS):
+            one_dash = {}                                   # after a word of letters bash knows no long name
             sign, size, at, values = arg[0], len(arg), 1, 0
             while at < size:                                # by index: each letter is looked at once
                 option = sign + arg[at]
@@ -238,7 +263,7 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
                 if option in script_value:
                     return arg[at + 1:] if has_rest else _claim(argv, index)
                 if option in with_value:
-                    if next_in_cluster and len(option) == 2:
+                    if next_in_cluster:
                         values += 1                         # its value is the next argument; the cluster goes on
                         at += 1
                         continue
@@ -249,8 +274,8 @@ def script_argument(family: str, argv: Sequence[str]) -> str | None:
                     break
                 if option in end and not has_rest:
                     return _claim(argv, index)
-                if option in digits:
-                    at = digits[option].match(arg, at + 1).end()
+                if option in optional:
+                    at = optional[option].match(arg, at + 1).end()
                     continue
                 at += 1
             index += values
@@ -300,11 +325,12 @@ def _has_script_ext(name: str) -> bool:
 
 
 def _looks_like_a_path(text: str) -> bool:
-    """Only letters, digits, a space and `. _ - / ~ + @ % ,`: inline code that ends in `.py` is not stored."""
-    return all(ch.isalnum() or ch in _PATH_PUNCTUATION for ch in text)
+    """Only letters, digits, a space and `. _ - / ~ + @ % ,`: inline code that ends in `.py` is not stored. Judged
+    composed: macOS often stores a letter and its accent apart, and an accent alone is not a letter."""
+    return all(ch.isalnum() or ch in _PATH_PUNCTUATION for ch in unicodedata.normalize("NFC", text))
 
 
-_NODE_EXTS = (".js", ".mjs", ".cjs")                     # what node tries after a claim without its extension
+_NODE_EXTS = ("", ".js", ".mjs", ".cjs")                 # the claim as it is, then what node tries for a missing one
 
 
 def _checked(real: Path, how: str, guard: safety.Guard) -> Script:
@@ -312,10 +338,32 @@ def _checked(real: Path, how: str, guard: safety.Guard) -> Script:
     if _has_script_ext(real.name):                         # the file that would be opened, not the claim
         try:
             digest = hashlib.sha256(guard.read(real, script_roots(guard.home_dir), exact=True)).hexdigest()
-        except (safety.Refused, OSError):                  # `link`: it changed since the check; known by path
-            digest = None
+        except (safety.Refused, OSError):                  # known by its path; `link` is a link made since the check,
+            digest = None                                  # or a file with a second name (a hard link)
     ref = ScriptRef(str(real), digest, how)
     return Script(ref.subject(), ref.path, how, True, guard.location_class(ref.path))
+
+
+def _digest_only(claim: str, how: str) -> Script:
+    """A claim that was not checked and is not plainly a script's path: none of its text is kept."""
+    hexdigest = hashlib.sha256(claim.encode("utf-8", "backslashreplace")).hexdigest()[:CLAIM_HEX]
+    return Script(f"script:claim:{hexdigest}", None, how, False, "unknown")
+
+
+def _script_at(candidate: str, how: str, guard: safety.Guard) -> Script | None:
+    """The script at a claimed path: checked, or taken at the process's word where the guard refuses the path. None
+    when nothing is there."""
+    try:
+        real = guard.resolve(candidate, must_exist=True)
+    except safety.Refused as refused:
+        if refused.reason == "missing":
+            return None
+        if refused.reason == "guarded" and _has_script_ext(candidate.rsplit("/", 1)[-1]) \
+                and _looks_like_a_path(candidate):
+            ref = ScriptRef(safety.canonical_hint(candidate), None, how)
+            return Script(ref.subject(), ref.path, how, False, "unknown")
+        return _digest_only(candidate, how)
+    return _checked(real, how, guard)
 
 
 def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[str], cwd: str | None,
@@ -328,30 +376,16 @@ def recognise_script(identity: Identity, exe_path: str | None, argv: Sequence[st
     if not claim:
         return None
     if claim.startswith("/"):
-        candidate: str | None = claim
+        candidate = claim
+    elif cwd:
+        candidate = f"{cwd}/{claim}"                           # joined as text, never folded
     else:
-        candidate = f"{cwd}/{claim}" if cwd else None            # joined as text, never folded
-    if candidate is not None:
-        try:
-            real = guard.resolve(candidate, must_exist=True)
-        except safety.Refused as refused:
-            if refused.reason == "missing":
-                if family == "node":
-                    for ext in _NODE_EXTS:
-                        try:
-                            return _checked(guard.resolve(candidate + ext, must_exist=True), how, guard)
-                        except safety.Refused:
-                            continue
-                return None
-            if refused.reason == "guarded" and _has_script_ext(candidate.rsplit("/", 1)[-1]) \
-                    and _looks_like_a_path(candidate):
-                ref = ScriptRef(safety.canonical_hint(candidate), None, how)
-                return Script(ref.subject(), ref.path, how, False, "unknown")
-        else:
-            return _checked(real, how, guard)
-    text = candidate if candidate is not None else claim
-    hexdigest = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest()[:CLAIM_HEX]
-    return Script(f"script:claim:{hexdigest}", None, how, False, "unknown")
+        return _digest_only(claim, how)
+    for ext in _NODE_EXTS if family == "node" else ("",):
+        script = _script_at(candidate + ext, how, guard)
+        if script is not None:                                 # found, or refused: the answer either way
+            return script
+    return None
 
 
 def _entry(program: str, evidence: str) -> str:
@@ -362,11 +396,13 @@ def _parse_entry(value: object) -> tuple[str, str] | None:
     """A snapshot value as (program subject, subject_of's answer); None for one that is not ours."""
     if not isinstance(value, str):
         return None
-    if not value.startswith("["):                        # a program subject never starts with a bracket
+    if value.startswith("program:"):
         return value, value
+    if not value.startswith("["):
+        return None
     try:
         pair = json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):                 # not JSON, or nested deeper than Python reads
         return None
     if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) for x in pair) \
             and pair[0].startswith("program:") and pair[1].startswith("script:"):

@@ -1,11 +1,14 @@
+import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -25,6 +28,7 @@ PYTHON = Identity("platform", "platform", "com.apple.python3", "aa" * 20)
 BASH = Identity("platform", "platform", "com.apple.bash", "bb" * 20)
 SLEEP = Identity("platform", "platform", "com.apple.sleep", "cc" * 20)
 PERL = Identity("platform", "platform", "com.apple.perl", "dd" * 20)
+NODE = Identity("team", "HX7739G8FX", "node", "ee" * 20)
 PY_EXE = "/Library/Frameworks/Python3.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
 MARK = "SECRETMARKER"
 
@@ -167,6 +171,13 @@ def test_interpreter_family_more_spellings():
                       ("lua5.4", "lua"), ("deno", "deno"), ("bun", "bun"), ("sleep", None), ("pythonista", None),
                       ("3", None), ("", None), ("bash-5", "bash")]:
         assert executions.interpreter_family(name) == fam, name
+
+
+def test_a_name_longer_than_64_characters_has_no_family(monkeypatch):
+    assert executions.interpreter_family("python" + "3" * 58) == "python"        # 64 characters
+    monkeypatch.setattr(executions, "_VERSION", None)                             # any use of the pattern would raise
+    for name in ("python" + "3" * 59, "1" * 8191 + "x"):
+        assert executions.interpreter_family(name) is None
 
 
 def test_the_named_constants():
@@ -356,16 +367,232 @@ def test_script_roots(tmp_path):
     ("deno", ["deno", "run", "-"], None),
     ("fish", ["fish", "-f", "X", "x.fish"], "x.fish"),
     ("php", ["php", "--", "args"], None),
+    # the second re-review's forms, each run against the real interpreter where it is installed (see the report)
+    ("node", ["node", "--experimental-config-file", "x.js", "y.js"], "x.js"),     # a value only after `=`
+    ("node", ["node", "--experimental-config-file", "x.js"], "x.js"),
+    ("node", ["node", "--experimental-config-file=node.config.json", "x.js", "y.js"], "x.js"),
+    ("bun", ["bun", "--watch-excludes", "x.ts", "y.ts"], "x.ts"),                 # bun has no such option
+    ("bun", ["bun", "run", "--watch-excludes", "x.ts", "y.ts"], "x.ts"),
+    ("bash", ["bash", "+c", "CODE", "x.sh"], None),           # `+c` is `-c`
+    ("bash", ["bash", "-e", "+uc", "CODE", "x.sh"], None),
+    ("sh", ["sh", "+c", "CODE", "x.sh"], None),
+    ("zsh", ["zsh", "+c", "CODE", "x.zsh"], None),
+    ("dash", ["dash", "+c", "CODE", "x.sh"], None),
+    ("ksh", ["ksh", "+c", "x.sh", "y.sh"], "x.sh"),           # not for ksh
+    ("bash", ["bash", "+s", "x.sh"], None),                   # `+s` is `-s`
+    ("sh", ["sh", "+s", "x.sh"], None),
+    ("zsh", ["zsh", "+s", "x.zsh"], "x.zsh"),                 # not for the others
+    ("dash", ["dash", "+s", "x.sh"], "x.sh"),
+    ("ksh", ["ksh", "+s", "x.sh"], "x.sh"),
+    ("bash", ["bash", "+", "-e", "x.sh"], "x.sh"),            # a lone `+` is an option without letters
+    ("sh", ["sh", "+", "x.sh"], "x.sh"),
+    ("dash", ["dash", "+", "-e", "x.sh"], "x.sh"),
+    ("ksh", ["ksh", "+", "x.sh"], "x.sh"),                    # and ends the options for ksh and zsh:
+    ("ksh", ["ksh", "+", "-e", "x.sh"], "-e"),                # they look for a script named -e
+    ("zsh", ["zsh", "+", "-e", "x.zsh"], "-e"),
+    ("tcsh", ["tcsh", "-t", "x.csh"], None),                  # one line of standard input
+    ("bash", ["bash", "-ooe", "errexit", "nounset", "x.sh", "y.sh"], "x.sh"),     # each `o` takes one
+    ("bash", ["bash", "-oO", "errexit", "extglob", "x.sh", "y.sh"], "x.sh"),
+    ("bash", ["bash", "+oo", "errexit", "nounset", "x.sh", "y.sh"], "x.sh"),
+    ("sh", ["sh", "-oo", "errexit", "nounset", "x.sh", "y.sh"], "x.sh"),
+    ("dash", ["dash", "-ooe", "errexit", "nounset", "x.sh", "y.sh"], "x.sh"),
+    ("bash", ["bash", "-dump-strings", "x.sh", "y.sh"], "x.sh"),                  # reads x.sh, runs nothing
+    ("bash", ["bash", "-dump-po-strings", "x.sh", "y.sh"], "x.sh"),
+    ("bash", ["bash", "-pretty-print", "-login", "x.sh"], "x.sh"),                # bash 5's name, from its manual
+    ("bun", ["bun", "-", "x.ts"], None),                      # standard input
+    ("bun", ["bun", "run", "-", "x.ts"], None),
+    ("bun", ["bun", "-uagent", "x.ts", "y.ts"], "x.ts"),
+    ("deno", ["deno", "serve", "--port=8000", "x.ts"], "x.ts"),                   # from its help: it would listen
+    # php is not installed here: from its documentation only
+    ("php", ["php", "--run", "CODE", "x.php"], None),
+    ("php", ["php", "--run=CODE", "x.php"], None),
+    ("php", ["php", "--process-begin", "CODE", "x.php"], None),
+    ("php", ["php", "--process-code", "CODE", "x.php"], None),
+    ("php", ["php", "--process-end", "CODE", "x.php"], None),
+    ("php", ["php", "--file=x.php", "argument.php"], "x.php"),
+    ("php", ["php", "--file", "x.php", "argument.php"], "x.php"),
     # an empty argument is never a claim: processes that set their title blank their argument area
     ("node", ["node", "", "", ""], None),
     ("python", ["python3", "-u", ""], None),
     ("bash", ["bash", "--", ""], None),
     ("perl", ["perl", "   "], None),                         # perl pads a rewritten title with spaces
+    ("bash", ["bash", "--", "   ", "x.sh"], None),
     ("python", ["python3", "x" * 1025 + ".py"], None),        # longer than safety.MAX_PATH: never a claim
     ("bash", ["bash", "-" + "u" * 1100, "x.sh"], None),       # a longer option ends the search
+    ("python", ["python3", "\u00e9" * 510 + ".py"], "\u00e9" * 510 + ".py"),       # 1,023 bytes
+    ("python", ["python3", "\u00e9" * 511 + ".py"], None),    # 1,025 bytes in 514 characters
+    ("python", ["python3", "-W" + "\u00e9" * 512, "x.py"], None),                  # an option of 1,026 bytes
 ])
 def test_script_argument(family, argv, expected):
     assert script_argument(family, argv) == expected
+
+
+# bash's long names, after one dash or two. They count only before the first word of letters (its manual: "before the
+# single-character options"). Each row: the arguments, and what the shell runs: a script, INLINE for code among the
+# arguments, STDIN for code on standard input, or nothing when it only prints. The second test asks the real shells.
+FLAG_NAMES = ("login", "norc", "noprofile", "noediting", "posix", "verbose", "restricted", "protected", "debug",
+              "debugger")
+LONG_NAMES = [
+    *((f"-{name} x.sh y.sh z.sh", "x.sh") for name in FLAG_NAMES),
+    *((f"-{name} x.sh", "x.sh") for name in FLAG_NAMES),
+    *((f"-{name} -c CODE x.sh", "INLINE") for name in FLAG_NAMES),
+    *((f"--{name} x.sh y.sh z.sh", "x.sh") for name in FLAG_NAMES),
+    *((f"--{name} x.sh", "x.sh") for name in FLAG_NAMES),
+    *((f"{name} rc.sh x.sh y.sh", "x.sh") for name in ("-rcfile", "--rcfile", "-init-file", "--init-file")),
+    *((f"{name} rc.sh -c CODE x.sh", "INLINE") for name in ("-rcfile", "-init-file")),
+    *((f"{name} x.sh y.sh", "") for name in ("-help", "--help", "-version", "--version", "-wordexp", "--wordexp")),
+    ("-noprofile -norc x.sh y.sh z.sh", "x.sh"),
+    ("-debug -login x.sh y.sh", "x.sh"),
+    ("-debugger -norc x.sh y.sh", "x.sh"),
+    ("-login --norc x.sh y.sh", "x.sh"),
+    ("--login -norc x.sh y.sh", "x.sh"),
+    ("-rcfile -c x.sh y.sh", "x.sh"),                         # -c is the file's name here
+    ("-login -eo pipefail x.sh y.sh", "x.sh"),
+    ("-login -- x.sh y.sh", "x.sh"),
+    ("-login - x.sh y.sh", "x.sh"),
+    ("-login -s x.sh", "STDIN"),
+    ("-login +c CODE x.sh", "INLINE"),
+    # after a word of letters each name is letters too
+    ("-e -help x.sh y.sh", "x.sh"),
+    ("+e -help x.sh y.sh", "x.sh"),
+    ("+ -help x.sh y.sh", "x.sh"),
+    ("-e -posix errexit x.sh y.sh", "STDIN"),                 # o takes errexit, s reads standard input
+    ("-e -verbose errexit x.sh y.sh", "STDIN"),
+    ("-e -rcfile CODE x.sh", "INLINE"),                       # c takes the code
+]
+
+
+@pytest.mark.parametrize("family", ["bash", "sh"])
+def test_the_long_names_of_bash(family):
+    wrong = []
+    for text, ran in LONG_NAMES:
+        found = script_argument(family, [family, *text.split()])
+        if found != (ran if ran.endswith(".sh") else None):
+            wrong.append((text, ran, found))
+    assert wrong == []
+
+
+@macos
+@pytest.mark.parametrize("family", ["bash", "sh"])
+def test_the_real_shell_reads_its_long_names_so(home, family):
+    def run(*arguments):
+        return subprocess.run([f"/bin/{family}", *arguments], cwd=work, input=b"echo RAN:STDIN\n",
+                              env={"PATH": "/usr/bin:/bin", "HOME": str(home)}, capture_output=True, timeout=30,
+                              start_new_session=True, check=False)
+    work = home / "w"
+    for name in ("x.sh", "y.sh", "z.sh", "rc.sh"):
+        write(work / name, f"echo RAN:{name}\n")
+    if family == "sh" and not sh_is_bash():
+        pytest.skip("/bin/sh is not bash here")
+    wrong = []
+    for text, ran in LONG_NAMES:
+        done = run(*["echo RAN:INLINE" if word == "CODE" else word for word in text.split()])
+        found = re.findall(rb"^RAN:(\S+)$", done.stdout, re.M)
+        if (done.returncode, found) != (0, [ran.encode()] if ran else []):
+            wrong.append((text, ran, done.returncode, found))
+    assert wrong == []
+
+
+# Options that take the next argument: each stood once, with a value, in front of a script, and the script ran.
+_BUN = ("-d -l -r -u --conditions --console-depth --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --cwd --define "
+        "--dns-result-order --drop --elide-lines --env-file --extension-order --feature --heap-prof-dir "
+        "--heap-prof-name --import --install --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime --loader "
+        "--main-fields --max-http-header-size --preload --require --title --tsconfig-override --unhandled-rejections "
+        "--user-agent")
+TAKES_THE_NEXT = {
+    "python": "-W -X --check-hash-based-pycs",
+    "bash": "-o -O +o +O --rcfile --init-file",
+    "sh": "-o -O +o +O --rcfile --init-file",
+    "zsh": "-o +o --emulate",
+    "dash": "-o +o",
+    "ksh": "-o +o -T",
+    "perl": "-I",
+    "ruby": "-C -E -I -X -r --disable --dump --enable --encoding --external-encoding --internal-encoding",
+    "node": "-C -r --allow-fs-read --allow-fs-write --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name "
+            "--diagnostic-dir --disable-proto --disable-warning --dns-result-order --env-file --env-file-if-exists "
+            "--experimental-loader --experimental-package-map --heap-prof-dir --heap-prof-interval --heap-prof-name "
+            "--heapsnapshot-signal --icu-data-dir --import --input-type --inspect-publish-uid --loader "
+            "--localstorage-file --max-http-header-size --network-family-autoselection-attempt-timeout "
+            "--openssl-config --redirect-warnings --report-dir --report-directory --report-filename --report-signal "
+            "--require --secure-heap --secure-heap-min --test-concurrency --test-coverage-branches "
+            "--test-coverage-exclude --test-coverage-functions --test-coverage-include --test-coverage-lines "
+            "--test-global-setup --test-isolation --test-name-pattern --test-random-seed --test-reporter "
+            "--test-reporter-destination --test-rerun-failures --test-shard --test-skip-pattern --test-timeout "
+            "--title --tls-cipher-list --tls-keylog --trace-event-categories --trace-event-file-pattern "
+            "--trace-require-module --unhandled-rejections --use-largepages --v8-pool-size --watch-kill-signal "
+            "--watch-path --experimental-test-isolation",
+    "deno run": "-L -c --conditions --config --cpu-prof-dir --ext --import-map --lock --log-level --min-dep-age "
+                "--minimum-dependency-age --node-modules-linker --preload --require --seed",
+    "bun": _BUN,
+    "bun run": _BUN + " --shell",
+}
+# The same from the documentation or the program's help only: the version here refused it, or it was not run because
+# it names a network setting or would listen.
+SAID_TO_TAKE_THE_NEXT = {
+    "python": "-Q",
+    "ruby": "--backtrace-limit",
+    "node": "--experimental-default-type --experimental-sea-config --inspect-port --snapshot-blob --stack-size "
+            "--stack-trace-limit",
+    "deno run": "--cert --location",
+    "deno serve": "--host --port",
+    "bun": "-F --filter --port",
+}
+
+
+@pytest.mark.parametrize("command, options", [*TAKES_THE_NEXT.items(), *SAID_TO_TAKE_THE_NEXT.items()])
+def test_the_options_that_take_the_next_argument(command, options):
+    wrong = []
+    for option in options.split():
+        argv = [*command.split(), option, "value", "x.js", "y.js"]
+        if script_argument(argv[0], argv) != "x.js":
+            wrong.append(argv)
+    assert wrong == []
+
+
+def test_every_option_in_the_table_has_a_row_above():
+    """An option that nobody had run is how two wrong ones came into the tables."""
+    rows: dict[str, set[str]] = {}
+    for command, options in [*TAKES_THE_NEXT.items(), *SAID_TO_TAKE_THE_NEXT.items()]:
+        rows.setdefault(command.split()[0], set()).update(options.split())
+    for family, options in rows.items():
+        assert executions.OPTIONS_WITH_VALUE[family] == options, family
+
+
+# Every one-letter option, alone and inside clusters, stood once in front of two scripts, x and y. Three columns: the
+# letters after which x ran; the letters that took x as their value, so that y ran; the letters after which code or
+# standard input ran and no script. A letter that was refused, or after which nothing ran, is not here. Python's -m
+# and node's -i stand in the third column by rule, not by what ran.
+_BASH, _KSH, _DASH = "abefhiklmprtuvxBCEHIPT", "abefhiklmprtuvxBCEGH", "abefilmuvxCEIV"
+_ZSH = "abdefghiklmprtuvwxyBCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+_PERL, _RUBY = "adfilnpstwCDFTUWX0", "adilnpsvwyFKSTUW0"
+LETTERS = {
+    "python -{}": ("bdiqstuvBEIOPRS", "WX", "cm"),
+    **{f"{shell} {form}": (letters, "", "cs") for shell in ("bash", "sh") for form, letters in (
+        ("-{}", _BASH), ("+{}", _BASH + "n"), ("-o{} errexit", _BASH), ("-{}o errexit", _BASH))},
+    "zsh -{}": (_ZSH, "", "cs"), "zsh +{}": (_ZSH + "ns", "", "c"), "zsh -{}o errexit": (_ZSH, "", "cs"),
+    "dash -{}": (_DASH, "", "cs"), "dash +{}": (_DASH + "ns", "", "c"),
+    "dash -o{} errexit": (_DASH, "", "cs"), "dash -{}o errexit": (_DASH, "", "cs"),
+    "ksh -{}": (_KSH, "", "cs"), "ksh +{}": (_KSH + "cns", "", ""), "ksh -{}o errexit": (_KSH, "", "cs"),
+    "tcsh -{}": ("bdefmqvxFVX", "", "cst"),
+    "perl -{}": (_PERL, "I", "eE"), "perl -d{}": (_PERL, "I", "eE"),
+    "perl -l{}": (_PERL + "1234567", "I", "eE"), "perl -0{}": (_PERL + "1234567", "I", "eE"),
+    "ruby -{}": (_RUBY, "I", "e"), "ruby -W{}": (_RUBY + "1234567", "I", "e"),
+    "ruby -0{}": (_RUBY + "1234567", "I", "e"),
+    "ruby -K{}": ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "", ""),
+    "ruby -T{}": ("adlvwyFKTW01", "", ""),
+    "node -{}": ("", "C", "epi"), "deno run -{}": ("qrAEINPRSW", "", ""), "bun -{}": ("bc", "u", "ep"),
+}
+
+
+@pytest.mark.parametrize("form", LETTERS)
+def test_every_letter_is_read_as_the_interpreter_reads_it(form):
+    wrong = []
+    for letters, expected in zip(LETTERS[form], ("x.js", "y.js", None)):
+        for letter in letters:
+            argv = [*form.format(letter).split(), "x.js", "y.js"]
+            if script_argument(argv[0], argv) != expected:
+                wrong.append((argv, expected))
+    assert wrong == []
 
 
 class Counting(str):
@@ -464,8 +691,31 @@ def test_node_finds_a_script_without_its_extension(home, guard):
         == sha(w / "only.cjs")
     assert recognise_script(node, "/usr/local/bin/node", ["node", "none"], str(w), guard) is None
     write(w / "p.py")
-    assert recognise_script(PYTHON, PY_EXE, ["python3", "p"], str(w), guard) is None      # node only
+    for claim in ("p", "a"):                              # node only: a.js, a.mjs and a.cjs are there
+        assert recognise_script(PYTHON, PY_EXE, ["python3", claim], str(w), guard) is None
     del cjs
+
+
+def test_node_a_refusal_behind_the_extension_is_answered_as_for_the_plain_claim(home, guard, monkeypatch):
+    docs = home / "Documents"
+    write(docs / "real.js", "1\n")
+    w = home / "w"
+    w.mkdir()
+    (w / "lk.js").symlink_to(docs / "real.js")
+    (w / "loop.js").symlink_to("loop.js")
+    write(w / "loop.mjs", "2\n")                          # the refused name is the answer: this one is not reached
+    ids = sense_touch.guarded_ids([docs])
+    seen = []
+    sense_touch.record(monkeypatch, seen)
+    link, plain_link, loop, plain_loop = (
+        recognise_script(NODE, "/usr/local/bin/node", ["node", claim], str(w), guard)
+        for claim in ("lk", "lk.js", "loop", "loop.js"))
+    monkeypatch.undo()
+    assert sense_touch.touches(seen, ids) == [] and any(n == "readlink" for n, _ in seen)
+    hint = safety.canonical_hint(str(w / "lk.js"))
+    assert link == plain_link == executions.Script(f"script:path:{hint}", hint, "identifier", False, "unknown")
+    assert loop == plain_loop \
+        == executions.Script(claim_subject(f"{w}/loop.js"), None, "identifier", False, "unknown")
 
 
 def test_an_empty_argument_is_not_the_working_directory(home, guard):
@@ -510,6 +760,9 @@ def test_identifier_when_the_table_knows_it_else_the_name(home, guard):
     assert recognise_script(unsigned, "/opt/homebrew/bin/python3.12", ["python3.12", str(x_py)], "/", guard).how \
         == "name"
     assert recognise_script(unsigned, None, ["python3", str(x_py)], "/", guard) is None
+    found = recognise_script(Identity.unknown(), "/opt/homebrew/bin/python3.12", ["python3.12", str(x_py)], "/",
+                             guard)
+    assert found.how == "name" and found.subject == sha(x_py)          # the kernel gave no class: still looked at
     python_org = Identity("team", "DJ3H93M7VJ", "org.python.python", "12" * 20)
     found = recognise_script(python_org, "/Library/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/"
                              "Contents/MacOS/Python", ["python3", str(x_py)], "/", guard)
@@ -555,10 +808,27 @@ def test_stored_text_looks_like_a_path(home, guard):
         found = recognise_script(PYTHON, PY_EXE, ["python3", name], str(docs), guard)
         assert found.subject == f"script:path:{safety.canonical_hint(f'{docs}/{name}')}", name
     for name in (f"sleep 20; # {MARK}.pl", f"a=b{MARK}.py", f"q'uote{MARK}.py", f"tab\t{MARK}.py",
-                 f"(x){MARK}.py", f"$HOME{MARK}.py", f"x\ny{MARK}.py"):
+                 f"(x){MARK}.py", f"$HOME{MARK}.py", f"x\ny{MARK}.py", f"a:b{MARK}.py", f"a&b{MARK}.py",
+                 f'a"b{MARK}.py', f"sleep 20; cat {MARK}/x.py", f"proj (2)/{MARK}/x.py"):     # the folders too
         found = recognise_script(PYTHON, PY_EXE, ["python3", name], str(docs), guard)
         assert found == executions.Script(claim_subject(f"{docs}/{name}"), None, "identifier", False, "unknown"), \
             name
+    found = recognise_script(PYTHON, PY_EXE, ["python3", "x.py"], f"{docs}/a;b", guard)
+    assert found == executions.Script(claim_subject(f"{docs}/a;b/x.py"), None, "identifier", False, "unknown")
+
+
+def test_a_letter_stored_decomposed_is_a_letter(home, guard):
+    """macOS's own file functions store the c of this name as c and a combining mark, and the kernel reports it so."""
+    folder = home / "Documents" / unicodedata.normalize("NFD", "\u00c7al\u0131\u015fma")
+    name = unicodedata.normalize("NFD", "caf\u00e9.py")
+    assert not all(ch.isalnum() for ch in folder.name)
+    found = recognise_script(PYTHON, PY_EXE, ["python3", name], str(folder), guard)
+    hint = safety.canonical_hint(f"{folder}/{name}")
+    assert found == executions.Script(f"script:path:{hint}", hint, "identifier", False, "unknown")
+    assert f"{folder.name}/{name}" in found.path           # stored as it came, not composed
+    # a mark that no letter takes is still none: `=` and a combining stroke are not a letter
+    found = recognise_script(PYTHON, PY_EXE, ["python3", f"a=\u0338b{MARK}.py"], str(folder), guard)
+    assert found.path is None and found.subject.startswith("script:claim:")
 
 
 def test_a_script_behind_a_link_into_a_guarded_folder_is_untouched(home, guard, monkeypatch):
@@ -626,6 +896,23 @@ def test_the_hashed_file_is_the_checked_file(home, monkeypatch):
     monkeypatch.undo()
     assert found.checked is True and found.subject == f"script:path:{checked_path}"     # not the key's hash
     assert opened(seen, key) == []
+
+
+class UnreadableGuard(safety.Guard):
+    """A guard whose read fails the way it does for a file without read permission."""
+    __slots__ = ()
+
+    def read(self, path, roots, *, exact=False):
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+
+def test_a_script_that_cannot_be_read_is_known_by_its_path(home):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(180, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    (start,) = organ_over(fake, UnreadableGuard(home)).poll(now())
+    assert start.attrs["script"] == f"script:path:{os.path.realpath(script)}"
+    assert start.attrs["script_checked"] is True and start.attrs["script_path"] == os.path.realpath(script)
 
 
 def test_dotdot_after_a_link_is_walked_the_kernels_way(home, guard):
@@ -912,12 +1199,31 @@ def test_a_restarted_organ_still_answers_the_script(home, guard):
 def test_a_snapshot_value_that_does_not_parse_is_ignored(guard):
     fake = FakeKernel()
     fake.add(330)
+    program, script = "program:platform:x", "script:sha256:" + "0" * 64
+    deep = "[" * 1_000_000
+    with pytest.raises(RecursionError):                    # on every Python the gate runs on
+        json.loads(deep)
     known = {"330.1000000.1": "program:platform:com.apple.sleep", "331.1.1": "[not json",
-             "332.1.1": json.dumps(["program:platform:x"]), "333.1.1": json.dumps(["program:platform:x", 5]),
-             "334.1.1": json.dumps(["script:sha256:" + "0" * 64, "program:platform:x"])}
+             "332.1.1": json.dumps([program]), "333.1.1": json.dumps([program, 5]),
+             "334.1.1": json.dumps([script, program]), "335.1.1": json.dumps([program, program]),
+             "336.1.1": json.dumps([script, script]), "337.1.1": json.dumps(["x", script]), "338.1.1": deep,
+             "339.1.1": "hello", "340.1.1": "", "341.1.1": script, "342.1.1": " " + json.dumps([program, script])}
     organ = organ_over(fake, guard, known)
     assert organ.snapshot() == {"330.1000000.1": "program:platform:com.apple.sleep"}
     assert organ.poll(now()) == []
+
+
+def test_an_ended_executions_script_is_forgotten(home, guard):
+    script = write(home / "w" / "job.py")
+    fake = FakeKernel()
+    fake.add(335, identity=PYTHON, path=PY_EXE, args=["python3", str(script)])
+    fake.add(336)
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    assert sha(script) in repr(vars(organ))
+    del fake.procs[335]
+    organ.poll(now())
+    assert sha(script) not in repr(vars(organ))
 
 
 def test_parent_and_end_carry_program_subjects(home, guard):
@@ -1069,6 +1375,32 @@ def test_no_argument_text_in_any_event_body(home, guard):
     assert pids[172].attrs["script"] == f"script:path:{safety.canonical_hint(f'{proj}/x.ts')}"
 
 
+def test_code_that_looks_like_a_path_is_stored_nowhere(home, guard):
+    """Code, or an argument beside code on standard input, that ends in a script extension: from a guarded folder the
+    path rule alone would store it."""
+    proj = home / "Documents" / "proj"
+    proj.mkdir(parents=True)
+    code = f"read -p {MARK}.sh"
+    forms = [
+        ("bash", ["-login", "-c", code]), ("bash", ["-norc", "-noprofile", "-c", code]),
+        ("sh", ["-login", "-c", code]), ("bash", ["-rcfile", "rc.sh", "-c", code]),
+        ("bash", ["-e", "-rcfile", code, "x.sh"]), ("bash", ["-wordexp", code]),
+        ("bash", ["+c", code]), ("sh", ["+c", code]), ("zsh", ["+c", code]), ("dash", ["+c", code]),
+        ("bash", ["+s", f"{MARK}.sh"]), ("sh", ["-login", "-s", f"{MARK}.sh"]),
+        ("bun", ["-", f"{MARK}.ts"]), ("bun", ["run", "-", f"{MARK}.ts"]),
+        *(("php", [option, f"echo {MARK}.php"])
+          for option in ("--run", "--process-begin", "--process-code", "--process-end")),
+    ]
+    fake = FakeKernel()
+    for pid, (name, arguments) in enumerate(forms, start=500):
+        fake.add(pid, identity=Identity.unknown(), path=f"/opt/x/bin/{name}", args=[name, *arguments], cwd=str(proj))
+    organ = organ_over(fake, guard)
+    events = organ.poll(now())
+    assert len(events) == len(forms) and [e.attrs["script"] for e in events] == [None] * len(forms)
+    assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
+    assert MARK not in json.dumps(organ.snapshot()) and MARK not in repr(vars(organ))
+
+
 # --- the organ over the real kernel (macOS) -------------------------------------------------------------------------
 
 @pytest.fixture
@@ -1078,6 +1410,8 @@ def children():
     yield procs
     for p in procs:
         kill_group(p)
+        if p.stdin is not None:
+            p.stdin.close()
 
 
 def kill_group(child: subprocess.Popen) -> None:
@@ -1109,6 +1443,12 @@ def organ(guard):
     real = ExecutionOrgan(kernel, guard, os.getuid(), {}, cell_pid=-1)
     real.poll(now())
     return real
+
+
+def sh_is_bash() -> bool:
+    """The owner of a Mac can let /bin/sh be dash or zsh, which have no long names of this kind."""
+    done = subprocess.run(["/bin/sh", "-c", "echo $BASH_VERSION"], capture_output=True, timeout=30, check=False)
+    return bool(done.stdout.strip())
 
 
 def poll_until(organ, predicate, timeout=10.0):
@@ -1161,6 +1501,70 @@ def test_an_option_with_a_value_is_skipped(home, organ, children):
     script = write(home / "w" / "opt.sh", "sleep 30\n")
     child = spawn(children, ["/bin/bash", "-euo", "pipefail", str(script)])
     events = poll_until(organ, lambda ev: bool(scripted(ev, child.pid)))
+    assert scripted(events, child.pid)[-1] == sha(script)
+
+
+@macos
+def test_long_names_after_one_dash_from_real_shells(home, organ, children):
+    """The script is named and not its argument, from an ordinary and from a guarded folder; two of the scripts carry
+    the long name in their first line."""
+    work, proj = home / "w", home / "Documents" / "proj"
+    forms = [(["/bin/bash", "-login", "x.sh", "release.sh"], "x.sh"),
+             (["/bin/bash", "-login", "x.sh", f"{MARK}.sh"], "x.sh"),
+             (["/bin/bash", "-login", "x.sh", MARK], "x.sh"), (["/bin/bash", "-norc", "x.sh", "release.sh"], "x.sh"),
+             (["./she.sh", "release.sh"], "she.sh"), (["./she.sh"], "she.sh")]
+    if sh_is_bash():
+        forms.append((["./shn.sh"], "shn.sh"))
+    watched = []
+    for folder in (work, proj):
+        write(folder / "x.sh", "sleep 30\n")
+        write(folder / "release.sh", "true\n")
+        write(folder / "she.sh", "#!/bin/bash -login\nsleep 30 # she\n").chmod(0o755)
+        write(folder / "shn.sh", "#!/bin/sh -norc\nsleep 30 # shn\n").chmod(0o755)
+        for argv, name in forms:
+            watched.append((spawn(children, argv, cwd=folder), folder / name))
+    events = poll_until(organ, lambda ev: all(scripted(ev, child.pid) for child, _ in watched))
+    for child, script in watched:
+        expected = sha(script) if script.parent == work else f"script:path:{safety.canonical_hint(str(script))}"
+        assert scripted(events, child.pid)[-1] == expected == organ.subject_of(child.pid)
+    assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
+    assert MARK not in json.dumps(organ.snapshot())
+
+
+@macos
+def test_inline_code_after_a_long_name_from_real_shells(home, organ, children):
+    """`bash -login -c CODE` from a guarded folder: the code looks like a path to a script, and is stored nowhere."""
+    proj = home / "Documents" / "proj"
+    proj.mkdir(parents=True)
+    code = f"read -p {MARK}.sh"
+    forms = [["/bin/bash", "-login", "-c", code], ["/bin/bash", "-login", "-c", f"sleep 30; : {MARK}"],
+             ["/bin/bash", "--login", "-c", code], ["/bin/bash", "-lc", code], ["/bin/bash", "+c", code]]
+    if sh_is_bash():
+        forms.append(["/bin/sh", "-login", "-c", code])
+    watched = [spawn(children, argv, cwd=folder, stdin=subprocess.PIPE) for argv in forms for folder in (proj, home)]
+    events = poll_until(organ, lambda ev: all(starts(ev, c.pid) and starts(ev, c.pid)[-1].attrs["path"] == "/bin/bash"
+                                              for c in watched))
+    for child in watched:
+        assert any(MARK in a for a in kernel.args_cwd(child.pid)[0])     # the organ had the marker to leak
+        assert starts(events, child.pid)[-1].attrs["script"] is None
+        assert organ.subject_of(child.pid) == "program:platform:com.apple.bash"
+    assert all(MARK not in json.dumps(dict(e.attrs)) + e.subject for e in events)
+    assert MARK not in json.dumps(organ.snapshot()) and MARK not in repr(vars(organ))
+
+
+@macos
+@pytest.mark.parametrize("program, option, name", [("node", "--experimental-config-file", "x.js"),
+                                                   ("bun", "--watch-excludes", "x.ts")])
+def test_an_option_that_takes_no_argument_from_real_children(home, organ, children, program, option, name):
+    exe = shutil.which(program)
+    if exe is None:
+        pytest.skip(f"{program} is not installed here")
+    script = write(home / "w" / name, "setTimeout(() => {}, 30000)\n")
+    write(home / "w" / f"other-{name}", "1\n")
+    child = spawn(children, [exe, option, name, f"other-{name}"], cwd=script.parent)
+    events = poll_until(organ, lambda ev: bool(scripted(ev, child.pid)) or child.poll() is not None)
+    if child.poll() is not None:
+        pytest.skip(f"this {program} reads the option otherwise")
     assert scripted(events, child.pid)[-1] == sha(script)
 
 
