@@ -11,7 +11,10 @@ what enters and leaves the machine it runs on:
   stop known kinds of secrets;
 - **countermeasures travel**: when one machine sees a false signature on code,
   it publishes a signed block that every other machine applies; the owner can
-  publish narrower ones by hand, and only the root can loosen anything.
+  publish narrower ones by hand, and only the root can loosen anything;
+- **the Mac itself** can be watched by `gate sense`, which writes down what
+  runs, connects, starts at login and signs in, and reports what was new. It
+  changes nothing.
 
 It grew out of Tesseract's evolve-4 immune system (see the root
 [README](../README.md), section 3.5). The design is
@@ -231,9 +234,9 @@ not enrolled yet,
 
 ### The inbox watcher, unattended
 
-The gate installs no service. To keep `gate in --watch` running, write a unit
-yourself; find the path of `gate` with `command -v gate`. On macOS, save this as
-`~/Library/LaunchAgents/local.tesseract-gate.watch.plist`:
+The gate installs no service for the inbox. To keep `gate in --watch` running,
+write a unit yourself; find the path of `gate` with `command -v gate`. On macOS,
+save this as `~/Library/LaunchAgents/local.tesseract-gate.watch.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -421,6 +424,286 @@ every gate running it says so in `gate status` and in an alert once a day, and
 keeps working. `gate update` installs the next release as soon as the root
 publishes one; until then it exits 20 and says why.
 
+## Self-perception: the watching cell (`gate sense`)
+
+Everything above looks at what you hand to the gate. The watching cell looks at
+the Mac by itself and tells you what was new: a program that never ran here
+before, an address it never talked to, something that starts at login, a
+sign-in from a new place, a change of the gate's own files. It is for macOS
+only, and works on a machine that has no enrolled gate. Its design is
+[`docs/superpowers/specs/2026-12-18-tesseract-gate-sense-watch-design.md`](../docs/superpowers/specs/2026-12-18-tesseract-gate-sense-watch-design.md).
+
+### What it watches
+
+| what | how often | what it writes down |
+|---|---|---|
+| programs | every 2 seconds | each start and end, who signed the code, its path, what started it; for your own programs also the app behind them and the script that an interpreter runs |
+| connections | every 15 seconds | which of your programs or scripts reached which address and port |
+| startup items | every minute | each item in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`, and what it starts |
+| the gate's own files | every 5 minutes | a change of its configuration, keys, certificates or installed code |
+| sign-ins | every 10 minutes | who signed in, on which terminal, from where |
+| itself | all the time | when nobody watched, changes of the clock, its own cost |
+
+All of it stays in one file that only you can read, `sense/sense.db` in the
+gate's home (`~/.tesseract-gate/`). To stay under 2% of one core the cell looks
+less often when it has to, down to a quarter as often, and `gate sense status`
+says so.
+
+### What it never does
+
+- **It acts on nothing.** It stops no program, sends no signal, and changes no
+  file outside its own folder. The one exception is its own startup item, which
+  `install` writes and `uninstall` removes. The only programs it starts are the
+  system's own `lsof` and `last`, and `launchctl` for those two commands.
+- **It sends nothing.** It opens no connection, raises no alert, and writes
+  nothing into the gate's log or its reports.
+- **It asks for nothing**: no password, no Full Disk Access.
+- **It does not look where macOS would ask you first**: into Desktop,
+  Documents, Downloads, Pictures, Movies, Music and the Trash, most of
+  `~/Library`, other people's homes, and mounted volumes. It does not even ask
+  for a file's size there.
+- **It keeps no arguments and no contents.** What a program was started with can
+  hold a password, so it is read, used to find the script, and forgotten. Of a
+  script it keeps the path and, where it may read it, a hash.
+
+### How a program is known
+
+By what the kernel says about the code that is running, never by its name or its
+place, which anyone can choose. A part of macOS and a developer's signed app are
+known by their signer, and stay the same over an update. Code that no developer
+signed, such as your own builds and most of Homebrew, is known by its hash: each
+new build is new code. Code without a valid signature, or about which the kernel
+gives no answer, is one unknown start each time.
+
+### "Would alert" and "would act"
+
+Each new thing is a fact with a number of points. The points of one program, one
+script, one startup item or one sign-in source add up over 25 hours. At 70
+points the report says that it *would alert*, at 100 that it *would act*. These
+are words in a report: nothing alerts and nothing acts in this stage. In the
+first three days everything is new, so they are shown as the baseline and not
+counted.
+
+| fact | what it means |
+|---|---|
+| `new_identity` | a signed program that never ran here before |
+| `new_code` | code or a script, known by its hash or its path, that never ran here before |
+| `user_writable_start` | such code ran from a place that you can write to (Downloads, a temporary folder, your home, a mounted volume) or that the cell cannot tell |
+| `new_destination` | it connected to an address that it never used before |
+| `startup_new`, `startup_changed` | a startup item appeared or changed |
+| `startup_unreadable` | and the cell cannot tell for certain what that item starts |
+| `started_by_startup` | launchd started this code, and a startup item names it |
+| `new_signin_source` | someone signed in from a place never seen before |
+| `gate_file_changed` | one of the gate's own files changed |
+
+### The commands
+
+| command | what it does |
+|---|---|
+| `gate sense install` | start the cell now and at every login |
+| `gate sense uninstall` | stop it and remove its startup item; the record stays |
+| `gate sense status` | does it run, what did it see today, what can it not read, what does it cost |
+| `gate sense report [--day YYYY-MM-DD] [--all]` | what was new on one day (today without `--day`), what would have alerted and why, and first of all when nobody watched; a list stops at 20 without `--all` |
+| `gate sense eval --rules FILE [--days N]` | replay the record under other rules (see below) |
+| `gate sense run [--once]` | watch in this window instead, until Ctrl-C; with `--once` take one look |
+
+`status` and `report` exit 0 also when the cell does not run: read their first
+lines. They exit 23 when the record cannot be read. `install` and `uninstall`
+exit 0 when it is done, 20 when it is not, with one line that says why, what is
+left and what to do, and 22 without a terminal. `run` exits 20 when another cell
+runs or the gate's home lies in a guarded folder, and 23 when the record cannot
+be used. On another system than macOS `run` and `install` exit 2.
+
+### Tuning the rules
+
+The rules are a first draft, and your own record is what they are tuned on. They
+are one small file. These are the ones the cell comes with:
+
+```json
+{"v": 1, "alert_at": 70, "act_at": 100, "window": 90000,
+ "weights": {"new_identity": 10, "new_code": 20, "user_writable_start": 30, "new_destination": 30,
+             "startup_new": 40, "startup_changed": 40, "startup_unreadable": 30, "started_by_startup": 30,
+             "new_signin_source": 70, "gate_file_changed": 70}}
+```
+
+1. After a week or so, save them as a file, change a weight, a level or the
+   window (in seconds), and ask what these rules would have said:
+
+   ```sh
+   gate sense eval --rules my-rules.json
+   ```
+
+   It goes through the record again and lists, day by day, what would have
+   alerted or acted, and for which facts. `--days N` takes the last N days only.
+2. The first line says whether the **bar** is met: at most three subjects that
+   would alert on any day, and at most one that would act in any seven days, the
+   first three days not counted. The exit code says it too: **0** the bar is
+   met; **1** it is not met, or cannot be judged yet, or there is no record;
+   **2** the rule file cannot be used; **23** the record cannot be read.
+3. When you are content, save the file as `rules.json` in the cell's folder
+   (`~/.tesseract-gate/sense/`) and run `gate sense install` again: the cell
+   reads it when it starts. When it cannot use the file, `gate sense status`
+   says so, and the cell goes by the rules it came with. A rule file names every
+   fact, so an update that brings a new one needs it in your file too.
+
+### What it cannot see
+
+This stage is evidence, not a guard. Stated plainly:
+
+**The cell itself**
+
+- A program that runs as you can stop the cell, change or move its record, or
+  start it again. A report shows the time nobody watched. It cannot show that a
+  record was rewritten.
+- If the installer made hard links of the gate's files instead of copies, they
+  show as unreadable, and a change inside them is not seen. A planted compiled
+  file in `__pycache__` is never seen.
+- An installed cell that finds `gate sense run` open in a window ends, and is
+  not started again before the next login.
+
+**Programs**
+
+- One that starts and ends between two looks. `gate sense run --once` can also
+  miss one that is just starting.
+- What other users' programs, root's included, were started with: so not the
+  scripts they run.
+- A script that an interpreter reads from standard input or a pipe, and one
+  whose interpreter hides it: a Perl program can change its own name.
+- The cell knows the usual interpreters (the shells, Python, Node, Perl, Ruby
+  and some more) by their signature, and others of the same kind by their name.
+  A renamed one, or one of another kind, hides its scripts.
+- A script is known by its path alone, so that a change inside it is not seen,
+  when it lies in a guarded or a system folder, is a whole folder or an archive,
+  has no usual ending, has a second name, or is larger than 1 MiB.
+
+**Startup items**
+
+- Only those three folders are watched: not login items, not the agents that an
+  app registers from inside its own bundle, not cron, not shell profiles.
+- Sometimes the cell cannot tell for certain what an item starts: its file is
+  written in an unusual way (a comment around elements, Windows line ends) or
+  cannot be read; it runs a command from inside its own file (`sh -c …`,
+  `python3 -m …`); or its program lies in a guarded folder (Desktop, Documents,
+  Downloads, Pictures, Movies, Music, the Trash) or behind a link into one,
+  where the cell never looks. Such an item alerts when it is new or changed. It
+  is joined with what it starts only when it names a path in a guarded folder
+  outright.
+- An item that starts its program through a launcher such as `/usr/bin/env` is
+  joined with the launcher alone, and one that names a program without its full
+  path with nothing. Neither alerts for that.
+- An item whose file cannot be read at all, because it is a link to another
+  place, larger than 1 MiB or not yours to read, is seen when it comes and goes,
+  not when its content is exchanged.
+- The cell lists its own startup item like any other. Since that one starts a
+  Python module, it alerts once, when you install the cell.
+
+**Connections**
+
+- One that is shorter than the 15 seconds between two looks, and UDP that is
+  sent without connecting first.
+- Those of other users' programs, root's included, and what the system's own
+  network services carry without an ordinary socket.
+- Which side began is read from the list of open sockets. A program can arrange
+  them so that its connection looks like a visitor's, which counts as nothing
+  new.
+- A program that opens more than 50 new connections between two looks delays the
+  moment one of them is named. The report says how many were left out.
+- A connection belongs to whoever holds it: what a script fetches with `curl` is
+  `curl`'s. A script has its own connections only when the cell knows which
+  script it is; all others share those of their interpreter.
+
+**Sign-ins**
+
+- Only what the system's own list holds (`last`), and of that the last 200 lines
+  at each look. Commands and copies over ssh that open no terminal, and screen
+  sharing, are not in it.
+- The first look finds everything the system still remembers, so the report of
+  the first day shows older sign-ins too, each with its own time.
+
+**Time**
+
+- A day is a UTC day. Events are kept for 30 days, and longer after the clock
+  was set ahead, which `status` then says. The report of an older day says that
+  its events are deleted.
+- The cell trusts the Mac's clock. While it runs, it notices a clock that is set
+  back, or ahead by more than a day; ahead by less looks like time that nobody
+  watched. A clock that is already wrong when the cell starts is believed: after
+  ten minutes the cell may delete events that are younger than 30 days.
+
+**Paths**
+
+- A volume that is mounted elsewhere than in `/Volumes`, and a hard link to a
+  file in a guarded folder, look like ordinary places: the cell may read there.
+  When a program claims to run a script on such a volume, the cell waits until
+  the volume answers, however slow it is.
+- That no folder can be swapped for a link while the cell looks is certain on
+  macOS only; one more reason why it runs nowhere else.
+
+### Installing and removing it
+
+Install the gate from a wheel, as above, then the cell:
+
+```sh
+uv tool install tesseract_gate-0.1.0-py3-none-any.whl
+gate sense install
+```
+
+- Do it in Terminal on the Mac itself, with no `gate sense run` open. Both
+  commands work only for you yourself, **never with `sudo`**, and only with your
+  account's own home folder in `HOME`: launchd reads your startup items nowhere
+  else. They refuse anything else and say why.
+- The gate, its Python and its home must lie outside the guarded folders, or the
+  cell would have to read there just to start. A checkout in Desktop or
+  Documents is refused, and so is an installation somewhere in `~/Library`.
+- `install` writes one startup item,
+  `~/Library/LaunchAgents/local.tesseract-gate.sense.plist`, stops a cell that
+  is running, waits until it is gone, and loads the new one. It says
+  `installed: …`, or what went wrong and what is left. macOS may tell you about
+  a new background item; switched off in System Settings, the cell does not
+  run.
+- When it says that the package's files are hard links, the cell cannot watch
+  its own code. Install the gate again with
+  `uv tool install --reinstall --link-mode copy` and the wheel.
+- A gate home of your own (`GATE_HOME`) goes into the startup item. Give the
+  other commands the same one.
+- After `gate update` run `gate sense install` again. Until then the old code
+  goes on running.
+- `uninstall` removes the startup item, stops the cell, and says `removed: …`
+  only when launchd has answered that it is gone. The record stays in
+  `~/.tesseract-gate/sense/`; delete that folder by hand. Run it before you
+  remove the gate itself, because afterwards the command is gone and the item is
+  not.
+
+### After the first install
+
+A few things only a real Mac can show. Go through them once:
+
+1. `gate sense install; echo $?` says `installed: …` and 0 within seconds.
+2. The cell is loaded: `state = running`, a `pid`, `last exit code = (never
+   exited)`, and an `exit timeout` below 30, for that is how many seconds
+   `install` waits for a cell to end.
+
+   ```sh
+   launchctl print gui/$(id -u)/local.tesseract-gate.sense | grep -E 'state =|pid =|exit'
+   ```
+
+3. After a quarter of an hour `gate sense status` says `observer: running`, with
+   two numbers of processes that are close to each other, a cost under 2%, and
+   no organ whose newest event is a failure. The file
+   `~/.tesseract-gate/sense/agent.err` is empty, and macOS has not asked you
+   whether something may read a folder of yours.
+4. `gate sense install` once more, while the cell runs: 0 again after a few
+   seconds. The command of step 2 now shows another `pid`, and
+   `pgrep -fl 'tesseract_gate.cli sense run'` exactly one process. Should the
+   state be `not running`, run `gate sense uninstall` and `gate sense install`.
+5. `gate sense uninstall; echo $?` says `removed: …` and 0. The command of step
+   2 finds nothing any more, and a second `uninstall` says `nothing was
+   installed`.
+6. `gate sense install`, then log out and in: steps 2 and 3 hold again.
+7. After the first night `gate sense status` has no line about the clock: a
+   night's sleep must show as time that nobody watched, not as a clock that was
+   set.
+
 ## Development
 
 ```sh
@@ -433,6 +716,10 @@ uv pip install -e '.[test]'
 The tests build a real wheel (hatchling is a test dependency), use fake `gh`,
 `uv` and `pipx` scripts, and light Argon2 parameters through a test-only
 hook. `tests/test_e2e_fleet.py` runs the whole fleet through the command line:
-two machines, one root and one feed. CI
+two machines, one root and one feed. `tests/test_sense_rules_hold.py` checks the
+watching cell's rules over its source and in a whole cell among stand-ins. It
+also runs `tests/planted_defects.py`, which breaks each rule once in a copy of
+the code and wants a test to fail; when the code moves on, that list has to
+follow. CI
 (`.github/workflows/gate.yml`) runs the suite on Ubuntu with Python 3.11 and
 3.14 and on macOS with 3.14, whenever `gate/` changes.
