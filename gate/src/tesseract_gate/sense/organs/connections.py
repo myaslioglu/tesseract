@@ -24,9 +24,10 @@ LSOF_ARGS = ("-nP", "-i", "-F", "pcnPTt")
 LSOF_ENV = {"LC_ALL": "C"}
 LSOF_TIMEOUT = 5
 ORGAN = "organ:connections"
-MAX_NEW = 50                # new connection events for one pid in one poll
+MAX_NEW = 50                # new connection events for one pid in one poll; half of the places are for new keys
 MAX_MEMORY = 20_000         # remembered connections; the oldest are dropped first
-MAX_WAITING = 20_000        # connections left out by the cap, waiting to go first; beyond this only counted
+MAX_WAITING = 20_000        # connections left out by the cap, waiting for their turn; beyond this only counted
+MAX_INBOUND = 20_000        # connections remembered as inbound; beyond this only counted
 
 _KNOWN_TAGS = frozenset("pcftPnT")
 _NOT_CONNECTED = ("LISTEN", "CLOSED")
@@ -215,25 +216,40 @@ class ConnectionOrgan:
 
     Outbound connections are remembered by remote address and port; inbound ones by the peer's address alone, so a
     peer's changing ports give one event. Loopback is neither reported nor remembered. A connection once seen inbound
-    stays inbound while it lasts.
+    stays inbound while it lasts. At most `MAX_INBOUND` are remembered as that, for all processes together; a full set
+    drops nothing it knows, adds nothing, and an `organ_failure` counts what it left out (such a connection turns
+    `out` when its listener goes).
 
-    At most `MAX_NEW` connection events per process and poll, then one `more` event that counts the rest and says
-    whether an outbound one was among them. Which ones are reported is not the program's to choose: connections
-    left out earlier go first, in the order they were left out; then new outbound before new inbound, and inside
-    each of these two groups the organ's own random generator picks. A connection behind N new ones of its group
-    is named with probability about 50/(N+1) at each poll it is seen, whatever key it shows; once left out, it
-    waits for as long as the same key is in every good listing (a poll at which its process has no subject does
-    not cost it its place). A connection that waits is named after the ones left out before it, 50 per poll: a
-    process with thousands of steady connections takes as many polls as that divided by 50. The waiting memory
-    is one for all processes and holds at most `MAX_WAITING` keys; beyond that, left-out connections are only
-    counted. The memory holds at most `MAX_MEMORY` entries, oldest dropped first, so a long-lived connection may
-    be reported again.
+    At most `MAX_NEW` (50) connection events per process and poll, then one `more` event that counts the rest and
+    says whether an outbound one was among them. Which ones are reported is not the program's to choose:
+    - Half of the places, 25, are for new connections whenever there are that many. Connections left out earlier take
+      the rest, in the order they were left out. Places one side does not need go to the other.
+    - Of the new ones, outbound go before inbound, and inside each of these two groups the organ's own random
+      generator picks.
+
+    So a flood of new connections delays the naming of one, and never stops it. An outbound connection that is new at
+    a poll, beside N other new outbound ones of its process, is named at that poll with a probability of at least
+    25/(N+1) (and surely when N is below 25), whatever key it shows and whatever waits. If it is left out, it waits
+    for as long as the same key is in every good listing (a poll at which its process has no subject does not cost it
+    its place) and moves up by at least 25 places per poll: the last of D that wait is named after D/25 polls at
+    most, and after D/50 when nothing new comes. If it goes and comes back, it is new again.
+    What this does not cover:
+    - A new inbound connection gets only the places the new outbound ones leave. A program that listens on the local
+      port of its connection makes it look inbound; if it also renews it before every poll, behind 50 new outbound
+      ones, its address is never named and only the `more` event counts it.
+    - A flood that keeps the tool from answering within `LSOF_TIMEOUT` seconds: every poll is an `organ_failure`.
+
+    The waiting memory is one for all processes and holds at most `MAX_WAITING` keys; beyond that, a connection that
+    is left out is only counted, and is new again at the next poll. The memory holds at most `MAX_MEMORY` entries,
+    oldest dropped first, so a long-lived connection may be reported again.
     A listing that failed, or that held a line that could not be read, forgets nothing.
     """
 
     def __init__(self, subject_of: Callable[[int], str | None], *, rng: random.Random | None = None) -> None:
         self._subject_of = subject_of
-        self._rng = rng if rng is not None else random.Random()
+        # The stored events show what was drawn, and the next draws of `random.Random` could be worked out from that;
+        # the system's cannot. Tests pass a seeded generator.
+        self._rng = rng if rng is not None else random.SystemRandom()
         self._memory: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
         self._waiting: OrderedDict[tuple[int, str, str, str], None] = OrderedDict()
         self._inbound: set[tuple] = set()
@@ -261,7 +277,7 @@ class ConnectionOrgan:
 
         # This poll's candidates per (pid, subject): key -> (remote text, proto, direction), first socket wins.
         candidates: dict[tuple[int, str], dict[tuple[int, str, str, str], tuple[str, str, str]]] = {}
-        inbound: set[tuple] = set()
+        inbound: dict[tuple, None] = {}         # in the order of the listing
         subjects: dict[int, str | None] = {}
         lookup_failed = False
         for sock in listing.sockets:
@@ -273,7 +289,7 @@ class ConnectionOrgan:
             if way == "out" and _identity(sock) in self._inbound:
                 way = "in"
             if way == "in":
-                inbound.add(_identity(sock))
+                inbound[_identity(sock)] = None
             if sock.pid not in subjects:
                 subjects[sock.pid], raised = self._subject(sock.pid)
                 lookup_failed = lookup_failed or raised
@@ -298,19 +314,28 @@ class ConnectionOrgan:
             if len(waiting) + len(fresh) > MAX_NEW:
                 self._rng.shuffle(outbound)
                 self._rng.shuffle(inbound_keys)
-            order = waiting + outbound + inbound_keys
-            for key in order[:MAX_NEW]:
+            new = outbound + inbound_keys
+            line = waiting[:MAX_NEW - min(len(new), MAX_NEW // 2)]       # leaves half of the places to new keys
+            taken = new[:MAX_NEW - len(line)]
+            for key in line + taken:
                 remote, proto, way = found[key]
                 events.append(Event(now, "connection", subject, {"remote": remote, "proto": proto, "direction": way}))
                 reported.append(key)
-            rest = order[MAX_NEW:]
+            rest = waiting[len(line):] + new[len(taken):]
             if rest:
                 way = "out" if any(key[2] == "out" for key in rest) else "in"
                 events.append(Event(now, "connection", subject, {"remote": None, "proto": None, "direction": way,
                                                                  "more": len(rest)}))
                 left_out.extend(rest)
+        # What is known as inbound stays known (after a good listing: if it is still there); then new ones, if they fit.
+        known = self._inbound & inbound.keys() if complete else set(self._inbound)
+        unknown = [identity for identity in inbound if identity not in known]
+        room = MAX_INBOUND - len(known)
         if lookup_failed:
             events.append(Event(now, "organ_failure", ORGAN, {"why": "subject lookup failed"}))
+        if len(unknown) > room:
+            events.append(Event(now, "organ_failure", ORGAN, {"why": "inbound memory full",
+                                                              "more": len(unknown) - room}))
         if not complete:
             events.append(Event(now, "organ_failure", ORGAN, {"why": "lsof output not understood"}))
 
@@ -330,7 +355,7 @@ class ConnectionOrgan:
         for key in left_out:
             if key not in self._waiting and len(self._waiting) < MAX_WAITING:
                 self._waiting[key] = None
-        self._inbound = inbound if complete else self._inbound | inbound
+        self._inbound = known.union(unknown[:room])
         return events
 
     def snapshot(self) -> dict[str, str]:
