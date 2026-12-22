@@ -676,8 +676,8 @@ class Store:
         return self._entities("first_seen >= ? AND first_seen < ?", (_int(start, "start"), _int(end, "end")))
 
     def started(self) -> int | None:
-        """When the record began: meta `started_at`, which the observer writes once. Without it, or when it is no whole
-        number, the lowest first_seen of the entities, which are never pruned; None without any."""
+        """When the record began: meta `started_at`, which the observer notes at its first complete tick. Without it, or
+        when it is no whole number, the lowest first_seen of the entities, which are never pruned; None without any."""
         with contextlib.suppress(TypeError, ValueError):
             return int(self.meta_get("started_at"))
         lowest = self._query("SELECT min(first_seen) FROM entities")[0][0]

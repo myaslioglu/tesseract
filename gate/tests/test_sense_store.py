@@ -866,6 +866,30 @@ def test_move_aside_leaves_a_record_that_opens(folder):
     assert records(folder) == ["sense.db"]
 
 
+def test_move_aside_moves_no_record_that_somebody_holds(folder, monkeypatch):
+    Store.open(folder).close()
+    monkeypatch.setattr(store, "WAIT", 0.2)
+    other = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    try:
+        for statement in ("PRAGMA locking_mode = EXCLUSIVE", "BEGIN EXCLUSIVE",
+                          "INSERT INTO meta(key, value) VALUES ('held', '1')", "COMMIT"):
+            other.execute(statement)
+        with alarm(5), pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.move_aside(folder, 1)
+    finally:
+        other.close()
+    assert not any("broken" in name for name in records(folder))
+    assert store.move_aside(folder, 1) is None            # and it opens
+
+
+def test_move_aside_moves_an_empty_record_with_the_log_beside_it(folder):
+    folder.mkdir(mode=0o700)
+    for name in ("sense.db", "sense.db-wal"):
+        (folder / name).write_bytes(b"an old log" if name.endswith("-wal") else b"")
+    assert store.move_aside(folder, 5) == folder / "sense.db.broken-5"
+    assert sorted(records(folder)) == ["sense.db.broken-5", "sense.db.broken-5-wal"]
+
+
 def test_move_aside_moves_the_main_file_last(tmp_path, monkeypatch):
     sides = ("-wal", "-shm", "-journal")
     for fail_at in (1, 2, 3, 4):
