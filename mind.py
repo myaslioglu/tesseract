@@ -112,10 +112,13 @@ class Mind:
     born_with: np.ndarray = field(default=None)
     evidence: float = 0.0                                    # how much its judgement helped to foresee its days
     usual: float = 0.09                                      # the square of a usual day's surprise
+    usual_day: np.ndarray = field(default=None)              # the mean of the days it remembers
 
     def __post_init__(self):
         if self.born_with is None:
             self.born_with = self.weights.copy()
+        if self.usual_day is None:
+            self.usual_day = np.zeros(self.weights.shape[1])
 
     @staticmethod
     def nothing():
@@ -135,11 +138,16 @@ class Mind:
         return float(self.weights[-1] @ f)
 
     def parts(self, f, choice):
-        """What each sense and drive, and habit (the constant), adds to the value of a choice."""
-        row = self.weights[CHOICES.index(choice)] * f
-        sums = row[:-1].reshape(len(INPUTS), len(KNOTS)).sum(axis=1)
+        """What each sense and drive adds to the value of a choice today, beside a usual day; the rest is habit.
+
+        Measured from the usual day, a sense that never changes adds nothing: a being that was never attacked must not
+        say that an attack moved it. The parts sum to the value.
+        """
+        row = self.weights[CHOICES.index(choice)]
+        today = row * (f - self.usual_day)
+        sums = today[:-1].reshape(len(INPUTS), len(KNOTS)).sum(axis=1)
         parts = dict(zip(INPUTS, (float(v) for v in sums)))
-        parts["habit"] = float(row[-1])
+        parts["habit"] = float(row @ self.usual_day + today[-1])
         return parts
 
     def weigh(self, day):
@@ -171,7 +179,7 @@ class Mind:
             x, y = f[choice == c], surprise[choice == c]
             new[c] = born[c] + x.T @ np.linalg.solve(x @ x.T + HOLDS["choice"] * np.eye(len(x)), y - x @ born[c])
         if np.isfinite(new).all():
-            self.weights = new
+            self.weights, self.usual_day = new, f.mean(axis=0)
 
 
 # ------------------------------------------------------------------ the choice

@@ -29,7 +29,7 @@ class Words(unittest.TestCase):
             words = diary.WORDS[lang]
             for table, names in (("choice", CHOICES), ("doing", CHOICES), ("drive", DRIVES), ("sense", SENSES + DRIVES + ("habit",)),
                                  ("cause", ("old age", "starved", "killed", "alive")), ("arm", ARMS),
-                                 ("by", ("rule", "rota", "lot"))):
+                                 ("by", ("rule", "rota", "lot")), ("none", diary.EVENTS)):
                 for name in names:
                     self.assertTrue(words[table].get(name, "").strip(), "%s %s %s" % (lang, table, name))
         self.assertEqual(set(diary.WORDS["tr"]), set(diary.WORDS["en"]))
@@ -45,11 +45,15 @@ class Days(unittest.TestCase):
             (entry(3, trust=0.01, agreed=False), "I feed: I am hungry", "besleniyorum: açım"),
             (entry(3, agreed=False), "I feed: I am hungry, though my judgement says otherwise",
              "besleniyorum: açım; yargım başka diyor"),
-            (entry(3, "guard", "judgement", "danger", "alarm", False),
+            (entry(3, "guard", "judgement", "danger", "alarm", False, alarm=0.6),
              "I stand guard: my judgement overrules instinct (the alarm)", "nöbet tutuyorum: yargım içgüdümü bastırdı (alarm)"),
             (entry(3, "study", "judgement", "curiosity", "skill_count", True),
              "I study: my judgement says so (how well I count); instinct agrees",
              "çalışıyorum: yargım böyle diyor (saymayı ne kadar bildiğim); içgüdüm de aynı fikirde"),
+            (entry(3, "feed", "judgement", "hunger", "alarm", False),                          # what moved it is its silence
+             "I feed: my judgement overrules instinct (no alarm)", "besleniyorum: yargım içgüdümü bastırdı (alarm yok)"),
+            (entry(3, "feed", "judgement", "hunger", "danger", False),
+             "I feed: my judgement overrules instinct (no danger)", "besleniyorum: yargım içgüdümü bastırdı (tehlike yok)"),
             (entry(3, "rest", "whim", "weary", "", False), "I rest: a whim", "dinleniyorum: içimden öyle geldi"),
             (entry(3, "feed", "rule", "hunger"), "I feed: the rule says so", "besleniyorum: kural böyle"),
         ]

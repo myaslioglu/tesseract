@@ -18,6 +18,7 @@ from pathlib import Path
 from mind import CHOICES, DRIVES
 
 DOUBTS = 0.15                        # below this trust a young being's judgement is not worth telling
+EVENTS = ("guarded", "attacked", "alarm", "need", "new_child", "danger", "hurt", "care")      # what can also be absent
 GROUPS = {"feed": "food", "guard": "watch", "repair": "watch", "study": "growth", "breed": "growth", "help": "growth", "rest": "rest"}
 
 WORDS = {
@@ -35,13 +36,15 @@ WORDS = {
                   "need": "someone's need", "kin": "my kin", "crowd": "how full the hive is", "new_child": "my new child",
                   "hunger": "my hunger", "curiosity": "my curiosity", "danger": "the danger", "hurt": "my wound",
                   "care": "someone's trouble", "urge": "wanting a child", "weary": "my weariness", "habit": "my habit"},
+        "none": {"guarded": "not on guard", "attacked": "no attack on me", "alarm": "no alarm", "need": "nobody in need",
+                 "new_child": "no new child", "danger": "no danger", "hurt": "no wound", "care": "nobody in trouble"},
         "by": {"rule": "the rule says so", "rota": "it is the rota's turn", "lot": "by lot"},
         "cause": {"old age": "I die of old age", "starved": "I starve", "killed": "the storm kills me", "alive": "I live on"},
         "arm": {"whole": "drives and a mind that learns", "instinct": "instinct alone", "fixed": "one fixed rule",
                 "rota": "a rota", "lottery": "everything by lot", "deaf": "a mind that hears another day's hive"},
         "agrees": "; my judgement agrees", "doubts": ", though my judgement says otherwise",
         "overrules": "my judgement overrules instinct (%s)", "judges": "my judgement says so (%s); instinct agrees",
-        "judges_alone": "my judgement says so (%s)", "whim": "a whim",
+        "whim": "a whim",
         "attacked": "I was attacked, but my guard held", "hurt": "I was attacked, and my seal is broken",
         "child": "a child is born to me: %s", "born": "I am born, child of %s", "first": "I am one of the first",
         "title": "The diary of a hive", "groups": {"food": "feed", "watch": "guard, repair", "growth": "study, help, breed", "rest": "rest"},
@@ -66,6 +69,9 @@ WORDS = {
                   "alarm": "alarm", "need": "birinin ihtiyacı", "kin": "akrabalarım", "crowd": "kovanın kalabalığı",
                   "new_child": "yeni çocuğum", "hunger": "açlığım", "curiosity": "merakım", "danger": "tehlike", "hurt": "yaram",
                   "care": "başkasının derdi", "urge": "çocuk isteğim", "weary": "bitkinliğim", "habit": "alışkanlığım"},
+        "none": {"guarded": "nöbette değilim", "attacked": "saldırıya uğramadım", "alarm": "alarm yok",
+                 "need": "kimsenin ihtiyacı yok", "new_child": "yeni çocuğum yok", "danger": "tehlike yok", "hurt": "yaram yok",
+                 "care": "kimsenin derdi yok"},
         "by": {"rule": "kural böyle", "rota": "sıra onda", "lot": "kura böyle çıktı"},
         "cause": {"old age": "yaşlılıktan ölüyorum", "starved": "açlıktan ölüyorum", "killed": "fırtınada ölüyorum",
                   "alive": "yaşamaya devam ediyorum"},
@@ -73,7 +79,7 @@ WORDS = {
                 "rota": "nöbet çizelgesi", "lottery": "her şey kurayla", "deaf": "başka günün kovanını duyan zihin"},
         "agrees": "; yargım da aynı fikirde", "doubts": "; yargım başka diyor",
         "overrules": "yargım içgüdümü bastırdı (%s)", "judges": "yargım böyle diyor (%s); içgüdüm de aynı fikirde",
-        "judges_alone": "yargım böyle diyor (%s)", "whim": "içimden öyle geldi",
+        "whim": "içimden öyle geldi",
         "attacked": "saldırıya uğradım ama nöbetim tuttu", "hurt": "saldırıya uğradım, mührüm kırıldı",
         "child": "çocuğum doğdu: %s", "born": "doğdum, beni %s dünyaya getirdi", "first": "ilklerdenim",
         "title": "Bir kovanın günlüğü", "groups": {"food": "beslenme", "watch": "nöbet, onarım", "growth": "çalışma, yardım, üreme", "rest": "dinlenme"},
@@ -99,7 +105,9 @@ def reason(day, words):
         if day["trust"] < DOUBTS:
             return said
         return said + (words["agrees"] if day["agreed"] else words["doubts"])
-    sense = words["sense"][day["sense"]]
+    name = day["sense"]
+    level = day["drives"][DRIVES.index(name)] if name in DRIVES else day["senses"].get(name, 1.0)      # habit has none
+    sense = words["none"][name] if name in EVENTS and level < 0.05 else words["sense"][name]
     return (words["judges"] if day["agreed"] else words["overrules"]) % sense
 
 

@@ -100,7 +100,9 @@ What it shows, six seeds, not yet a study:
 - **The mind adds nothing that can be seen.** *whole* less *instinct* is -101 days of life (standard deviation over
   seeds 223). Judgement moved 8 % of the choices. Most beings never came to trust it (median trust after day 20: 0.09);
   3 % trusted it more than half, and it could go wrong: 33 beings starved in *whole* and 8 in *instinct*, and 8 of
-  those 33 had turned from food by their own judgement on half or more of their last ten days.
+  those 33 had turned from food by their own judgement on half or more of their last ten days. What minds learned was
+  mostly habit, not a reading of the day: in the colony of seed 204, a standing liking (for rest, most often) moved
+  1128 of the 1313 choices that judgement made.
 
 ## Why the mind adds nothing here
 

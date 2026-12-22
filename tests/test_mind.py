@@ -198,6 +198,23 @@ class Choosing(unittest.TestCase):
         self.assertTrue(all(c == "guard" and w.by == "judgement" and w.sense == "alarm" for c, w in got), got[:3])
         self.assertGreater(len(got), 200)
 
+    def test_what_is_always_so_is_no_reason(self):
+        """A being that was never attacked must not say that an attack moved it: what never changes is its habit."""
+        m, genes = Mind.nothing(), plain_genes()
+        m.weights[CHOICES.index("guard"), mind.first_feature("attacked")] = 1.0       # it likes guarding when unattacked,
+        k = mind.first_feature("alarm")
+        m.weights[CHOICES.index("guard"), k:k + 4] = [0.0, 0.2, 0.4, 0.6]             # and a little more in an alarm
+        m.born_with = m.weights.copy()
+        calm = mind.features(senses(), mind.drives(senses(), genes))
+        m.learn([(calm, CHOICES.index("feed"), 0.0, calm)] * 20)                      # twenty days without attack or alarm
+        s = senses(alarm=0.9)
+        f = mind.features(s, mind.drives(s, genes))
+        parts = m.parts(f, "guard")
+        self.assertAlmostEqual(parts["attacked"], 0.0)
+        self.assertAlmostEqual(parts["habit"], 1.0)
+        self.assertAlmostEqual(sum(parts.values()), m.values(f)[CHOICES.index("guard")])
+        self.assertEqual(max((n for n in parts if n != "habit"), key=parts.get), "alarm")
+
     def test_a_whim_is_called_a_whim(self):
         hot = self.draws(senses(energy=0.1), Mind.nothing(), 0, 400, heat=5.0)
         whims = [(c, w) for c, w, _ in hot if w.by == "whim"]
