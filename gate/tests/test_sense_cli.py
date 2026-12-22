@@ -146,7 +146,7 @@ def _no_launchctl(monkeypatch):
     from tesseract_gate.sense import safety
 
     def refuse(*args, **kwargs):
-        raise AssertionError("launchctl must not be reached")
+        pytest.fail("launchctl must not be reached")                # no Exception: nothing in the product catches it
 
     monkeypatch.setattr(safety, "run_tool", refuse)
     monkeypatch.setattr(safety.subprocess, "run", refuse)
@@ -154,6 +154,8 @@ def _no_launchctl(monkeypatch):
 
 @pytest.mark.parametrize("command", ["install", "uninstall"])
 def test_cli_install_and_uninstall_need_a_terminal(home, tmp_path, monkeypatch, capsys, command):
+    """The core's own question comes first: the installer is not reached. It asks again itself, whoever calls it."""
+    from tesseract_gate.sense import install
     stand_in = tmp_path / "user"
     stand_in.mkdir()
     monkeypatch.setenv("HOME", str(stand_in))
@@ -162,6 +164,8 @@ def test_cli_install_and_uninstall_need_a_terminal(home, tmp_path, monkeypatch, 
     assert main(["sense", command]) == 22
     assert "gate: this needs the owner at a terminal" in capsys.readouterr().err
     assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []
+    monkeypatch.setattr(install, command, lambda *a, **kw: pytest.fail("the installer must not be reached"))
+    assert main(["sense", command]) == 22
 
 
 def test_cli_install_hands_the_running_gate_to_the_installer(home, tmp_path, monkeypatch):
@@ -182,7 +186,7 @@ def test_cli_install_hands_the_running_gate_to_the_installer(home, tmp_path, mon
     assert gate_home.root == home and home_dir == stand_in
     assert python == cli.Path(os.path.abspath(sys.executable))              # absolute, links not followed
     assert package == cli.Path(os.path.abspath(tesseract_gate.__file__)).parent
-    assert args == (stand_in,) and kw == {"gate_home": home}
+    assert args == (stand_in,) and kw == {}                         # the installed item says where the record is
 
 
 def test_cli_install_off_macos_exits_2(home, tmp_path, monkeypatch, capsys):
@@ -194,4 +198,34 @@ def test_cli_install_off_macos_exits_2(home, tmp_path, monkeypatch, capsys):
     _no_launchctl(monkeypatch)
     assert main(["sense", "install"]) == 2
     assert "gate sense watches macOS only for now" in capsys.readouterr().err
+    assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []
+
+
+@pytest.mark.parametrize("command, words", [
+    ("install", "nothing was installed: run it as yourself, not with sudo"),
+    ("uninstall", "nothing was removed: run it as yourself, not with sudo")])
+def test_cli_install_and_uninstall_refuse_root(home, tmp_path, monkeypatch, capsys, command, words):
+    """As root it would ask root's launchd, not the owner's, and could make a gate home that only root can use."""
+    stand_in = tmp_path / "user"
+    stand_in.mkdir()
+    monkeypatch.setenv("HOME", str(stand_in))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("os.getuid", lambda: 0)
+    _no_launchctl(monkeypatch)
+    assert main(["sense", command]) == 20
+    assert words in capsys.readouterr().err.splitlines()
+    assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []
+
+
+def test_cli_uninstall_with_nothing_installed_says_so_and_exits_0(home, tmp_path, monkeypatch, capsys):
+    stand_in = tmp_path / "user"
+    stand_in.mkdir()
+    monkeypatch.setenv("HOME", str(stand_in))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    monkeypatch.setattr(sys, "platform", "linux")                   # no launchd to ask
+    monkeypatch.setattr("os.getuid", lambda: 501)
+    _no_launchctl(monkeypatch)
+    assert main(["sense", "uninstall"]) == 0
+    assert "nothing was installed" in capsys.readouterr().err.splitlines()
     assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []

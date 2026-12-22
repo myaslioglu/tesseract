@@ -706,7 +706,7 @@ def cmd_attest(args, home: Home) -> int:
 
 
 # --- the watching cell (gate sense) ------------------------------------------------------------------------------
-# None of these needs an enrolled gate. Only `run` creates the cell's folder; the reports read the record only.
+# None of these needs an enrolled gate. `run` and `install` create the cell's folder; the reports read the record only.
 
 
 def cmd_sense_run(args, home: Home) -> int:
@@ -771,7 +771,7 @@ def cmd_sense_install(args, home: Home) -> int:
 def cmd_sense_uninstall(args, home: Home) -> int:
     from .sense import install
     need_terminal()
-    return install.uninstall(Path.home(), gate_home=home.root)
+    return install.uninstall(Path.home())
 
 
 # --- the parser -------------------------------------------------------------------------------------------------
