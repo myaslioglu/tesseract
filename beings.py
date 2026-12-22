@@ -213,6 +213,7 @@ class World:
             raise ValueError("no such arm: %s" % arm)
         self.p, self.seed, self.arm = params, seed, arm
         self.shares = shares or dict.fromkeys(CHOICES, 1)
+        self.done = dict.fromkeys(CHOICES, 0)                  # the rota's work so far
         self.weather = Weather(params, seed)
         self.world_rng = np.random.default_rng([seed, 2])      # order of the day, the lore, its drift
         self.rng = np.random.default_rng([seed, 3])            # the beings: births, choices, learning
@@ -287,9 +288,7 @@ class World:
         if self.arm == "fixed":
             choice, by = self.fixed_rule(b, s, possible), "rule"
         elif self.arm == "rota":
-            weights = np.array([self.shares.get(c, 0) for c in possible], dtype=float)
-            weights = weights if weights.sum() > 0 else np.ones(len(possible))
-            choice, by = possible[int(self.rng.choice(len(possible), p=weights / weights.sum()))], "rota"
+            choice, by = self.next_on_the_rota(possible), "rota"
         else:
             choice, by = possible[int(self.rng.integers(0, len(possible)))], "lot"
         return choice, Reason(by, DRIVES[CHOICES.index(choice)], "", False, 0.0)
@@ -307,6 +306,22 @@ class World:
         if "help" in possible and b.energy > p.rule_gives:
             return "help"
         return "rest" if b.tired > p.rule_weary else "study"
+
+    def next_on_the_rota(self, possible):
+        """The same amounts of each work as another colony, in an order that ignores the being's state.
+
+        Work is drawn by how much of it is owed. What was not possible for a while (nobody could breed, nobody was
+        hurt) stays owed until it is: with a plain draw by shares, the rota would breed and repair less than its
+        model, and lose for that reason alone.
+        """
+        total, days = sum(self.shares.values()), sum(self.done.values()) + 1
+        owed = np.array([max(0.0, days * self.shares.get(c, 0) / total - self.done[c]) for c in possible])
+        if owed.sum() <= 0:
+            owed = np.array([float(self.shares.get(c, 0)) for c in possible])
+        owed = owed if owed.sum() > 0 else np.ones(len(possible))
+        choice = possible[int(self.rng.choice(len(possible), p=owed / owed.sum()))]
+        self.done[choice] += 1
+        return choice
 
     # -- a day
     def day(self):

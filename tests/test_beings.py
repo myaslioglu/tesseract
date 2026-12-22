@@ -1,4 +1,5 @@
 """The colony of evolve-6: its days, bodies, hive, weather, arms and records."""
+import importlib.util
 import json
 import subprocess
 import sys
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import beings                                             # noqa: E402
 import crafts                                             # noqa: E402
 from beings import ARMS, Params, World                    # noqa: E402
-from mind import CHOICES, Genes, Reason                   # noqa: E402
+from mind import CHOICES, DRIVES, Genes, Reason           # noqa: E402
 
 CALM = dict(storm_start=0.0)                              # no storm ever
 
@@ -225,6 +226,14 @@ class Arms(unittest.TestCase):
         self.assertGreater(counts["rest"], 2 * counts["feed"])
         self.assertEqual(sum(v for c, v in counts.items() if c not in ("feed", "rest")), 0)
 
+    def test_the_rota_owes_what_was_not_possible(self):
+        # nobody can breed before its tenth day, nor again for eight days: the rota still ends with its amounts
+        amounts = {"feed": 60, "study": 15, "guard": 5, "breed": 4, "rest": 16}
+        w = World(Params(income=25.0, supply=60.0, most=80, **CALM), 7, "rota", shares=amounts).run(100)
+        done = {c: sum(r["choices"][c] for r in w.records) for c in CHOICES}
+        for c in CHOICES:
+            self.assertAlmostEqual(done[c] / sum(done.values()), amounts.get(c, 0) / 100, delta=0.01, msg=c)
+
 
 class Records(unittest.TestCase):
     def test_a_run_writes_the_same_bytes_twice(self):
@@ -286,6 +295,103 @@ class Ancestors(unittest.TestCase):
             self.assertTrue(all(json.dumps(g, sort_keys=True) in living for g in a["genes"]))
             self.assertEqual(a["params"]["upkeep"], 0.8)
             World(Params(upkeep=0.8), 5, "whole", ancestors=a["genes"]).run(3)         # they can begin a colony
+
+
+def pilot():
+    path = Path(__file__).resolve().parent.parent / "docs" / "pilot_evolve6.py"
+    spec = importlib.util.spec_from_file_location("pilot_evolve6", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def a_day(day, alive=10, storm=False, attacks=0, rich=1.0, **choices):
+    return {"day": day, "alive": alive, "storm": storm, "attacks": attacks, "alarm": 0.0, "richness": [rich] * 3, "births": 0, "deaths": {},
+            "skill": {"lore": 0.4, "count": 0.6, "recall": 0.8}, "energy": 20.0, "wellbeing": -1.0,
+            "choices": dict(dict.fromkeys(CHOICES, 0), **choices)}
+
+
+def a_choice(day, being, choice, strongest="hunger", well=-1.0, by="instinct", **senses):
+    felt = [0.9 if d == strongest else 0.1 for d in DRIVES]
+    return {"day": day, "id": being, "choice": choice, "drives": felt, "wellbeing": well, "by": by,
+            "senses": dict({"seal": 1.0, "attacked": 0.0, "guarded": 0.0, "alarm": 0.0}, **senses)}
+
+
+class Pilot(unittest.TestCase):
+    """docs/pilot_evolve6.py: its arithmetic, on records made by hand."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pilot = pilot()
+
+    def test_the_second_half_is_counted_in_days_of_life(self):
+        days = [a_day(d, alive=10) for d in range(1, 301)]                       # it died out on day 300 of 400
+        self.assertEqual(self.pilot.being_days(days, first=201), 1000)
+        self.assertEqual(self.pilot.being_days(days[:150], first=201), 0)
+
+    def test_the_shares_of_the_choices(self):
+        days = [a_day(1, feed=3, rest=1), a_day(2, storm=True, guard=4)]
+        self.assertEqual(self.pilot.shares(days)["feed"], 3 / 8)
+        self.assertEqual(self.pilot.shares([d for d in days if d["storm"]])["guard"], 1.0)
+        self.assertIsNone(self.pilot.shares([]))
+
+    def test_how_much_a_choice_says_of_the_strongest_drive(self):
+        same = [("hunger", "feed"), ("weary", "rest")] * 50
+        self.assertAlmostEqual(self.pilot.information(same), 1.0)
+        free = [(a, b) for a in ("hunger", "weary") for b in ("feed", "rest")] * 25
+        self.assertAlmostEqual(self.pilot.information(free), 0.0)
+
+    def test_the_turn_of_the_unharmed(self):
+        # a storm from day 10; the first attack is on day 11, so its alarm is heard from day 12
+        days = [a_day(d, storm=10 <= d <= 16, attacks=int(d == 11)) for d in range(1, 21)]
+        rows = []
+        for d in range(1, 21):
+            heard = 0.5 if 12 <= d <= 14 else 0.0
+            rows.append(a_choice(d, "b1", "guard" if d in (12, 13) else "feed", alarm=heard))
+            rows.append(a_choice(d, "b2", "feed", alarm=heard))
+            rows.append(a_choice(d, "b3", "guard", alarm=heard, attacked=0.8))         # attacked itself: not counted
+            rows.append(a_choice(d, "b4", "feed", alarm=heard, guarded=0.7))           # on guard already: not counted
+        before, after, storms = self.pilot.turn(days, rows)
+        self.assertEqual((before, storms), (0.0, 1))
+        self.assertAlmostEqual(after, 2 / 6)
+
+    def test_early_and_late_in_the_same_lives(self):
+        rows = [a_choice(d, "b1", "feed", well=-1.0 if d <= 15 else -0.4) for d in range(1, 51)]
+        rows += [a_choice(d, "b2", "feed", well=-9.0) for d in range(1, 31)]            # it did not live 45 days
+        early, late, lives = self.pilot.early_and_late(rows)
+        self.assertAlmostEqual(early, -1.0)
+        self.assertAlmostEqual(late, -0.4)
+        self.assertEqual(lives, 1)
+
+    def verdict(self, fixed=8000, rota=5000, ended=400, lottery_ended=100, share=0.2, seconds=9.0):
+        rows = []
+        for seed in range(1, 7):
+            for arm, main, last in (("fixed", fixed, ended), ("rota of fixed", rota, 400), ("lottery", 0, lottery_ended),
+                                    ("whole", 7000, 400)):
+                rows.append({"seed": seed, "arm": arm, "main": main, "last_day": last, "alive": int(last == 400), "seconds": seconds,
+                             "shares": dict.fromkeys(CHOICES, share)})
+        return [passed for _, passed, _ in self.pilot.verdict(rows, days=400)]
+
+    def test_the_four_conditions(self):
+        self.assertEqual(self.verdict(), [True] * 4)
+        self.assertEqual(self.verdict(rota=8000), [False, True, True, True])         # a tie is no win
+        self.assertEqual(self.verdict(share=0.005), [True, False, True, True])
+        self.assertEqual(self.verdict(share=0.61), [True, False, True, True])
+        self.assertEqual(self.verdict(ended=399), [True, True, False, True])
+        self.assertEqual(self.verdict(lottery_ended=400), [True, True, False, True])
+        self.assertEqual(self.verdict(seconds=601), [True, True, True, False])
+
+    def test_a_small_pilot_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "p.json"
+            script = Path(self.pilot.__file__)
+            done = subprocess.run([sys.executable, str(script), "--seeds", "1", "--days", "24", "--jobs", "1", "--out", str(out),
+                                   "--upkeep", "0.8"], capture_output=True, text=True, timeout=600)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            got = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual([r["arm"] for r in got["runs"]], ["whole", "instinct", "fixed", "lottery", "deaf", "rota", "rota of fixed"])
+            self.assertEqual(got["params"]["upkeep"], 0.8)
+            self.assertEqual(len(got["verdict"]), 4)
 
 
 if __name__ == "__main__":
