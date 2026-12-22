@@ -564,7 +564,8 @@ def test_an_unknown_change_counts_as_changed(attrs):
     assert subjects(Engine(only("startup_new")).apply(Event(T0, "startup_item", ITEM, attrs))) == []
 
 
-@pytest.mark.parametrize("more", [{"readable": True}, {"readable": False}, {"readable": None}, {"inline": True}])
+@pytest.mark.parametrize("more", [{"readable": True}, {"readable": False}, {"readable": None}, {"inline": True},
+                                  {"followed": False}])
 def test_a_removed_item_gets_no_fact(more):
     for fact in ("startup_changed", "startup_new", "startup_unreadable"):
         assert subjects(Engine(only(fact)).apply(item("removed", **more))) == []
@@ -787,7 +788,19 @@ def test_an_item_that_runs_code_from_inside_its_own_file_alerts_alone(change, fa
         assert Engine(only("startup_unreadable")).apply(item(change, inline=inline)).verdicts == ()
 
 
-@pytest.mark.parametrize("lost", [{"program": None, "readable": False}, {"program": "/bin/sh", "inline": True}])
+@pytest.mark.parametrize("change,fact", [("new", "startup_new"), ("changed", "startup_changed")])
+def test_an_item_whose_path_was_not_followed_alerts_alone_and_joins_what_it_names(change, fact):
+    a = Engine(R).apply(item(change, followed=False))
+    assert a == Applied((Verdict(T0, ITEM, 70, "would_alert", (fact, "startup_unreadable")),), ((ITEM, "startup"),))
+    eng = Engine(only("started_by_startup"))
+    eng.apply(item(change, followed=False))
+    assert subjects(eng.apply(start(path=EXE, launchd_child=True, ts=T0 + 1))) == [PROG]
+    for followed in (True, None, 0, 1, "no"):                  # only a plain no: an older record does not know the word
+        assert Engine(only("startup_unreadable")).apply(item(change, followed=followed)).verdicts == ()
+
+
+@pytest.mark.parametrize("lost", [{"program": None, "readable": False}, {"program": "/bin/sh", "inline": True},
+                                  {"followed": False}])
 def test_the_evidence_of_an_unreadable_item_dates_from_its_event_to_the_second(lost):
     for later, told in ((WINDOW - 1, [(ITEM, "would_alert", 70)]), (WINDOW, [])):
         eng = Engine(make_rules(startup_unreadable=30, startup_changed=40))
@@ -1054,10 +1067,44 @@ def test_the_implant_alerts_when_its_program_is_behind_a_link_into_documents(cel
     assert cell.look(implant) == cell.look() == [(cell.item, *ALERT)]
 
 
-def test_the_implant_in_documents_is_joined_by_its_own_path(cell):
+@pytest.mark.parametrize("item_first", [False, True], ids=["seen after its start", "seen before its start"])
+def test_the_implant_directly_in_documents_is_joined_and_its_item_alerts(cell, item_first):
     implant = cell.implant.rename(cell.documents / "implant")
     cell.write(Program=str(implant))
-    assert cell.look(implant) == cell.look() == [JOINED]
+    if item_first:
+        assert cell.look() == [(cell.item, *ALERT)]
+        assert cell.look(implant) == cell.look() == [(cell.item, *ALERT), JOINED]
+    else:
+        assert cell.look(implant) == cell.look() == [JOINED, (cell.item, *ALERT)]
+
+
+def test_a_script_directly_in_documents_is_joined_and_its_item_alerts(cell):
+    script = cell.documents / "job.sh"
+    script.write_text("true")
+    cell.write(ProgramArguments=["/bin/sh", str(script)])
+    run = {"script": f"script:path:{script}", "script_path": str(script), "script_location": "user_writable"}
+    assert cell.look("/bin/sh", cls="platform", **run) == cell.look() == [
+        (run["script"], *JOINED[1:]), (cell.item, *ALERT)]
+
+
+# What an item can name so that the text is guarded and the kernel starts the implant all the same: it reports the
+# implant's own path each time (measured with real processes).
+SPELLINGS = {
+    "a link inside a guarded folder": lambda cell: f"{cell.home}/Library/Application Support/x/start",
+    "/.vol/<device>/<inode>": lambda cell: "/.vol/{0.st_dev}/{0.st_ino}".format(cell.implant.stat()),
+    "/.resolve/<n>/... through a link": lambda cell: f"/.resolve/2{cell.bin}/start",
+    "/Volumes/<the start volume>/...": lambda cell: f"/Volumes/Start{cell.implant}",
+}
+
+
+@pytest.mark.parametrize("spelling", list(SPELLINGS))
+def test_the_implant_alerts_when_its_program_is_guarded_as_written_and_lies_elsewhere(cell, spelling):
+    for folder in (cell.bin, cell.home / "Library" / "Application Support" / "x"):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "start").symlink_to(cell.implant)
+    cell.write(Program=SPELLINGS[spelling](cell))
+    assert cell.look(cell.implant) == cell.look() == [(cell.item, *ALERT)]
+    assert [(attrs["readable"], attrs["why"], attrs["followed"]) for attrs in cell.items()] == [(True, None, False)]
 
 
 @pytest.mark.parametrize("target", ["200 names", "documents"])
@@ -1070,12 +1117,18 @@ def test_the_implant_alerts_when_its_script_cannot_be_followed(cell, target):
     assert cell.look("/bin/sh", cls="platform", **claim) == cell.look() == [(cell.item, *ALERT)]
 
 
-def test_the_implant_alerts_when_the_link_comes_after_its_item(cell):
+@pytest.mark.parametrize("down", [False, True], ids=["between two looks", "while the cell was down"])
+def test_the_implant_alerts_when_the_link_comes_after_its_item(cell, down):
     """At the first look the item names a program that is not there. No byte of the item changes after that."""
     cell.write(Program=str(cell.bin / "start"))
     assert cell.look() == []
+    if down:
+        cell.end()
     (cell.bin / "start").symlink_to(FAR + "implant")
+    if down:
+        cell.begin()
     assert cell.look(cell.implant) == cell.look() == [(cell.item, *ACT)]
+    assert [(attrs["change"], attrs["followed"]) for attrs in cell.items()] == [("new", True), ("changed", False)]
 
 
 def test_a_program_that_does_not_exist_is_no_more_than_a_new_item(cell):
@@ -1096,7 +1149,8 @@ def test_an_item_that_runs_inline_code_alerts_once_and_would_act_when_it_changes
     assert cell.look() == cell.look() == [(cell.item, *ALERT)] and len(cell.items()) == 1
     cell.write(ProgramArguments=[*command, "more"])
     assert cell.look() == cell.look() == [(cell.item, *ALERT), (cell.item, *ACT)]
-    assert [(attrs["readable"], attrs["why"], attrs["inline"]) for attrs in cell.items()] == [(True, None, True)] * 2
+    said = [(attrs["readable"], attrs["why"], attrs["inline"], attrs["followed"]) for attrs in cell.items()]
+    assert said == [(True, None, True, True)] * 2
 
 
 def test_an_item_the_cell_can_follow_never_counts_as_unreadable(cell):
@@ -1107,11 +1161,11 @@ def test_an_item_the_cell_can_follow_never_counts_as_unreadable(cell):
     (cell.bin / "start.sh").symlink_to("job.sh")
     (cell.bin / "start").symlink_to(cell.implant)
     for values in ({"Program": "/usr/bin/true"}, {"Program": str(cell.bin / "start")}, {"Program": str(app)},
-                   {"Program": EXE}, {"ProgramArguments": ["/bin/sh", str(cell.bin / "start.sh")]},
-                   {"Program": str(cell.documents / "tool")}):                              # the last at its word
+                   {"Program": EXE}, {"ProgramArguments": ["/bin/sh", str(cell.bin / "start.sh")]}):
         cell.write(**values)
         (event,) = startup.StartupOrgan(cell.guard, {}).poll(T0)
         assert (event.attrs["readable"], event.attrs["why"], event.attrs["inline"]) == (True, None, False), values
+        assert event.attrs["followed"] is True, values
         assert Engine(only("startup_unreadable")).apply(event) == Applied((), ((cell.item, "startup"),)), values
         assert Engine(R).apply(event).verdicts == (), values
 
@@ -1220,7 +1274,7 @@ class Reference:
                 self.items.pop(subject, None)
             else:
                 facts.append((subject, "startup_new" if a.get("change") == "new" else "startup_changed", now))
-                if a.get("readable") is not True or a.get("inline") is True:
+                if a.get("readable") is not True or a.get("inline") is True or a.get("followed") is False:
                     facts.append((subject, "startup_unreadable", now))
                 text = a.get("script") if isinstance(a.get("script"), str) and a.get("script") else a.get("program")
                 if a.get("readable") is True and a.get("inline") is not True and isinstance(text, str) \
@@ -1285,7 +1339,7 @@ def fitting_event(draw, ts):
         subject = draw(st.sampled_from(ITEMS))
         pick = {"change": maybe(["new", "changed", "removed", None]), "program": maybe(PATHS + ["relative"]),
                 "script": maybe([None, None, SCRIPT_PATH, "relative.py"]), "readable": maybe([True, True, False, None]),
-                "inline": maybe([False, False, True])}
+                "inline": maybe([False, False, True]), "followed": maybe([True, True, False, None])}
     elif kind == "signin":
         subject = draw(st.sampled_from(["signin:someone@192.0.2.7", "signin:someone@local"]))
     elif kind == "gate_file":
@@ -1355,9 +1409,9 @@ def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
 
 
 @pytest.mark.parametrize("lost", [{"program": None, "readable": False},
-                                  {"readable": False, "why": "unfollowed:guarded"},
-                                  {"program": "/bin/sh", "inline": True}],
-                         ids=["not read", "not followed", "inline"])
+                                  {"readable": False, "why": "unfollowed:guarded", "followed": False},
+                                  {"followed": False}, {"program": "/bin/sh", "inline": True}],
+                         ids=["not read", "not followed", "not followed, taken at its word", "inline"])
 def test_replay_equals_live_for_an_item_that_cannot_be_read(lost):
     """Each level comes once, wherever the engine was started anew, and again when its evidence has left the window. An
     item that is new, could not be read and then changes in any way stands at 110 for as long."""
@@ -1377,7 +1431,8 @@ def test_replay_equals_live_for_an_item_that_cannot_be_read(lost):
                           st.sampled_from(PROGS + ITEMS + [SCRIPT, "", "nocolon", "program:", "signin:a@b"]),
                           st.dictionaries(st.sampled_from(["cls", "location", "script", "script_location",
                                                            "launchd_child", "path", "script_path", "self", "remote",
-                                                           "direction", "change", "program", "readable", "x"]),
+                                                           "direction", "change", "program", "readable", "inline",
+                                                           "followed", "x"]),
                                           st.one_of(st.none(), st.booleans(), st.integers(-3, 3), st.text(max_size=6),
                                                     st.lists(st.text(max_size=3), max_size=2)), max_size=8)),
                 max_size=40))

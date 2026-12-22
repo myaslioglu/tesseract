@@ -95,9 +95,10 @@ def not_a_plist(data: bytes) -> str:
     return "unreadable:not_a_plist:" + hashlib.sha256(data).hexdigest()
 
 
-def fp(data: bytes, program, script, location) -> str:
-    """The readable fingerprint, computed here independently of the organ."""
-    starts = "\0".join([program or "", script or "", location]).encode("utf-8")
+def fp(data: bytes, program, script, location, *refused) -> str:
+    """The fingerprint of an item that was understood, computed here independently of the organ. `refused`: the guard's
+    reasons for the program and for the script, only when there is one."""
+    starts = "\0".join([program or "", script or "", location, *refused]).encode("utf-8")
     return hashlib.sha256(data).hexdigest() + ":" + hashlib.sha256(starts).hexdigest()[:16]
 
 
@@ -276,7 +277,8 @@ def test_first_ever_poll_reports_existing_items_as_new(guard, folders):
     ev = found[subject(d)]
     assert ev.ts == NOW and ev.kind == "startup_item"
     assert dict(ev.attrs) == {"change": "new", "scope": "daemon", "readable": True, "why": None, "label": "d",
-                              "program": IMPLANT, "program_location": "unknown", "script": None, "inline": False}
+                              "program": IMPLANT, "program_location": "unknown", "script": None, "inline": False,
+                              "followed": True}
     assert found[subject(a)].attrs["scope"] == "user-agent"
     assert found[subject(a)].attrs["program_location"] == guard.location_class(str(guard.resolve(Path("/usr/bin/true"))))
 
@@ -335,7 +337,7 @@ def test_an_item_that_cannot_be_read_is_still_reported(guard, agents):
     with alarm(5):
         events = StartupOrgan(guard, {}).poll(NOW)
     found = items_of(events)
-    assert len(events) == 4
+    assert len(events) == 4 and all(e.attrs["followed"] is True for e in events)     # there was nothing to follow
     why = {k.rsplit("/", 1)[1]: (e.attrs["change"], e.attrs["readable"], e.attrs["program"], e.attrs["label"],
                                  e.attrs["why"]) for k, e in found.items()}
     assert why == {"broken.plist": ("new", False, None, None, "not_a_plist"),
@@ -557,7 +559,7 @@ def test_a_program_the_guard_refused_has_location_unknown(guard, home, agents):
     assert item.readable is False                                            # a link leads there: it is not followed
     (ev,) = StartupOrgan(guard, {}).poll(NOW)
     assert ev.attrs["program_location"] == "unknown"
-    assert (ev.attrs["readable"], ev.attrs["why"]) == (False, "unfollowed:guarded")
+    assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (False, "unfollowed:guarded", False)
     assert guard.location_class(str(fake / "run")) == "applications"          # what the claimed text would give
 
 
@@ -1114,7 +1116,7 @@ def test_a_program_that_does_not_exist_has_location_unknown(guard, home, agents)
 
 def test_a_removed_item_known_from_the_record_is_not_inline(guard, agents):
     (ev,) = StartupOrgan(guard, {str(agents / "a.plist"): "0" * 64}).poll(NOW)
-    assert ev.attrs["change"] == "removed" and ev.attrs["inline"] is False
+    assert ev.attrs["change"] == "removed" and ev.attrs["inline"] is False and ev.attrs["followed"] is True
 
 
 # --- closing round: where a comment may stand, and which binary files are one tree ------------------------------------
@@ -1265,9 +1267,9 @@ def test_an_item_whose_program_is_not_followed_is_not_read_and_keeps_its_names(g
     (ev,) = organ.poll(NOW)
     assert dict(ev.attrs) == {"change": "new", "scope": "user-agent", "readable": False, "why": f"unfollowed:{why}",
                               "label": "a", "program": hint, "program_location": "unknown", "script": None,
-                              "inline": False}
-    assert organ.snapshot() == {str(path): fp(path.read_bytes(), hint, None, "unknown")}          # as it was
-    assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []    # and told once
+                              "inline": False, "followed": False}
+    assert organ.snapshot() == {str(path): fp(path.read_bytes(), hint, None, "unknown", why, "")}
+    assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []        # told once
 
 
 def test_an_item_whose_script_is_not_followed_is_not_read_and_keeps_its_names(guard, agents, unfollowed):
@@ -1279,32 +1281,40 @@ def test_an_item_whose_script_is_not_followed_is_not_read_and_keeps_its_names(gu
     (ev,) = organ.poll(NOW)
     assert dict(ev.attrs) == {"change": "new", "scope": "user-agent", "readable": False, "why": f"unfollowed:{why}",
                               "label": "a", "program": shell, "program_location": guard.location_class(shell),
-                              "script": script, "inline": script is None}
-    assert organ.snapshot() == {str(path): fp(path.read_bytes(), shell, script, guard.location_class(shell))}
+                              "script": script, "inline": script is None, "followed": False}
+    assert organ.snapshot() == {str(path): fp(path.read_bytes(), shell, script, guard.location_class(shell), "", why)}
     assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []
 
 
 def test_when_neither_is_followed_the_reason_is_the_programs(guard, home, agents):
     s = script_file(home / "s").parent
-    path = plist(agents / "a.plist", Program=linked(s / "sh", home / "Documents" / "sh"),
-                 ProgramArguments=["sh", linked(s / "l.sh", FAR + "job.sh")])
+    far = linked(s / "l.sh", FAR + "job.sh")
+    path = plist(agents / "a.plist", Program=linked(s / "sh", home / "Documents" / "sh"), ProgramArguments=["sh", far])
     (ev,) = StartupOrgan(guard, {}).poll(NOW)
     assert ev.subject == subject(path) and ev.attrs["why"] == "unfollowed:guarded"
+    plist(path, Program=f"{home}/Documents/sh", ProgramArguments=["sh", far])        # taken at its word: it gives none
+    (ev,) = StartupOrgan(guard, {}).poll(NOW)
+    assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (False, "unfollowed:bad_path", False)
 
 
-@pytest.mark.parametrize("claimed", ["{home}/Documents/job.sh", "{home}/Library/Application Support/x/job.sh",
-                                     "/Volumes/Stick/job.sh", "/.nofollow{home}/s/job.sh"])
-def test_a_path_that_is_guarded_as_written_is_taken_at_its_word(guard, home, agents, claimed):
-    """The cell may not look there. The last one is the kernel's own spelling, which follows no link: it joins as well."""
+@pytest.mark.parametrize("claimed", ["{home}/Documents/job.sh", "{home}/Documents/job",
+                                     "{home}/Library/Application Support/x/job.sh", "/Volumes/Stick/job.sh",
+                                     "/.nofollow{home}/s/job.sh", "/.resolve/2{home}/s/job.sh", "/.vol/1/2"])
+def test_a_path_that_is_guarded_as_written_joins_and_is_not_followed(guard, home, agents, claimed):
+    """The cell may not look there. It takes the path at its word, as before, and says that it did not follow it."""
     claimed = claimed.format(home=home)
     shell, hint = str(guard.resolve(Path("/bin/sh"))), safety.canonical_hint(claimed)
-    organ = StartupOrgan(guard, {})
-    for values, names in (({"Program": claimed}, (hint, None)),
-                          ({"ProgramArguments": ["/bin/sh", claimed]}, (shell, hint))):
-        plist(agents / "a.plist", **values)
+    script, place = hint if claimed.endswith(".sh") else None, guard.location_class(shell)
+    organ, path = StartupOrgan(guard, {}), agents / "a.plist"
+    for values, names, location, refused in (({"Program": claimed}, (hint, None), "unknown", ("guarded", "")),
+                                             ({"ProgramArguments": ["/bin/sh", claimed]}, (shell, script), place,
+                                              ("", "guarded"))):
+        plist(path, **values)
         (ev,) = organ.poll(NOW)
-        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["inline"]) == (True, None, False)
-        assert (ev.attrs["program"], ev.attrs["script"]) == names
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, False)
+        assert (ev.attrs["program"], ev.attrs["script"], ev.attrs["program_location"]) == (*names, location)
+        assert ev.attrs["inline"] is (names == (shell, None))
+        assert organ.snapshot() == {str(path): fp(path.read_bytes(), *names, location, *refused)}
 
 
 def test_a_name_that_does_not_exist_yet_is_as_before(guard, home, agents):
@@ -1312,32 +1322,43 @@ def test_a_name_that_does_not_exist_yet_is_as_before(guard, home, agents):
     linked(s / "l", "none")
     for claimed, program in ((f"{s}/none", str(guard.resolve(s / "none"))), (f"{s}/l", str(guard.resolve(s / "none"))),
                              (f"{s}/none/../job.sh", safety.canonical_hint(f"{s}/job.sh"))):
-        plist(agents / "a.plist", Program=claimed)
-        (ev,) = StartupOrgan(guard, {}).poll(NOW)
-        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["program"]) == (True, None, program)
+        path = plist(agents / "a.plist", Program=claimed)
+        organ = StartupOrgan(guard, {})
+        (ev,) = organ.poll(NOW)
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, True)
+        assert ev.attrs["program"] == program
+        assert organ.snapshot() == {str(path): fp(path.read_bytes(), program, None, "unknown")}      # the value it had
         plist(agents / "a.plist", ProgramArguments=["/bin/sh", claimed])
         (ev,) = StartupOrgan(guard, {}).poll(NOW)
-        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["inline"]) == (True, None, True)
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, True)
+        assert ev.attrs["inline"] is True
 
 
-def test_whatever_comes_to_stand_at_the_programs_path_is_told(guard, home, agents):
-    """No byte of the item changes, and its fingerprint does not say whether the path was followed. While the organ runs
-    the newest event says how the item stands all the same, whatever the look before had found."""
+@pytest.mark.parametrize("starts", [lambda path: {"Program": path},
+                                    lambda path: {"ProgramArguments": ["/bin/sh", path]},
+                                    lambda path: {"Program": "/.vol/1/sh", "ProgramArguments": ["sh", path]}],
+                         ids=["the program", "the script", "the script of a program that is guarded as written"])
+@pytest.mark.parametrize("down", [False, True], ids=["between two looks", "while the organ was down"])
+def test_whatever_comes_to_stand_at_the_path_is_one_change(guard, home, agents, starts, down):
+    """No byte of the item changes. The newest event says how the item stands, whatever the look before had found."""
     s = script_file(home / "s").parent
     script_file(home / "Documents")
-    plist(agents / "a.plist", Program=f"{s}/start")
-    targets = [None, "job.sh", FAR + "job.sh", home / "Documents" / "job.sh", "start"]       # the last leads to itself
+    plist(agents / "a.plist", **starts(f"{s}/start.sh"))
+    targets = [None, "job.sh", FAR + "job.sh", home / "Documents" / "job.sh", "start.sh"]    # the last leads to itself
 
     def look(organ, target):
-        (s / "start").unlink(missing_ok=True)
+        (s / "start.sh").unlink(missing_ok=True)
         if target is not None:
-            (s / "start").symlink_to(target)
-        return [{**ev.attrs, "change": None} for ev in organ.poll(NOW)]
+            (s / "start.sh").symlink_to(target)
+        return [(ev.attrs["change"], {**ev.attrs, "change": None}) for ev in organ.poll(NOW)]
     for before in targets:
         for after in targets:
             organ = StartupOrgan(guard, {})
-            first, second, as_new = look(organ, before), look(organ, after), look(StartupOrgan(guard, {}), after)
-            assert second == ([] if before == after else as_new) and first != [] != as_new, (before, after)
+            (_, first), = look(organ, before)
+            told = look(StartupOrgan(guard, organ.snapshot()) if down else organ, after)
+            (_, as_new), = look(StartupOrgan(guard, {}), after)
+            assert told == ([] if before == after else [("changed", as_new)]), (before, after)
+            assert (first == as_new) is (before == after), (before, after)
 
 
 # --- fix round 2: the subset checked against the loader's own reader, contained in a child process ------------------
