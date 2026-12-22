@@ -437,43 +437,62 @@ only, and works on a machine that has no enrolled gate. Its design is
 
 | what | how often | what it writes down |
 |---|---|---|
-| programs | every 2 seconds | each start and end, who signed the code, its path, what started it; for your own programs also the app behind them and the script that an interpreter runs |
-| connections | every 15 seconds | which of your programs or scripts reached which address and port |
+| programs | every 2 seconds | each start and end, who signed the code, its path, what started it; for your own programs also the app behind them and, for an interpreter such as Python or a shell, the script it runs |
+| connections | every 15 seconds | which of your programs or scripts reached which address and port, and who connected to them |
 | startup items | every minute | each item in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`, and what it starts |
 | the gate's own files | every 5 minutes | a change of its configuration, keys, certificates or installed code |
 | sign-ins | every 10 minutes | who signed in, on which terminal, from where |
 | itself | all the time | when nobody watched, changes of the clock, its own cost |
 
-All of it stays in one file that only you can read, `sense/sense.db` in the
-gate's home (`~/.tesseract-gate/`). To stay under 2% of one core the cell looks
-less often when it has to, down to a quarter as often, and `gate sense status`
-says so.
+To stay under 2% of one core the cell looks less often when it has to, down to a
+quarter as often, and `gate sense status` says so.
+
+### The record
+
+All of it stays on this Mac, in `sense/` in the gate's home
+(`~/.tesseract-gate/`), where only you can read it: in `sense.db` and, for the
+newest rows, in `sense.db-wal` beside it.
+
+- **Events go, what was seen stays.** Events and verdicts are deleted after
+  about 30 days. But every program, every script, every address that one of them
+  reached, every startup item and every sign-in source that the cell has ever
+  seen stays in the record, with the time it was first and last seen: that is
+  how the cell knows what is new. To forget all of it, run
+  `gate sense uninstall` and delete the folder `~/.tesseract-gate/sense/`.
+- **A broken record** is moved aside, kept as `sense.db.broken-…` for 30 days,
+  and a new one is begun. `status` and the reports speak of a reset then: from
+  that moment everything is new again.
+- **A cell that cannot use its record at all** ends. macOS starts it again every
+  30 seconds, and each time it adds a line to `agent.err` in the same folder.
 
 ### What it never does
 
-- **It acts on nothing.** It stops no program, sends no signal, and changes no
-  file outside its own folder. The one exception is its own startup item, which
-  `install` writes and `uninstall` removes. The only programs it starts are the
-  system's own `lsof` and `last`, and `launchctl` for those two commands.
+- **It acts on nothing.** It stops no program and changes no file outside its
+  own folder. The one exception is its own startup item, which `install` writes
+  and `uninstall` removes. The only programs it starts are the system's own
+  `lsof` and `last`, and `launchctl` for those two commands. When one of these
+  does not answer in time the cell ends it; to anything else it sends no signal.
 - **It sends nothing.** It opens no connection, raises no alert, and writes
   nothing into the gate's log or its reports.
 - **It asks for nothing**: no password, no Full Disk Access.
-- **It does not look where macOS would ask you first**: into Desktop,
-  Documents, Downloads, Pictures, Movies, Music and the Trash, most of
-  `~/Library`, other people's homes, and mounted volumes. It does not even ask
-  for a file's size there.
+- **It does not look where macOS would ask you first**, into the *guarded
+  folders*: Desktop, Documents, Downloads, Pictures, Movies, Music and the
+  Trash, everything in `~/Library` but `LaunchAgents`, other people's homes, and
+  mounted volumes. It does not even ask for a file's size there.
 - **It keeps no arguments and no contents.** What a program was started with can
   hold a password, so it is read, used to find the script, and forgotten. Of a
-  script it keeps the path and, where it may read it, a hash.
+  script it keeps the path and, where it may read it, a hash: a fingerprint of
+  its content.
 
 ### How a program is known
 
-By what the kernel says about the code that is running, never by its name or its
-place, which anyone can choose. A part of macOS and a developer's signed app are
-known by their signer, and stay the same over an update. Code that no developer
-signed, such as your own builds and most of Homebrew, is known by its hash: each
-new build is new code. Code without a valid signature, or about which the kernel
-gives no answer, is one unknown start each time.
+By what the kernel, the core of macOS, says about the code that is running,
+never by its name or its place, which anyone can choose. A part of macOS and a
+developer's signed app are known by their signer, and stay the same over an
+update. Code that no developer signed, such as your own builds and most of
+Homebrew, is known by its hash: each new build is new code. Code without a valid
+signature, or about which the kernel gives no answer, is one unknown start each
+time.
 
 ### "Would alert" and "would act"
 
@@ -488,11 +507,11 @@ counted.
 |---|---|
 | `new_identity` | a signed program that never ran here before |
 | `new_code` | code or a script, known by its hash or its path, that never ran here before |
-| `user_writable_start` | such code ran from a place that you can write to (Downloads, a temporary folder, your home, a mounted volume) or that the cell cannot tell |
+| `user_writable_start` | such code ran from Downloads, a temporary folder, elsewhere in your home, a mounted volume, or a place that the cell cannot tell; `/Applications`, `~/Applications` and Homebrew's folders do not count, though you can write there too |
 | `new_destination` | it connected to an address that it never used before |
 | `startup_new`, `startup_changed` | a startup item appeared or changed |
 | `startup_unreadable` | and the cell cannot tell for certain what that item starts |
-| `started_by_startup` | launchd started this code, and a startup item names it |
+| `started_by_startup` | launchd, the part of macOS that starts such items, started this code, and an item names it |
 | `new_signin_source` | someone signed in from a place never seen before |
 | `gate_file_changed` | one of the gate's own files changed |
 
@@ -553,11 +572,11 @@ This stage is evidence, not a guard. Stated plainly:
 **The cell itself**
 
 - A program that runs as you can stop the cell, change or move its record, or
-  start it again. A report shows the time nobody watched. It cannot show that a
-  record was rewritten.
-- If the installer made hard links of the gate's files instead of copies, they
-  show as unreadable, and a change inside them is not seen. A planted compiled
-  file in `__pycache__` is never seen.
+  start it again. A report shows when nobody watched for more than two minutes.
+  It cannot show that a record was rewritten.
+- If the installer made hard links (second names for one file) of the gate's
+  files instead of copies, they show as unreadable, and a change inside them is
+  not seen. A planted compiled file in `__pycache__` is never seen.
 - An installed cell that finds `gate sense run` open in a window ends, and is
   not started again before the next login.
 
@@ -567,30 +586,42 @@ This stage is evidence, not a guard. Stated plainly:
   miss one that is just starting.
 - What other users' programs, root's included, were started with: so not the
   scripts they run.
-- A script that an interpreter reads from standard input or a pipe, and one
-  whose interpreter hides it: a Perl program can change its own name.
+- A script that comes to its interpreter from another program and not from a
+  file, as in `curl … | sh`.
+- What a program was started with is its own word. One that changes it before
+  the cell first looks can hide its script, or name another one, which then gets
+  its connections.
 - The cell knows the usual interpreters (the shells, Python, Node, Perl, Ruby
   and some more) by their signature, and others of the same kind by their name.
   A renamed one, or one of another kind, hides its scripts.
-- A script is known by its path alone, so that a change inside it is not seen,
-  when it lies in a guarded or a system folder, is a whole folder or an archive,
-  has no usual ending, has a second name, or is larger than 1 MiB.
+- A change inside a script is seen only where the cell may read it: in your home
+  outside the guarded folders, in `/tmp` and your own temporary folder, in
+  `/Users/Shared` and in Homebrew's folders; and only when it has a usual ending
+  (`.py`, `.sh`, …), is one file with one name, and is not larger than 1 MiB.
+  Any other script is known by its path alone.
 
 **Startup items**
 
 - Only those three folders are watched: not login items, not the agents that an
   app registers from inside its own bundle, not cron, not shell profiles.
-- Sometimes the cell cannot tell for certain what an item starts: its file is
-  written in an unusual way (a comment around elements, Windows line ends) or
-  cannot be read; it runs a command from inside its own file (`sh -c …`,
-  `python3 -m …`); or its program lies in a guarded folder (Desktop, Documents,
-  Downloads, Pictures, Movies, Music, the Trash) or behind a link into one,
-  where the cell never looks. Such an item alerts when it is new or changed. It
-  is joined with what it starts only when it names a path in a guarded folder
+- Sometimes the cell cannot tell for certain what an item starts:
+  - its file is written in a way that the cell does not read: a setting switched
+    off inside a comment, a comment inside a value, a comment with `&` or `--`
+    in it, Windows line ends, and other unusual forms (plain comments between
+    the settings are fine). Or the file cannot be read at all;
+  - it runs a command from inside its own file (`sh -c …`, `python3 -m …`), or
+    names a script without its full path;
+  - its program or script lies in a guarded folder, or behind a link into one.
+    `~/Library` matters most here: many apps keep their updaters in it.
+
+  Such an item alerts when it is new or changed. When it is both within 25
+  hours, as with an installer that writes its file twice, it would act. It is
+  joined with what it starts only when it names a path in a guarded folder
   outright.
 - An item that starts its program through a launcher such as `/usr/bin/env` is
-  joined with the launcher alone, and one that names a program without its full
-  path with nothing. Neither alerts for that.
+  joined with the launcher alone. One that names its program without the full
+  path is joined with nothing, unless that is an interpreter and its script has
+  the full path. Neither alerts for that.
 - An item whose file cannot be read at all, because it is a link to another
   place, larger than 1 MiB or not yours to read, is seen when it comes and goes,
   not when its content is exchanged.
@@ -599,15 +630,17 @@ This stage is evidence, not a guard. Stated plainly:
 
 **Connections**
 
-- One that is shorter than the 15 seconds between two looks, and UDP that is
-  sent without connecting first.
+- One that is shorter than the 15 seconds between two looks, and UDP that a
+  program sends without fixing the other end first.
 - Those of other users' programs, root's included, and what the system's own
-  network services carry without an ordinary socket.
-- Which side began is read from the list of open sockets. A program can arrange
-  them so that its connection looks like a visitor's, which counts as nothing
-  new.
-- A program that opens more than 50 new connections between two looks delays the
-  moment one of them is named. The report says how many were left out.
+  network services carry in ways that its list of connections does not show.
+- Which side began is worked out from that list. A program can arrange its
+  connection so that it looks like a visitor's, which counts as nothing new.
+- Of one program at most 50 new connections are named at a look. The others are
+  counted, the report says how many, and those that last are named later. One
+  that looks like a visitor's and is opened anew before every look may never be
+  named. And when a program opens so many that the list takes more than five
+  seconds, no connection of that look is named; the report shows a failure then.
 - A connection belongs to whoever holds it: what a script fetches with `curl` is
   `curl`'s. A script has its own connections only when the cell knows which
   script it is; all others share those of their interpreter.
@@ -619,16 +652,19 @@ This stage is evidence, not a guard. Stated plainly:
   sharing, are not in it.
 - The first look finds everything the system still remembers, so the report of
   the first day shows older sign-ins too, each with its own time.
+- A sign-in whose place cannot be read as text is shown as from
+  `(unreadable 1a2b3c4d)`. The eight signs stand for that one place.
 
 **Time**
 
-- A day is a UTC day. Events are kept for 30 days, and longer after the clock
-  was set ahead, which `status` then says. The report of an older day says that
-  its events are deleted.
+- A day is a UTC day. The report of a day whose events are deleted says so.
+  After the clock was set ahead they are kept longer, and `status` says so.
 - The cell trusts the Mac's clock. While it runs, it notices a clock that is set
   back, or ahead by more than a day; ahead by less looks like time that nobody
   watched. A clock that is already wrong when the cell starts is believed: after
   ten minutes the cell may delete events that are younger than 30 days.
+- After the clock was set back, `gate sense eval --days N` can say something a
+  little different from what the cell said at the time.
 
 **Paths**
 
@@ -718,8 +754,8 @@ The tests build a real wheel (hatchling is a test dependency), use fake `gh`,
 hook. `tests/test_e2e_fleet.py` runs the whole fleet through the command line:
 two machines, one root and one feed. `tests/test_sense_rules_hold.py` checks the
 watching cell's rules over its source and in a whole cell among stand-ins. It
-also runs `tests/planted_defects.py`, which breaks each rule once in a copy of
-the code and wants a test to fail; when the code moves on, that list has to
-follow. CI
+also runs `tests/planted_defects.py`, which breaks one rule after another in a
+copy of the code, some seventy in all, and wants a test to fail each time; when
+the code moves on, that list has to follow. CI
 (`.github/workflows/gate.yml`) runs the suite on Ubuntu with Python 3.11 and
 3.14 and on macOS with 3.14, whenever `gate/` changes.
