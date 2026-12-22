@@ -38,7 +38,7 @@ from .store import Store, StoreBroken
 HOUR, DAY = 3600, 86_400
 UNREADABLE = "unreadable:"
 FIRST_EVENT = "the record's first event"
-_ALL = (-2 ** 62, 2 ** 62)
+_EVER = 2 ** 62                                                # later than any stamp
 _DAY_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -309,7 +309,7 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
             else:
                 behind = None
         now, begun = [], event.ts
-    return (past if begun is None else _without(past, begun, _ALL[1])) + now
+    return (past if begun is None else _without(past, begun, _EVER)) + now
 
 
 def _without(gaps: Iterable[tuple[int | None, int]], begun: int, ended: int) -> list[tuple[int | None, int]]:
@@ -356,20 +356,14 @@ def status(folder: Path, now: int) -> str:
 
 
 def _status(st: Store, now: int) -> list[str]:
-    observer = _observer(st, now)
-    count, own = 0, []
+    """The record can hold millions of events: they are counted, and few are read."""
+    observer, midnight = _observer(st, now), now // DAY * DAY
+    (events, verdicts), own = st.count(), _events(st, None, None, _OWN)
     newest: dict[str, Event] = {}                          # organ -> its newest event of the last hour, as stored
-    with contextlib.closing(st.events()) as events:        # one full pass
-        for event in events:
-            count += 1
-            if event.kind in _OWN:
-                own.append(event)
-            organ = event.subject.partition(":")[2] if event.kind == "organ_failure" else _ORGAN_OF.get(event.kind)
-            if organ is not None and now - HOUR <= event.ts <= now:
-                newest[organ] = event
+    for event in _events(st, now - HOUR, now + 1, (*_ORGAN_OF, "organ_failure")):
+        newest[_ORGAN_OF.get(event.kind) or event.subject.partition(":")[2]] = event
     failing = sorted((event for event in newest.values() if event.kind == "organ_failure"), key=lambda e: e.ts)
-    verdicts = [verdict for verdict, _ in _stored_verdicts(st, *_ALL)]
-    today = _strongest(v for v in verdicts if v.ts // DAY == now // DAY)
+    today = _strongest(verdict for verdict, _ in _stored_verdicts(st, midnight, midnight + DAY))
     unreadable = [f"  {what} {page.quoted(name)}: {page.word(value[len(UNREADABLE):].partition(':')[0])}"  # no digest
                   for organ, what in (("startup", "startup item"), ("self", "gate file"))
                   for name, value in sorted(st.snapshot_get(organ).items()) if value.startswith(UNREADABLE)]
@@ -379,7 +373,7 @@ def _status(st: Store, now: int) -> list[str]:
         lines += [f"  {page.clock(event.ts)} UTC  {_failure(event)}" for event in failing]
     lines += _rules_and_reset(st)
     lines += _left_out_of_the_prune(st, own)
-    lines += _record(st, now, count, len(verdicts))
+    lines += _record(st, now, events, verdicts)
     lines += _processes(st)
     lines.append(_latest_gap(_unwatched(own)))
     lines += _steps_back([event for event in own if event.kind == "clock_back"])

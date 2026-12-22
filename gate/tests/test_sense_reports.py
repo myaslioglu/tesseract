@@ -18,8 +18,8 @@ import unicodedata
 from pathlib import Path
 
 import pytest
-from sense_helpers import (D0, DAY, RULES, TOOL, World, build, code, connection, day_text, exec_start, failure,
-                           gate_file, last_when, pace, rules_text, signin, startup_item, stored_verdicts, unfolded)
+from sense_helpers import (D0, DAY, RULES, TOOL, World, build, code, connection, day_text, events_held, exec_start,
+                           failure, gate_file, last_when, pace, rules_text, signin, startup_item, stored_verdicts, unfolded)
 
 from tesseract_gate.cli import main
 from tesseract_gate.sense import BASELINE_DAYS, RETAIN_DAYS, evaluate, evidence, observer, reports, rules, store
@@ -360,7 +360,7 @@ def test_a_row_that_is_only_looked_at_is_not_counted_as_missing(folder):
     world.close()
     now, said = at(12, 9, 5), "rows of the record that could not be read: 1 (they are missing here)"
     assert [said in head(report(folder, day, now)) for day in (10, 11, 12)] == [False, True, False]
-    assert said in unfolded(reports.status(folder, now))
+    assert "could not be read" not in reports.status(folder, now)      # it reads no row of that day
     assert said in unfolded(reports.evaluation(folder, RULES, None, now)[0])
 
 
@@ -730,7 +730,8 @@ def test_rows_that_cannot_be_read_are_counted_in_every_command(folder):
     conn.commit()
     conn.close()
     said = "rows of the record that could not be read: {} (they are missing here)"
-    assert said.format(2) in unfolded(reports.status(folder, at(6)))
+    assert "could not be read" not in reports.status(folder, at(6))    # of the last hour none is, and it reads no other
+    assert said.format(1) in unfolded(reports.status(folder, at(4, 2, 59)))
     assert said.format(1) in head(report(folder, 4)) and "could not be read" not in report(folder, 5)
     assert said.format(2) in unfolded(reports.evaluation(folder, RULES, None)[0])             # each is counted once
     assert unfolded(reports.evaluation(folder, RULES, at(5, 2))[0])[1:] == [
@@ -778,6 +779,30 @@ def test_status_shows_tick_count_gaps_reset_and_stretch(folder, monkeypatch):
     with opened(folder) as st:
         st.meta_set("rules_error", "")
     assert not any(line.startswith("rules") for line in unfolded(reports.status(folder, now)))
+
+
+def test_status_counts_every_row_and_reads_few(folder, monkeypatch):
+    """A record of a month can hold millions of events. The owner asks whether the cell runs: only what the observer
+    says of itself and the events of the last hour are read; all others are counted, also one that cannot be read."""
+    with opened(folder) as st:
+        with st.transaction():
+            for n in range(3000):
+                st.add_event(exec_start(at(1) + 100 * n, SHELL))
+            for n in range(5):
+                st.add_event(Event(at(2, n), "gap", "observer", {"from": at(2, n) - 600, "to": at(2, n)}))
+            st.add_event(failure(at(1) + 100 * 2999, "startup"))
+            for n in range(40):
+                st.add_verdict(at(1, n), TOOL, 80, "would_alert", ["new_code"], RULES.id)
+        st._conn.execute("UPDATE events SET attrs = '{' WHERE id = 7")
+        now = at(1) + 100 * 2999
+        read = 36 + 1 + 1                                              # an hour of starts, the first and the last second
+    held = events_held(monkeypatch)
+    lines = unfolded(reports.status(folder, now))
+    assert held.ever == 5 + read
+    assert any(line.startswith("record: 3006 events and 40 verdicts kept, ") for line in lines)
+    assert "organs whose newest event of the last hour is a failure: 1" in lines
+    assert any(line.startswith("gaps: 5 in the record") for line in lines)
+    assert not any("could not be read" in line for line in lines)
 
 
 def test_status_says_running_for_two_minutes_after_the_last_tick(folder):

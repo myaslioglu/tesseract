@@ -702,6 +702,10 @@ class Store:
                 self.bad_rows += 1
         return entities
 
+    def count(self) -> tuple[int, int]:
+        """How many events and how many verdicts are stored, with those that cannot be read: none of them is."""
+        return tuple(self._query("SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM verdicts)")[0])
+
     def first_ts(self) -> int | None:
         """The lowest ts of any stored event, or None for an empty record: where a replay of the whole record starts
         (the first stored event is not always the earliest one after the clock ran ahead)."""

@@ -1723,6 +1723,18 @@ def test_warmup_skips_an_entity_key_that_is_not_utf8(folder):
     record.close()
 
 
+def test_a_count_of_rows_reads_none(folder):
+    record = Store.open(folder)
+    assert record.count() == (0, 0)
+    record.record(event(30), [("program:a", "program")], [(30, "program:a", 80, "would_alert", ("new_code",), "r")])
+    record.add_event(event(40))
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (50, 'exec_start', 'program:bad', 'not json')")
+    conn.close()
+    assert record.count() == (3, 1) and record.bad_rows == 0
+    record.close()
+
+
 def test_first_ts_is_the_lowest_stamp_of_any_event(folder):
     record = Store.open(folder)
     assert record.first_ts() is None
