@@ -223,7 +223,7 @@ canvas { display: block; width: 100%; touch-action: manipulation; }
 .row small { color: var(--soft); font-size: 13px; }
 .row canvas { height: 14px; }
 ol { list-style: none; margin: 0 0 12px; padding: 4px 0 8px; }
-li { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 2px 0; font-size: 15px; }
+li { display: grid; grid-template-columns: 108px 1fr; gap: 8px; padding: 2px 0; font-size: 15px; }
 li span { color: var(--soft); font-variant-numeric: tabular-nums; }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .controls button, #more { font: inherit; font-size: 14px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
@@ -250,7 +250,7 @@ const DATA = /*DATA*/, WORDS = /*WORDS*/, CHOICES = /*CHOICES*/, GROUPS = /*GROU
 const KEYS = ["food", "watch", "growth", "rest"], $ = id => document.getElementById(id);
 const recall = () => { try { return localStorage.getItem("diary-lang"); } catch { return null; } };
 const keep = value => { try { localStorage.setItem("diary-lang", value); } catch { /* a page shown inside another keeps nothing */ } };
-let lang = recall() || DATA.lang || (navigator.language || "tr").slice(0, 2), order = "born", shown = 40, picked = null;
+let lang = recall() || DATA.lang || (navigator.language || "tr").slice(0, 2), order = "born", shown = 40, picked = null, strips = [], wide = innerWidth;
 if (!WORDS[lang]) lang = "tr";
 const fill = (text, ...args) => { let i = 0; return text.replace(/%[ds]/g, () => args[i++]); };
 const css = name => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
@@ -313,12 +313,12 @@ function lifeline(el, b) {
 function list() {
   const W = WORDS[lang], bs = [...DATA.beings];
   if (order === "long") bs.sort((a, b) => b.d - a.d); if (order === "kids") bs.sort((a, b) => b.k - a.k);
-  const box = $("list"); box.textContent = "";
+  const box = $("list"); box.textContent = ""; strips = [];
   bs.slice(0, shown).forEach(b => {
     const row = document.createElement("button"); row.className = "row"; row.setAttribute("aria-expanded", "false");
     const who = document.createElement("div"), name = document.createElement("b"), small = document.createElement("small"), strip = document.createElement("canvas");
     name.textContent = b.n; small.textContent = [fill(W.gen, b.g), fill(W.days_lived, b.d), b.k ? fill(W.children, b.k) : ""].filter(Boolean).join(" · ");
-    who.append(name, small); row.append(who, strip); box.append(row); lifeline(strip, b);
+    who.append(name, small); row.append(who, strip); box.append(row); strips.push([strip, b]); lifeline(strip, b);
     row.addEventListener("click", () => {
       const open = row.getAttribute("aria-expanded") === "true"; row.setAttribute("aria-expanded", String(!open));
       if (open) { row.nextSibling.remove(); return; }
@@ -347,7 +347,10 @@ function all() {
   el.addEventListener("click", at); el.addEventListener("pointermove", e => { if (e.pointerType === "mouse") at(e); }); });
 document.querySelectorAll("[data-lang]").forEach(b => b.onclick = () => { lang = b.dataset.lang; keep(lang); all(); });
 $("more").onclick = () => { shown += 40; list(); };
-addEventListener("resize", () => { charts(); list(); });
+addEventListener("resize", () => {      // a phone's address bar comes and goes while one reads: that must not close a life
+  if (innerWidth === wide) return;
+  wide = innerWidth; charts(); strips.forEach(([strip, b]) => lifeline(strip, b));
+});
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", all);
 all();
 </script>
