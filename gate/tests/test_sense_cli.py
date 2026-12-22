@@ -5,15 +5,18 @@ Everything under tmp_path; the observer is never run for real (off macOS it refu
 
 from __future__ import annotations
 
+import contextlib
 import io
 import sys
+import time
 
 import pytest
-from sense_helpers import D0, DAY, build, code, day_text, exec_start, gate_file, rules_text, signin
+from sense_helpers import D0, DAY, build, code, day_text, exec_start, gate_file, rules_text, signin, unfolded
 
 from tesseract_gate import cli
 from tesseract_gate.cli import main
 from tesseract_gate.sense import observer, reports, rules
+from tesseract_gate.sense.store import Store
 
 NOW = D0 + 6 * DAY + 3600
 
@@ -52,14 +55,17 @@ def strict(tmp_path):
 
 
 def said(capsys):
-    """What the command itself said on stderr, below the core's line about its mode."""
-    return [line for line in capsys.readouterr().err.splitlines() if not line.startswith("tesseract-gate: dev mode")]
+    """What the command itself said on stderr, below the core's line about its mode: no line wider than a window. A row
+    that goes on stands two columns further in."""
+    rows = [row for row in capsys.readouterr().err.splitlines() if not row.startswith("tesseract-gate: dev mode")]
+    assert max(map(len, rows), default=0) <= 80
+    return "\n".join(rows).replace("\n  ", " ").splitlines()
 
 
 def test_cli_eval_exit_codes(home, usual, strict, tmp_path, capsys):
     eval_record(home / "sense")
     assert main(["sense", "eval", "--rules", usual]) == 0
-    lines = capsys.readouterr().out.splitlines()
+    lines = unfolded(capsys.readouterr().out)
     assert lines[0] == "the bar is met: 1 day judged, 1 with verdicts"
     assert f"{day_text(D0)}: 5 would alert, 0 of them would act (baseline)" in lines
     assert '  01:00  would alert  sign-in of "bob" from "203.0.113.4", score 70: new_signin_source' in lines
@@ -71,9 +77,8 @@ def test_cli_eval_exit_codes(home, usual, strict, tmp_path, capsys):
     (tmp_path / "facts.json").write_text(rules_text().replace("new_code", "old_code"))
     for name in ("bad.json", "facts.json", "missing.json"):
         assert main(["sense", "eval", "--rules", str(tmp_path / name)]) == 2
-        lines = said(capsys)
-        assert lines[0].startswith("gate: the rules file cannot be used: ")
-        assert all(line.startswith("  ") for line in lines[1:]) and max(map(len, lines)) <= 100
+        line, = said(capsys)
+        assert line.startswith("gate: the rules file cannot be used: ")
     assert main(["sense", "eval"]) == 2                              # --rules is required
 
 
@@ -90,6 +95,20 @@ def test_cli_eval_days_are_days(home, usual, capsys):
         assert main(["sense", "eval", "--rules", usual, "--days", days]) == 2
         assert said(capsys) == ["gate: --days counts whole days, from 1 to 1000000"]
     assert main(["sense", "eval", "--rules", usual, "--days", "two"]) == 2
+
+
+def test_cli_eval_knows_what_time_it_is(home, usual, capsys):
+    """A cutoff that lies ahead is from a prune under a clock that ran ahead: only the time now tells it from
+    another."""
+    eval_record(home / "sense")
+    with contextlib.closing(Store.open(home / "sense")) as st:
+        st._conn.execute("DELETE FROM events")
+        st.meta_set("pruned_before", str(NOW + 370 * DAY))
+        st.add_event(signin(NOW - 60))
+    assert main(["sense", "eval", "--rules", usual]) == 1
+    lines = unfolded(capsys.readouterr().out)
+    assert lines[1].startswith("nothing can be judged yet: a replay can start at ")
+    assert lines[2].startswith("the record was pruned while the clock was set ahead; it is whole from ")
 
 
 def test_cli_eval_reads_the_file_with_load_path(home, usual, monkeypatch):
@@ -131,6 +150,20 @@ def test_cli_report_day(home, capsys):
     for day in ("yesterday", "", "2026-02-30"):
         assert main(["sense", "report", "--day", day]) == 2
         assert said(capsys) == ["gate: a day is written YYYY-MM-DD"]
+
+
+def test_cli_report_of_today_is_of_the_utc_day(home, monkeypatch, capsys):
+    """NOW is one in the morning, UTC: three hours further west it is still yesterday."""
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "Etc/GMT+3")
+            time.tzset()
+            assert time.localtime(NOW).tm_mday == time.gmtime(NOW).tm_mday - 1
+            build(home / "sense", [(NOW - 60, [signin(NOW - 60)])])
+            assert main(["sense", "report"]) == 0
+            assert capsys.readouterr().out.startswith(f"gate sense report for {day_text(NOW)} (UTC): 1 would alert,")
+    finally:
+        time.tzset()
 
 
 def test_cli_report_all_lists_every_item(home, capsys):

@@ -714,6 +714,12 @@ def cmd_sense_run(args, home: Home) -> int:
     return observer.run(home, once=args.once, agent=args.agent)
 
 
+def _sense_error(text: object) -> str:
+    """A line for `gate: ...` on stderr, folded where a terminal window of 80 columns would cut it."""
+    import textwrap
+    return textwrap.fill(f"gate: {text}", 80, subsequent_indent="  ").removeprefix("gate: ")
+
+
 def _sense_page(make) -> int:
     """Print a page of the reports. `make(reports)` gives its text and the exit code; a record that cannot be read
     gives one line and 23. A letter that the terminal cannot show is printed as an escape."""
@@ -724,7 +730,7 @@ def _sense_page(make) -> int:
     try:
         text, exit_code = make(reports)
     except reports.Unreadable as exc:
-        prompts.say(f"gate: {exc}")
+        prompts.say(f"gate: {_sense_error(exc)}")
         return EXIT_UNHEALTHY
     encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
     with contextlib.suppress(BrokenPipeError):           # the reader has seen enough, as `| head` does
@@ -748,20 +754,18 @@ def cmd_sense_report(args, home: Home) -> int:
 
 
 def cmd_sense_eval(args, home: Home) -> int:
-    import textwrap
-
     from .sense import rules
     if args.days is not None and not 1 <= args.days <= 1_000_000:
         raise UsageError("--days counts whole days, from 1 to 1000000")
     try:
         rule_set = rules.load_path(Path(args.rules))
     except ValueError as exc:
-        raise UsageError(textwrap.fill(f"the rules file cannot be used: {prompts.visible(exc)}", 90,
-                                       subsequent_indent="  ")) from None
-    since = clock.now() - args.days * 86_400 if args.days is not None else None
+        raise UsageError(_sense_error(f"the rules file cannot be used: {prompts.visible(exc)}")) from None
+    now = clock.now()
+    since = now - args.days * 86_400 if args.days is not None else None
 
     def page(reports) -> tuple[str, int]:
-        text, met = reports.evaluation(reports.folder_of(home), rule_set, since)
+        text, met = reports.evaluation(reports.folder_of(home), rule_set, since, now)
         return text, EXIT_OK if met else 1
 
     return _sense_page(page)

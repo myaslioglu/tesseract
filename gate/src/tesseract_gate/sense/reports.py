@@ -35,27 +35,37 @@ from .model import Event
 from .observer import GAP
 from .organs import kernel
 from .rules import Rules
+from .safety import MAX_PATH
 from .store import Store, StoreBroken
 
 HOUR, DAY = 3600, 86_400
-WIDTH = 100                     # columns of a line
-TEXT = 80                       # columns of a text from outside, before it is cut
+WIDTH = 80                      # columns of a line: a terminal window as it opens
+TEXT = WIDTH - 13               # columns of a text from outside, before it is cut: what stands beside it at most is an
+                                # indentation of 8, its quotes, and `(`, `)` and `,`
 LIST_AT_MOST = 20               # items a list of `report` shows before it says how many more there are
 UNREADABLE = "unreadable:"
+FIRST_EVENT = "the record's first event"
 _ALL = (-2 ** 62, 2 ** 62)
 _DAY_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 _WORD = re.compile(r"[a-z][a-z_-]{0,31}")
 _DIGEST = re.compile(r"[0-9a-f]{16,}")
-# What a fold keeps whole: a word, a quoted text with its spaces, and the page's own words in parentheses.
-_TOKEN = re.compile(r'(\s*)((?:"[^"]*"|\([^()"]{1,40}\)|[^\s"])+)')
+# What a fold keeps whole: a word, a quoted text with its spaces, a time, and the page's own words in parentheses.
+_TOKEN = re.compile(r'(\s*)((?:"[^"]*"|\([^()"]{1,40}\)|[0-9-]{10} [0-9:]{5} UTC|[^\s"])+)')
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _SIGNED_IN = re.compile(rf"(?:{'|'.join(_WEEKDAYS)}) ({'|'.join(_MONTHS)}) ([ 0-9][0-9]) ([0-9][0-9]):([0-9][0-9])",
                         re.ASCII)
+_Paths = dict[str, list[tuple[int, str]]]                     # subject -> where it was, from when on
 _FILES = ("program:", "script:sha256:")                       # subjects that stand for a file and do not name it
 _NAMELESS = ("program:code:", EXEC_PREFIX, "script:sha256:")  # and those whose words tell nobody which one it is
 _ORGAN_OF = {"exec_start": "executions", "exec_end": "executions", "connection": "connections",
              "startup_item": "startup", "gate_file": "self", "signin": "signins"}
+_CLOCK = ("clock_back", "clock_set")
+_OWN = ("gap", *_CLOCK)                                        # what the observer says of itself
+# Why the guard did not follow a path to its end, for a path that is not in a guarded folder as it is written.
+_UNFOLLOWED = {"guarded": "a link into a folder the cell does not look into", "link": "a link the cell does not follow",
+               "loop": "links that lead in a circle, or too many of them",
+               "bad_path": "a path the cell cannot walk to its end"}
 
 
 class Unreadable(Exception):
@@ -104,7 +114,7 @@ def _no_record(folder: Path) -> list[str]:
     return ["no record yet: gate sense has not run here", f"  {_quoted(folder)}"]
 
 
-def _events(st: Store, since: int, until: int | None = None, kinds: Sequence[str] | None = None) -> list[Event]:
+def _events(st: Store, since: int | None, until: int | None = None, kinds: Sequence[str] | None = None) -> list[Event]:
     with contextlib.closing(st.events(since, until, kinds)) as events:
         return list(events)
 
@@ -135,13 +145,13 @@ def _fitting(marks: Iterable[str], room: int) -> list[str]:
 def _quoted(value: object) -> str:
     """The one way a text from outside is printed: escaped, in quotes, and with its own quotes as escapes, so that its
     end is visible. One wider than TEXT columns keeps its head and its tail, and its full length stands behind the
-    quotes. No escape is cut in two."""
+    quotes. The tail says which file a path leads to, and gets a little more room. No escape is cut in two."""
     text = str(value)
     marks = list(_marks(text[:TEXT + 1]))                  # a letter takes a column at least: no more can fit
     if _columns("".join(marks)) <= TEXT:
         return f'"{"".join(marks)}"'
-    head = _fitting(marks, TEXT // 2)
-    tail = _fitting(_marks(reversed(text)), TEXT - TEXT // 2 - 1)
+    head = _fitting(marks, TEXT // 2 - 1)
+    tail = _fitting(_marks(reversed(text)), TEXT - TEXT // 2)
     return f'"{"".join(head)}…{"".join(reversed(tail))}" ({len(text)} characters)'
 
 
@@ -167,7 +177,8 @@ def _fold(line: str) -> list[str]:
     rows, row, comma = [], "", 0
     for space, token in _TOKEN.findall(line):
         if row and _columns(row + space + token) > WIDTH:
-            cut = comma if comma > WIDTH // 3 and _columns(hang + row[comma:] + space + token) <= WIDTH else len(row)
+            rest = hang + (row[comma:] + space + token).lstrip()
+            cut = comma if comma > WIDTH // 3 and _columns(rest) <= WIDTH else len(row)
             rows.append(row[:cut])
             row, comma = hang + (row[cut:] + space + token).lstrip(), 0
         else:
@@ -304,18 +315,24 @@ def _counts(strongest: Sequence[Verdict]) -> str:
     return f"{len(strongest)} would alert, {sum(map(_acts, strongest))} of them would act"
 
 
-def _paths(st: Store, subjects: Iterable[str]) -> dict[str, str]:
-    """For each of these programs and scripts the newest path stored with a start of it, by stored order; an empty text
-    when its starts were stored without one. A subject without a start in the record is not in it."""
+def _paths(st: Store, subjects: Iterable[str]) -> _Paths:
+    """Where each of these programs and scripts was: every path stored with a start of it, in stored order, with the
+    time of that start; the same path again only lowers its time. A subject whose starts were stored without a path has
+    an empty list, and one without a start in the record is not in it."""
     wanted = {subject for subject in subjects if subject.startswith(_FILES)}
-    found: dict[str, str] = {}
+    found: _Paths = {}
     if not wanted:
         return found
     with contextlib.closing(st.events(kinds=("exec_start",))) as starts:
         for start in starts:
-            for subject, path in ((start.subject, "path"), (_text(start.attrs.get("script")), "script_path")):
-                if subject in wanted:
-                    found[subject] = _text(start.attrs.get(path)) or found.get(subject, "")
+            for subject, key in ((start.subject, "path"), (_text(start.attrs.get("script")), "script_path")):
+                if subject not in wanted:
+                    continue
+                places, path = found.setdefault(subject, []), _text(start.attrs.get(key))
+                if path is not None and places and places[-1][1] == path:
+                    places[-1] = min(start.ts, places[-1][0]), path
+                elif path is not None:
+                    places.append((start.ts, path))
     return found
 
 
@@ -323,16 +340,21 @@ def _at(path: object) -> str:
     return f" at {_quoted(path)}" if path else " (no path was recorded)"
 
 
-def _located(subject: str, paths: Mapping[str, str]) -> str:
-    """A subject in words and, for a program or a script, where its file was when it last started."""
+def _located(subject: str, paths: _Paths, ts: int) -> str:
+    """A subject in words and, for a program or a script, where its file was at that time: by the newest start stored
+    that is not later, else by the oldest one known. A later place would give an earlier line another meaning."""
     if not subject.startswith(_FILES):
         return describe(subject)
-    return describe(subject) + (_at(paths[subject]) if subject in paths else " (its path is no longer in the record)")
+    if subject not in paths:
+        return f"{describe(subject)} (its path is no longer in the record)"
+    places = paths[subject]
+    known = [path for since, path in places if since <= ts] or [path for _, path in places[:1]]
+    return describe(subject) + _at(known[-1] if known else None)
 
 
-def _alerts(strongest: Iterable[Verdict], paths: Mapping[str, str]) -> list[list[str]]:
-    """One line for every subject that would alert or act: when, what and where it is, and why."""
-    return [[f"  {_clock(v.ts)}  {'would act  ' if _acts(v) else 'would alert'}  {_located(v.subject, paths)},"
+def _alerts(strongest: Iterable[Verdict], paths: _Paths) -> list[list[str]]:
+    """One line for every subject that would alert or act: when, what and where it was then, and why."""
+    return [[f"  {_clock(v.ts)}  {'would act  ' if _acts(v) else 'would alert'}  {_located(v.subject, paths, v.ts)},"
              f" score {v.score}: {', '.join(map(_word, v.facts))}"] for v in strongest]
 
 
@@ -343,6 +365,56 @@ def _failure(event: Event) -> str:
     scope, why = event.attrs.get("scope"), event.attrs.get("why")
     return f"{_word(event.subject.partition(':')[2])}{f' ({_word(scope)})' if scope else ''}: " \
            f"{_quoted(why) if why else 'no reason was given'}"
+
+
+def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
+    """The time that nobody watched, as (start, end), from what the observer says of itself in stored order. The start
+    is None where it cannot be read.
+
+    A clock that is set back passes the same hours again. What it passes was lived after all, or has a gap of its own:
+    an older gap loses that part, and so the gap of a clock that only ran ahead goes when it is put right. The hours
+    that a clock jumps over when it is set once more are not passed: one that falls back to 2001 for a minute takes
+    back that minute alone."""
+    gaps: list[tuple[int | None, int]] = []
+    older, begun = 0, None                                 # how many of them came before the clock was set, and to when
+    for event in own:
+        evaluate.utc(event.ts)                             # a stamp that fits no clock would touch every day
+        before, by = event.attrs.get("from"), event.attrs.get("by")
+        if event.kind == "gap":
+            gaps.append((before if _whole(before) and before <= event.ts else None, event.ts))
+            continue
+        ended = before if event.kind == "clock_back" else event.ts - by if _whole(by) else None
+        if begun is not None and _whole(ended):
+            gaps[:older] = _without(gaps[:older], begun, ended)
+        older, begun = len(gaps), event.ts
+    if begun is not None:
+        gaps[:older] = _without(gaps[:older], begun, _ALL[1])
+    return gaps
+
+
+def _without(gaps: Iterable[tuple[int | None, int]], begun: int, ended: int) -> list[tuple[int | None, int]]:
+    """The gaps without the time from `begun` to `ended`. What is left of one is a gap where the observer would call it
+    one."""
+    left: list[tuple[int | None, int]] = []
+    for start, end in gaps:
+        if start is None or end <= begun or ended <= start:
+            left.append((start, end))
+        else:
+            left += [(a, b) for a, b in ((start, begun), (ended, end)) if b - a > GAP]
+    return left
+
+
+def _set_from(event: Event) -> int:
+    """The time a clock was set ahead from; the time it was set to, when by how much cannot be read."""
+    by = event.attrs.get("by")
+    return event.ts - by if _whole(by) and by > 0 else event.ts
+
+
+def _set_ahead(event: Event) -> str:
+    """A clock that was set ahead, in the same words on every page."""
+    since = _set_from(event)
+    return f"the clock was set {_span(event.ts - since)} ahead: from {_date(since)} to {_when(event.ts)}" \
+        if since < event.ts else "the clock was set ahead; by how much cannot be read"
 
 
 def _steps_back(events: Sequence[Event]) -> list[str]:
@@ -365,15 +437,13 @@ def status(folder: Path, now: int) -> str:
 
 def _status(st: Store, now: int) -> list[str]:
     observer = _observer(st, now)
-    count, gaps, latest, backs = 0, 0, None, []
+    count, own = 0, []
     newest: dict[str, Event] = {}                          # organ -> its newest event of the last hour, as stored
     with contextlib.closing(st.events()) as events:        # one full pass
         for event in events:
             count += 1
-            if event.kind == "gap":
-                gaps, latest = gaps + 1, event
-            elif event.kind == "clock_back":
-                backs.append(event)
+            if event.kind in _OWN:
+                own.append(event)
             organ = event.subject.partition(":")[2] if event.kind == "organ_failure" else _ORGAN_OF.get(event.kind)
             if organ is not None and now - HOUR <= event.ts <= now:
                 newest[organ] = event
@@ -388,11 +458,11 @@ def _status(st: Store, now: int) -> list[str]:
         lines.append(f"organs whose newest event of the last hour is a failure: {len(failing)}")
         lines += [f"  {_clock(event.ts)} UTC  {_failure(event)}" for event in failing]
     lines += _rules_and_reset(st)
-    lines += _clock_set_ahead(st)
+    lines += _left_out_of_the_prune(st, own)
     lines += _record(st, now, count, len(verdicts))
     lines += _processes(st)
-    lines.append(_latest_gap(gaps, latest))
-    lines += _steps_back(backs)
+    lines.append(_latest_gap(_unwatched(own)))
+    lines += _steps_back([event for event in own if event.kind == "clock_back"])
     lines.append(_cost(st, now))
     if unreadable:
         lines += [f"items that cannot be read: {len(unreadable)}", *unreadable]
@@ -426,19 +496,32 @@ def _rules_and_reset(st: Store) -> list[str]:
     return lines
 
 
-def _clock_set_ahead(st: Store) -> list[str]:
+def _left_out_of_the_prune(st: Store, own: Sequence[Event]) -> list[str]:
+    """While the prune still leaves out of its count what the clock was set ahead: when that was, and what it means."""
     offset = _number(st, "clock_offset")
-    return [f"the clock was set {_span(offset)} ahead; old events are kept {_span(offset)} longer"] if offset else []
+    if not offset:
+        return []
+    said = next((_set_ahead(event) for event in reversed(own) if event.kind == "clock_set"), "the clock was set ahead")
+    return [f"{said}; the prune leaves {_span(offset)} out of its count, so no event is deleted before its"
+            f" {RETAIN_DAYS} days"]
+
+
+def _pruned(kept: evaluate.Kept) -> str:
+    """From when on the record is whole, and why: the same words on every page."""
+    if kept.ahead:
+        return f"the record was pruned while the clock was set ahead; it is whole from {_when(kept.since)}"
+    return f"events before {_when(kept.since)} are deleted after {RETAIN_DAYS} days"
 
 
 def _record(st: Store, now: int, events: int, verdicts: int) -> list[str]:
-    kept = f"record: {_n(events, 'event')} and {_n(verdicts, 'verdict')} kept, {st.size_bytes():,} bytes"
-    began, cutoff = st.started(), _number(st, "pruned_before")
+    holds = f"record: {_n(events, 'event')} and {_n(verdicts, 'verdict')} kept, {st.size_bytes():,} bytes"
+    began = st.started()
     if began is None:
-        return [f"{kept}; nothing was seen yet"]
-    lines = [f"{kept}; it began {_when(began)}"]
-    if cutoff is not None and cutoff > began:
-        lines.append(f"  events before {_when(cutoff)} are deleted after {RETAIN_DAYS} days")
+        return [f"{holds}; nothing was seen yet"]
+    lines = [f"{holds}; it began {_when(began)}"]
+    with contextlib.suppress(ValueError):                  # this only informs: a row that cannot be read is counted
+        kept = evaluate.kept(st, now)
+        lines += [f"  {_pruned(kept)}"] if kept is not None else []
     day = evaluate.baseline_day(began, now)
     lines.append(f"baseline: day {day} of {BASELINE_DAYS}, not counted against the bar" if day is not None else
                  f"baseline: over; it was the first {BASELINE_DAYS} days from {evaluate.day_of(began)} (UTC)")
@@ -452,13 +535,14 @@ def _processes(st: Store) -> list[str]:
     return [f"processes at the last look: {seen}" + (f" (the system lists {system} now)" if system is not None else "")]
 
 
-def _latest_gap(count: int, latest: Event | None) -> str:
-    if latest is None:
+def _latest_gap(gaps: Sequence[tuple[int | None, int]]) -> str:
+    """The latest as it was stored: a clock that ran ahead can have stamped an older one later."""
+    if not gaps:
         return "gaps: none in the record"
-    start = latest.attrs.get("from")
-    since = f"from {_date(start)} to {_when(latest.ts)} ({_span(latest.ts - start)})" if _whole(start) and \
-        start <= latest.ts else f"to {_when(latest.ts)}; since when cannot be read"
-    return f"gaps: {count} in the record; the latest {since}"
+    start, end = gaps[-1]
+    since = f"to {_when(end)}; since when cannot be read" if start is None else \
+        f"from {_date(start)} to {_when(end)} ({_span(end - start)})"
+    return f"gaps: {len(gaps)} in the record; the latest {since}"
 
 
 def _cost(st: Store, now: int) -> str:
@@ -491,6 +575,7 @@ class _Day:
     start: int
     end: int
     events: list[Event]                                    # by time
+    own: list[Event]                                       # what the observer says of itself, of all days, as stored
     new: frozenset[str]                                    # the keys first seen that day
     every: bool                                            # --all: no list is cut
 
@@ -510,8 +595,8 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
         if st is None:
             return _page(_no_record(folder))
         events = sorted(_events(st, start, end), key=lambda event: event.ts)       # stored order, shown by time
-        seen = _Day(start, end, events, frozenset(st.entities_between(start, end)), every)
-        top = [*_not_watched(st, seen, now), *_gaps(st, seen), *_clock_changes(st, seen),
+        seen = _Day(start, end, events, _own_events(st, start, end), frozenset(st.entities_between(start, end)), every)
+        top = [*_not_watched(st, seen, now), *_gaps(seen), *_clock_changes(seen),
                *_baseline_and_reset(st, seen), *_unread(st.bad_rows), *_failures(seen),
                f"events that day: {len(events)}"]
         stored = _stored_verdicts(st, start, end)
@@ -526,9 +611,18 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
         return _page(lines)
 
 
-def _from_that_day_on(st: Store, day: _Day, kind: str) -> list[Event]:
-    """Gaps and changes of the clock are stamped at their end, which can be days later. No row is read twice."""
-    return day.of(kind) + _events(st, day.end, None, (kind,))
+def _own_events(st: Store, start: int, end: int) -> list[Event]:
+    """What the observer says of itself in the whole record, in stored order: a gap is stamped at its end, which can be
+    days after the day in question, and a step back can take away what was stored before it.
+
+    A row that cannot be read counts where it can be missing: for the day's own rows that is done, and a gap that ended
+    before the day is none of its."""
+    unread = st.bad_rows
+    own = _events(st, None, None, _OWN)
+    st.bad_rows = unread
+    _events(st, None, start, _CLOCK)
+    _events(st, end, None, _OWN)
+    return own
 
 
 def _not_watched(st: Store, day: _Day, now: int) -> list[str]:
@@ -537,24 +631,40 @@ def _not_watched(st: Store, day: _Day, now: int) -> list[str]:
     if day.start > now:
         ahead = "; its events were stamped by a clock that ran ahead" if day.events else ""
         return [f"that day has not come yet{ahead}"]
-    began, cutoff = st.started(), evaluate.pruned_before(st)
-    if began is not None and day.end <= began:
-        return [f"before the record began ({_when(began)})"]
+    began, kept, seen = evaluate.began(st), evaluate.kept(st, now), st.started() is not None
     lines = []
-    if cutoff is not None and day.end <= cutoff:
-        lines.append(f"events of that day are deleted after {RETAIN_DAYS} days")
-    else:
-        if cutoff is not None and day.start < cutoff:
-            lines.append(f"events of that day before {_clock(cutoff)} are deleted after {RETAIN_DAYS} days")
-        if began is not None and day.start < began:
-            lines.append(f"nothing is known of that day before {_clock(began)}: the record began then")
+    if began is None:
+        lines += [] if st.meta_get("last_tick") is None else [
+            "it is not known when the record began: it holds no event yet"]
+    elif day.end <= began:
+        return [f"before {'the record began' if seen else FIRST_EVENT} ({_when(began)})"]
+    elif kept is not None and day.start < kept.since:
+        lines += _deleted(day, kept)
+    if began is not None and day.start < began and (kept is None or kept.since < day.end):
+        lines.append(f"nothing is known of that day before {_clock(began)}: "
+                     f"{'the record began then' if seen else f'{FIRST_EVENT} is from then'}")
     return lines + _after_the_last_tick(st, day, now)
+
+
+def _deleted(day: _Day, kept: evaluate.Kept) -> list[str]:
+    """What prunes took from the day, and what they left there: the state of a startup item, or what a start needs."""
+    seconds, left = kept.since - day.start, [event for event in day.events if event.ts < kept.since]
+    which = "that day" if kept.since >= day.end else \
+        f"that day before {_clock(kept.since)}" if seconds >= 60 else f"the first {seconds} s of that day"
+    rest = ""
+    if left:
+        items = f" about {'a startup item' if len(left) == 1 else 'startup items'}" \
+            if all(event.kind == "startup_item" for event in left) else ""
+        rest = f"; {len(left)}{items} {'is' if len(left) == 1 else 'are'} kept"
+    if kept.ahead:
+        return [f"events of {which} are deleted{rest}", _pruned(kept)]
+    return [f"events of {which} are deleted after {RETAIN_DAYS} days{rest}"]
 
 
 def _after_the_last_tick(st: Store, day: _Day, now: int) -> list[str]:
     """A gap is stored when the observer comes back: until then only its last tick tells. An event is a sign of life
-    too: one can be newer than the noted tick, and after a clock was put right the day of the last tick is an earlier
-    one."""
+    too, for it can be newer than the noted tick. Not one that a clock stamped which ran ahead and was put right: by the
+    right one that time had not come."""
     try:
         last = evaluate.stored_number(st, "last_tick")
     except ValueError:
@@ -568,46 +678,52 @@ def _after_the_last_tick(st: Store, day: _Day, now: int) -> list[str]:
                 return [] if next(later, None) is not None else [
                     "the observer's last tick is stamped ahead of this clock: how long that day was watched is not"
                     " known"]
-    alive = max([event.ts for event in day.events] + ([] if last is None else [last]), default=None)
+    lived = [event.ts for event in day.events
+             if last is None or event.ts <= last + GAP or not _ran_ahead(day.own, event)]
+    alive = max(lived if last is None else [*lived, last], default=None)
+    runs = last is not None and abs(now - last) <= GAP
     if alive is None:
         return ["not watched that day; the observer has not ticked yet"]
-    if alive < day.start:
-        return [f"not watched that day; the observer last ran {_when(alive)}"]
-    if alive >= day.end:
+    if alive >= day.end or runs and now >= day.end:
         return []
-    if now < day.end and last is not None and abs(now - last) <= GAP:
-        return [f"not watched after {_clock(alive)} yet: the day is not over, and the observer runs"]
-    return [f"not watched after {_clock(alive)}"]
+    if runs:
+        said = f"not watched after {_clock(alive)} yet: the day is not over, and the observer runs" \
+            if alive >= day.start else "that day has just begun, and the observer runs"
+    else:
+        said = f"not watched after {_clock(alive)}" if alive >= day.start else \
+            f"not watched that day; the observer last ran {_when(alive)}"
+    ahead = len(day.events) - len(lived)
+    if not ahead:
+        return [said]
+    were = "was" if ahead == 1 else "were"
+    return [said, f"{_n(ahead, 'event')} of that day {were} stamped by a clock that ran ahead"]
 
 
-def _gaps(st: Store, day: _Day) -> list[str]:
-    """Every gap that overlaps the day, clipped to it. No cap: this is time that nobody watched."""
+def _ran_ahead(own: Iterable[Event], event: Event) -> bool:
+    """Whether the clock was set back from about the time of this event, or from a later one, to before it."""
+    return any(back.kind == "clock_back" and _whole(back.attrs.get("from")) and
+               back.ts < event.ts <= back.attrs["from"] + GAP for back in own)
+
+
+def _gaps(day: _Day) -> list[str]:
+    """All that nobody watched of the day, clipped to it. No cap: this is what a page of zeros could hide."""
     found = []
-    for gap in _from_that_day_on(st, day, "gap"):
-        evaluate.utc(gap.ts)                               # a stamp that fits no clock would cover every day
-        start, end = gap.attrs.get("from"), min(gap.ts, day.end)
-        if not _whole(start) or start > gap.ts:
-            if gap.ts < day.end:
-                found.append((day.start, end, f"  not watched until {_clock(end)}; since when cannot be read"))
-        elif start < day.end and end > day.start:
-            start = max(start, day.start)
-            until = "24:00" if end == day.end else _clock(end)
-            found.append((start, end, f"  not watched from {_clock(start)} to {until}" if _clock(start) != until else
+    for start, end in _unwatched(day.own):
+        if start is None and day.start <= end < day.end:
+            found.append((day.start, end, f"  not watched until {_clock(end)}; since when cannot be read"))
+        elif start is not None and start < day.end and end > day.start:
+            start, end = max(start, day.start), min(end, day.end)
+            since, until = _clock(start), "24:00" if end == day.end else _clock(end)
+            found.append((start, end, f"  not watched from {since} to {until}" if since != until else
                           f"  not watched for {end - start} s at {until}"))
     return [f"gaps: {len(found)}", *(text for _, _, text in sorted(found))] if found else []
 
 
-def _clock_changes(st: Store, day: _Day) -> list[str]:
+def _clock_changes(day: _Day) -> list[str]:
     """A clock that was set ahead is no time that passed: it is told on every day it left, jumped over or reached."""
-    lines = []
-    for event in _from_that_day_on(st, day, "clock_set"):
-        by = event.attrs.get("by")
-        if _whole(by) and by > 0:
-            if event.ts - by < day.end:
-                lines.append(f"the clock was set {_span(by)} ahead: from {_date(event.ts - by)} to {_when(event.ts)}")
-        elif event.ts < day.end:
-            lines.append("the clock was set ahead; by how much cannot be read")
-    return lines + _steps_back(day.of("clock_back"))
+    return [_set_ahead(event) for event in day.own
+            if event.kind == "clock_set" and event.ts >= day.start and _set_from(event) < day.end] + \
+        _steps_back(day.of("clock_back"))
 
 
 def _baseline_and_reset(st: Store, day: _Day) -> list[str]:
@@ -629,8 +745,7 @@ def _failures(day: _Day) -> list[str]:
     items = [[f"  {words}, noted {_n(len(times), 'time')}, " + (f"at {_clock(times[0])}" if len(times) == 1 else
                                                                 f"from {_clock(times[0])} to {_clock(times[-1])}")]
              for words, times in failures.items()]
-    return [f"organ failures: {sum(map(len, failures.values()))} (the same one is noted once an hour at most)",
-            *_listed(items, day.every)]
+    return [f"organ failures: {sum(map(len, failures.values()))}", *_listed(items, day.every)]
 
 
 # Each section gives its count first, then its list.
@@ -692,7 +807,7 @@ def _not_named(event: Event) -> int:
     return more if _whole(more) and more > 0 else 0
 
 
-def _destinations(day: _Day, paths: Mapping[str, str]) -> list[str]:
+def _destinations(day: _Day, paths: _Paths) -> list[str]:
     """One line per program and new address, however often the program started and reached it. The organ notes a
     connection once for each process."""
     found: dict[tuple[str, str | None], list[int]] = {}
@@ -704,14 +819,14 @@ def _destinations(day: _Day, paths: Mapping[str, str]) -> list[str]:
             found.setdefault((event.subject, None), []).append(event.ts)
         elif day.is_new(f"dest:{event.subject}:{remote}"):
             found.setdefault((event.subject, remote), []).append(event.ts)
-    items = [[f"  {_clock(times[0])}  {_talker(subject, paths)} to "
+    items = [[f"  {_clock(times[0])}  {_talker(subject, paths, times[0])} to "
               f"{'an address that is not given' if remote is None else _quoted(remote)},"
               f" noted {_n(len(times), 'time')}"] for (subject, remote), times in found.items()]
     subjects = _n(len({subject for subject, _ in found}), "subject")
     return [f"new destinations: {len(items)}{f', from {subjects}' if items else ''}", *_listed(items, day.every)]
 
 
-def _left_out(day: _Day, paths: Mapping[str, str]) -> list[str]:
+def _left_out(day: _Day, paths: _Paths) -> list[str]:
     """The connections that the organ counted and did not name, one line per program. One that waits for its turn is
     counted at every poll, so the counts are not added up."""
     found: dict[str, list[Event]] = {}
@@ -723,14 +838,15 @@ def _left_out(day: _Day, paths: Mapping[str, str]) -> list[str]:
         counts = [_not_named(event) for event in events]
         many = f"at {len(counts)} polls, {max(counts)} at most" if len(counts) > 1 else f"{counts[0]} at one poll"
         inbound = ", all of them inbound" if all(event.attrs.get("direction") == "in" for event in events) else ""
-        items.append([f"  {_clock(events[0].ts)}  {_talker(subject, paths)}: {many}{inbound}"])
+        first = events[0].ts
+        items.append([f"  {_clock(first)}  {_talker(subject, paths, first)}: {many}{inbound}"])
     return [f"connections left out of the record: by {_n(len(items), 'subject')}", *_listed(items, day.every)] \
         if items else []
 
 
-def _talker(subject: str, paths: Mapping[str, str]) -> str:
+def _talker(subject: str, paths: _Paths, ts: int) -> str:
     """Who has a connection: with its file, where the words alone are a hash."""
-    return _located(subject, paths) if subject.startswith(_NAMELESS) else describe(subject)
+    return _located(subject, paths, ts) if subject.startswith(_NAMELESS) else describe(subject)
 
 
 def _startup_items(day: _Day) -> list[str]:
@@ -747,24 +863,36 @@ def _startup_items(day: _Day) -> list[str]:
 
 
 def _what_starts(event: Event) -> list[str]:
-    """What the item starts, as far as the cell could tell. A location is the program's, and stands beside it."""
+    """What the item starts, as far as the cell could tell: an item that it did not follow to the end names something,
+    with the reason why no more is known. A location is the program's, and stands beside it."""
     a = event.attrs
     kind, _, reason = str(a.get("why")).partition(":")
-    followed = a.get("readable") is True
-    if not followed and kind != "unfollowed":              # its file was not read, or not understood
+    if a.get("readable") is not True and kind != "unfollowed":          # its file was not read, or not understood
         return [f"cannot be read: {_word(a.get('why'))}"]
-    label = f", label {_quoted(a['label'])}" if a.get("label") else ""
-    names = program = f"{_quoted(a.get('program'))} ({_word(a.get('program_location'))}){label}"
-    if not a.get("program"):
-        names = f"nothing to start{label}"
-    elif a.get("script"):
+    program = f"{_quoted(a.get('program'))} ({_word(a.get('program_location'))})" if a.get("program") else ""
+    label = f"label {_quoted(a['label'])}" if a.get("label") else ""
+    names = program or "nothing to start"
+    if program and a.get("script"):
         names = f"{_quoted(a['script'])}, run by {program}"
-    if not followed:
-        return [f"cannot follow what it starts: {_word(reason)}", f"names {names}"]
-    if a.get("program") and a.get("inline") is True:       # so are `sh -c` and `python3 -m`
-        return [f"starts an inline script, run by {program}",
-                "runs code from inside its own file, or code the cell cannot name"]
-    return [f"starts {names}" if a.get("program") else f"names {names}"]
+    named = f"names {names}{', ' if label else ''}{label}"
+    if kind == "unfollowed" or a.get("followed") is False:
+        return [named, f"the cell cannot follow what it starts: {_why_not_followed(a, kind, reason)}"]
+    if not program:
+        return [named]
+    if a.get("inline") is True:                            # an interpreter without a script that the cell knows
+        return [f"starts {program} with code the cell cannot name: inside the item's file, a module, or a script it did"
+                f" not find{'; ' if label else ''}{label}"]
+    return [f"starts {names}{', ' if label else ''}{label}"]
+
+
+def _why_not_followed(attrs: Mapping[str, object], kind: str, reason: str) -> str:
+    """In words, with the guard's own reason. An item without one was read all the same, and names a path that the guard
+    leaves by its text: one in a guarded folder, or one that is no path because it is too long."""
+    if kind == "unfollowed":
+        return f"{_UNFOLLOWED[reason]} ({reason})" if reason in _UNFOLLOWED else _word(reason)
+    program = attrs.get("program")
+    too_long = isinstance(program, str) and len(program.encode()) >= MAX_PATH
+    return "a path longer than the system takes" if too_long else "a folder the cell does not look into"
 
 
 def _signins(day: _Day) -> list[str]:
@@ -814,17 +942,18 @@ def _rule_sets(ids: Iterable[str]) -> list[str]:
 
 # --- eval ------------------------------------------------------------------------------------------------------------
 
-def evaluation(folder: Path, rules: Rules, since: int | None) -> tuple[str, bool]:
+def evaluation(folder: Path, rules: Rules, since: int | None, now: int | None = None) -> tuple[str, bool]:
     """Replay the record under `rules` from `since` (default: from where it can be judged): the bar's line, what was
-    replayed, the day table and the subjects behind each count; and whether the bar is met. Reads only."""
+    replayed, the day table and the subjects behind each count; and whether the bar is met. `now` is the reader's time,
+    as in `evaluate`: every command gives it. Reads only."""
     with _opened(folder) as st:
         if st is None:
             met, why = evaluate.meets_bar([], (0, 0))
             return _page([f"the bar {why}", *_no_record(folder)]), met
-        outcome, began = evaluate.run(st, rules, since), st.started()
+        outcome, began = evaluate.run(st, rules, since, now), st.started()
         days = evaluate.summary(outcome.verdicts, began if began is not None else outcome.start or 0)
         met, why = evaluate.meets_bar(days, outcome.judged)
-        lines = [f"the bar {why}", *_replayed(st, rules, since, outcome.start), *_unread(outcome.unread)]
+        lines = [f"the bar {why}", *_replayed(st, rules, since, now, outcome.start), *_unread(outcome.unread)]
         if outcome.start is not None:
             lines.append(f"days with verdicts under rules {rules.id[:16]}: {len(days)} (quiet days are not listed)")
         if days:
@@ -845,17 +974,17 @@ def evaluation(folder: Path, rules: Rules, since: int | None) -> tuple[str, bool
         return _page(lines), met
 
 
-def _replayed(st: Store, rules: Rules, since: int | None, start: int | None) -> list[str]:
+def _replayed(st: Store, rules: Rules, since: int | None, now: int | None, start: int | None) -> list[str]:
     """From when on the record was replayed, and why not from earlier."""
-    cutoff, began = evaluate.pruned_before(st), st.started()
-    deleted = "" if cutoff is None else f"events before {_when(cutoff)} are deleted after {RETAIN_DAYS} days"
-    first = evaluate.earliest(st, rules, since)
-    pruned = cutoff is not None and first == cutoff + rules.window       # the record itself is the limit
+    began, kept, first = st.started(), evaluate.kept(st, now), evaluate.earliest(st, rules, since, now)
     if first is None:
         return ["nothing to replay: the record holds no event yet"]
+    limit = _pruned(kept) if kept is not None and first == kept.since + rules.window else ""         # not a given date
     if start is None:
-        return [f"nothing to replay: the record holds no event from {_when(first)} on",
-                *([f"{deleted}, and these rules look back {_span(rules.window)}"] if pruned else [])]
+        said = f"nothing to replay: the record holds no event from {_when(first)} on"
+        if now is not None and first > now:
+            said = f"nothing can be judged yet: a replay can start at {_when(first)} at the earliest"
+        return [said, *([f"{limit}, and these rules look back {_span(rules.window)}"] if limit else [])]
     if began is not None and start <= began:
         return [f"replayed from {_when(began)}, when the record began"]
-    return [f"replayed from {_when(start)}{f'; {deleted}' if pruned else ''}"]
+    return [f"replayed from {_when(start)}{'; ' if limit else ''}{limit}"]

@@ -1,5 +1,5 @@
-"""Helpers for the sense tests: a small compiled program, a bounded wait, and records that the real observer makes from
-made-up events (documentation addresses, made-up names)."""
+"""Helpers for the sense tests: a small compiled program, a bounded wait, records that the real observer makes from
+made-up events (documentation addresses, made-up names), and the lines of a page."""
 
 import json
 import subprocess
@@ -82,12 +82,14 @@ def connection(ts, subject=TOOL, remote="203.0.113.7:443", direction="out", **ex
 
 def startup_item(ts, path="/Users/someone/Library/LaunchAgents/com.example.helper.plist", change="new", *,
                  readable=True, why=None, scope="user-agent", label="com.example.helper",
-                 program="/Users/someone/Downloads/tool", location="downloads", script=None, inline=False):
-    texts = readable or (why or "").startswith("unfollowed:")            # an item that was read keeps what it says
+                 program="/Users/someone/Downloads/tool", location="downloads", script=None, inline=False,
+                 followed=True):
+    unfollowed = (why or "").startswith("unfollowed:")
+    texts = readable or unfollowed                         # an item that was read keeps what it says
     return Event(ts, "startup_item", f"startup:{path}", {
         "change": change, "scope": scope, "readable": readable, "why": why, "label": label if texts else None,
         "program": program if texts else None, "program_location": location if texts else "unknown",
-        "script": script if texts else None, "inline": inline})
+        "script": script if texts else None, "inline": inline, "followed": followed and not unfollowed})
 
 
 def last_when(ts: int) -> str:
@@ -168,3 +170,19 @@ def stored_verdicts(st, since=None):
     rows = sorted(st.verdicts(-2 ** 62, 2 ** 62), key=lambda row: row["id"])
     return [Verdict(r["ts"], r["subject"], r["score"], r["verdict"], tuple(json.loads(r["facts"])))
             for r in rows if since is None or r["ts"] >= since]
+
+
+# --- pages -----------------------------------------------------------------------------------------------------------
+
+def unfolded(text):
+    """The lines of a page before the fold: a row that goes on stands four columns further in than its line. (Where it
+    was folded between two columns, one space is left of two.)"""
+    lines, indent = [], 0
+    for row in text.splitlines():
+        here = len(row) - len(row.lstrip(" "))
+        if lines and row.strip() and here == indent + 4:
+            lines[-1] += f" {row.strip()}"
+        else:
+            lines.append(row)
+            indent = here
+    return lines
