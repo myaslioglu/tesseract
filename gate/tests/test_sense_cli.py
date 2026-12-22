@@ -142,6 +142,32 @@ def test_the_core_commands_are_unchanged():
 
 # --- install and uninstall (the body is tested in test_sense_install.py) ----------------------------------------
 
+@pytest.fixture(autouse=True)
+def no_real_account(monkeypatch):
+    """For every test here: the installer's lookup of the account's home fails the test, and never ends at the real home
+    folder. A test that needs an account gives a stand-in."""
+    from types import SimpleNamespace
+
+    from tesseract_gate.sense import install
+
+    def refuse(*args):
+        pytest.fail("the real user database must never be asked")   # no Exception: nothing in the product catches it
+
+    monkeypatch.setattr(install, "pwd", SimpleNamespace(getpwuid=refuse))
+
+
+def test_the_real_account_is_out_of_reach_of_the_commands(home, tmp_path, monkeypatch):
+    """The barrier holds: a command that gets as far as the lookup fails its test."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("os.getuid", lambda: 501)
+    _no_launchctl(monkeypatch)
+    for command in ("install", "uninstall"):
+        with pytest.raises(pytest.fail.Exception, match="user database"):
+            main(["sense", command])
+
+
 def _no_launchctl(monkeypatch):
     from tesseract_gate.sense import safety
 
@@ -218,9 +244,36 @@ def test_cli_install_and_uninstall_refuse_root(home, tmp_path, monkeypatch, caps
     assert list(stand_in.iterdir()) == [] and list(home.iterdir()) == []
 
 
+@pytest.mark.parametrize("command, outcome", [("install", "nothing was installed"),
+                                              ("uninstall", "nothing was removed")])
+def test_cli_install_and_uninstall_refuse_a_home_that_is_not_the_accounts(home, tmp_path, monkeypatch, capsys, command,
+                                                                          outcome):
+    """launchd reads startup items only in the account's home folder. With HOME on another one, `uninstall` would look
+    in the wrong place and call it removed."""
+    from tesseract_gate.sense import install
+    account, other = tmp_path / "account", tmp_path / "other"
+    item = install.plist_path(account)
+    item.parent.mkdir(parents=True)
+    item.write_text("the item of the owner")
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    monkeypatch.setattr(install, "account_home", lambda uid: account)
+    monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("os.getuid", lambda: 501)
+    _no_launchctl(monkeypatch)
+    assert main(["sense", command]) == 20
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        f"{outcome}: HOME is {other}, which is not the home folder of your account, and launchd reads startup items"
+        f" only there; run the command with HOME={account}")
+    assert list(other.iterdir()) == [] and list(home.iterdir()) == [] and item.read_text() == "the item of the owner"
+
+
 def test_cli_uninstall_with_nothing_installed_says_so_and_exits_0(home, tmp_path, monkeypatch, capsys):
+    from tesseract_gate.sense import install
     stand_in = tmp_path / "user"
     stand_in.mkdir()
+    monkeypatch.setattr(install, "account_home", lambda uid: stand_in)
     monkeypatch.setenv("HOME", str(stand_in))
     monkeypatch.setattr("tesseract_gate.prompts.interactive", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")                   # no launchd to ask

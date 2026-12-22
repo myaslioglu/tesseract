@@ -3,10 +3,11 @@
 `safety.run_tool` is replaced by a small stand-in launchd with a state, which accepts only the shapes
 `safety._launchctl_ok` allows. Behind it stand two more barriers: the tool's path is one that does not exist, and
 `subprocess.run` and `Popen` fail the test. So the real `launchctl` is never started. Spies are set inside
-`pytest.MonkeyPatch.context()`: `monkeypatch.undo()` would take the barriers away with them. Every `home_dir` is a
-stand-in under tmp_path: nothing is ever written into the real ~/Library/LaunchAgents. The clock is a stand-in too, so
-no test waits. The platform is set to macOS where the body is tested, so these tests run on Linux as well, and the user
-id to one that is not root.
+`pytest.MonkeyPatch.context()`: `monkeypatch.undo()` would take the barriers away with them. Every home folder is a
+stand-in under tmp_path, also the one `install.account_home` gives, and the user database behind that function fails the
+test: nothing is ever written into the real ~/Library/LaunchAgents. The clock is a stand-in too, so no test waits. The
+platform is set to macOS where the body is tested, so these tests run on Linux as well, and the user id to one that is
+not root.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import os
 import plistlib
 import re
 import stat
+from types import SimpleNamespace
 
 import pytest
 import sense_touch
@@ -33,15 +35,14 @@ UID = 501
 SERVICE = f"gui/{UID}/{LABEL}"
 GONE_NOW = "no cell is loaded now and none starts at login"
 MAY_RUN = "the cell may still run until you log out"
-NOT_STOPPED = ("nothing was changed: the cell that is running did not stop; run `gate sense uninstall` and try again,"
-               " or log out and in")
 NOT_SAID = "launchd did not say whether an earlier cell has stopped"
-TOLD = "the earlier cell was told to stop"
+TOLD = "the earlier cell was told to stop and may still end"
 STOPPED = "the earlier cell was stopped"
-ITEM_STAYS = ("its startup item is still in place, and it starts again at the next login or after `gate sense"
-              " install`")
+ITEM_STAYS = "its startup item is still in place, and it starts again at the next login"
 LOG_OUT = "log out and in, then try again"
 FIX = "put that right and try again"
+AGAIN = "run `gate sense install` again"
+UNINSTALL = "log out and in, or run `gate sense uninstall`"
 A_LINK_OR_A_FILE = "a link or a file stands where the folder should be"
 
 
@@ -136,6 +137,10 @@ class Launchd:
         return [v for i, v in enumerate(verbs) if v != "print" or i == 0 or verbs[i - 1] != "print"]
 
 
+BOTH = pytest.mark.parametrize("command, outcome", [("install", "nothing was installed"),
+                                                    ("uninstall", "nothing was removed")])
+
+
 def _nothing(*args):
     pass
 
@@ -171,7 +176,7 @@ class Stand:
         (self.gate_root / "keys" / "sign.key").write_bytes(b"k1")
         (self.gate_root / "trust" / "certs" / "a.json").write_text("{}")
         self.home = Home(self.gate_root)
-        self.terminal, self.uid = True, UID
+        self.terminal, self.uid, self.account = True, UID, None     # None: HOME is the account's home, as it should be
         self.clock = Clock()
         self.launchd = Launchd(self.clock)
         monkeypatch.setattr(safety, "run_tool", self.launchd)
@@ -181,6 +186,7 @@ class Stand:
         monkeypatch.setattr(prompts, "interactive", lambda: self.terminal)
         monkeypatch.setattr(install.sys, "platform", "darwin")
         monkeypatch.setattr(install.os, "getuid", lambda: self.uid)
+        monkeypatch.setattr(install, "account_home", lambda uid: self.account or self.home_dir)
         monkeypatch.setattr(install, "time", self.clock)
 
     @property
@@ -227,8 +233,18 @@ def _no_real_tool(*args, **kwargs):
     pytest.fail("the real tool must never be started")              # no Exception: nothing in the product catches it
 
 
+def _no_real_account(*args):
+    pytest.fail("the real user database must never be asked")
+
+
+@pytest.fixture(autouse=True)
+def no_real_account(monkeypatch):
+    """Below `account_home`, for every test here: the installer's own name for the user database, nobody else's."""
+    monkeypatch.setattr(install, "pwd", SimpleNamespace(getpwuid=_no_real_account))
+
+
 @pytest.fixture
-def stand(tmp_path, monkeypatch):
+def stand(tmp_path, monkeypatch, no_real_account):
     return Stand(tmp_path, monkeypatch)
 
 
@@ -243,10 +259,27 @@ def _installed(stand):
             f" the record is in {stand.cell}")
 
 
+def _stays(stand, temporary, why):
+    return (f"the temporary file {stand.plist.parent / temporary} could not be removed ({why}): `gate sense uninstall`"
+            " removes it")
+
+
 def _file(path):
     """What a file is: replaced or written again, it is another."""
     info = os.lstat(path)
     return info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _blind(mp, stand, error=errno.EIO):
+    """A look at the plist's name, or at a name beside it, cannot be made."""
+    real = os.lstat
+
+    def lstat(path, *, dir_fd=None):
+        if dir_fd is not None or os.path.dirname(os.fspath(path)) == str(stand.plist.parent):
+            raise OSError(error, os.strerror(error), os.fspath(path))
+        return real(path)
+
+    mp.setattr(install.os, "lstat", lstat)
 
 
 def _cannot_remove(mp, name, error=errno.EPERM):
@@ -400,6 +433,79 @@ def test_neither_command_runs_as_root(stand, tmp_path, capsys):
     assert stand.launchd.calls == [] and stand.item() == old
 
 
+def test_the_real_account_is_out_of_reach_of_every_test():
+    with pytest.raises(pytest.fail.Exception):
+        install.account_home(os.getuid())
+
+
+def test_the_accounts_home_comes_from_the_user_database_and_not_from_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "another"))
+    asked = []
+
+    def getpwuid(uid):
+        asked.append(uid)
+        if uid == 7:
+            raise KeyError("getpwuid(): uid not found: 7")
+        return SimpleNamespace(pw_dir={8: "", 9: "relative"}.get(uid, str(tmp_path / "account")))
+
+    monkeypatch.setattr(install, "pwd", SimpleNamespace(getpwuid=getpwuid))
+    assert install.account_home(UID) == tmp_path / "account"
+    assert [install.account_home(uid) for uid in (7, 8, 9)] == [None, None, None]
+    assert asked == [UID, 7, 8, 9]
+
+
+@BOTH
+@pytest.mark.parametrize("home", ["another folder", "a missing one", "a relative one", "one in a guarded folder",
+                                  "a link into a guarded folder", "another user's"])
+def test_both_commands_refuse_a_home_that_is_not_the_accounts(stand, tmp_path, monkeypatch, capsys, command, outcome,
+                                                              home):
+    """launchd reads startup items only in the account's own home folder, whatever HOME says."""
+    old, account = stand.earlier(), stand.home_dir
+    documents = account / "Documents"
+    (documents / "work").mkdir(parents=True)
+    (account / "link").symlink_to(documents / "work")
+    (tmp_path / "another").mkdir()
+    monkeypatch.chdir(tmp_path)
+    stand.account = account
+    stand.home_dir = {"another folder": tmp_path / "another", "a missing one": tmp_path / "missing",
+                      "a relative one": install.Path("another"), "one in a guarded folder": documents / "work",
+                      "a link into a guarded folder": account / "link",
+                      "another user's": install.Path("/Users/somebody-else")}[home]
+    ids, seen = sense_touch.guarded_ids([documents]), []
+    with pytest.MonkeyPatch.context() as mp:
+        at_call = sense_touch.record(mp, seen, ids)
+        assert getattr(stand, command)() == 20
+    assert at_call == [] and sense_touch.touches(seen, ids) == []
+    assert _said(capsys) == [f"{outcome}: HOME is {stand.home_dir}, which is not the home folder of your account, and"
+                             f" launchd reads startup items only there; run the command with HOME={account}"]
+    assert stand.launchd.calls == [] and stand.launchd.loaded == old and not stand.cell.exists()
+    assert install.plist_path(account).read_bytes() == old and os.listdir(tmp_path / "another") == []
+
+
+@pytest.mark.parametrize("home", ["a link to it", "through its parent", "in capitals"])
+def test_another_spelling_of_the_accounts_home_is_the_same_folder(stand, tmp_path, capsys, home):
+    """And the item is named by the account's own spelling, the one launchd uses."""
+    (tmp_path / "home-link").symlink_to(stand.home_dir)
+    stand.account = stand.home_dir
+    stand.home_dir = {"a link to it": tmp_path / "home-link", "through its parent": stand.home_dir / ".." / "home",
+                      "in capitals": install.Path(str(stand.home_dir).upper())}[home]
+    assert stand.install() == 0
+    item = install.plist_path(stand.account)
+    assert stand.launchd.calls[-1] == ["bootstrap", f"gui/{UID}", str(item)] and item.is_file()
+    capsys.readouterr()
+    assert stand.uninstall() == 0
+    assert not item.exists() and _said(capsys) == [_removed(stand.gate_root / "sense")]
+
+
+@BOTH
+def test_an_account_without_a_home_folder_is_refused(stand, monkeypatch, capsys, command, outcome):
+    monkeypatch.setattr(install, "account_home", lambda uid: None)
+    assert getattr(stand, command)() == 20
+    assert _said(capsys) == [f"{outcome}: the user database names no home folder for your account, and launchd reads"
+                             " startup items only there"]
+    assert _untouched(stand)
+
+
 ADVICE = {"python": "install the gate outside it (for example with uv tool install)",
           "package": "install the gate outside it (for example with uv tool install)",
           "gate_home": "choose another gate home (GATE_HOME)"}
@@ -466,14 +572,13 @@ def test_install_refuses_a_startup_folder_that_leads_into_a_guarded_one(stand, c
                              " be examined; make it a real folder in your home, not one behind a link, and try again"]
 
 
-def test_install_refuses_a_home_the_guard_cannot_use(stand, tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    stand.home_dir = install.Path("relative/home")
-    stand.home_dir.mkdir(parents=True)
+def test_install_refuses_a_home_the_guard_cannot_use(stand, tmp_path, capsys):
+    """The account's own home folder, here a link that leads to itself."""
+    stand.home_dir = tmp_path / "round-and-round"
+    stand.home_dir.symlink_to(stand.home_dir)
     assert stand.install() == 20
-    assert _said(capsys) == ["nothing was installed: the home folder relative/home is not an absolute path, or cannot"
-                             " be examined; set HOME to your home folder and try again"]
-    assert _untouched(stand)
+    assert _said(capsys) == [f"nothing was installed: your home folder {stand.home_dir} cannot be examined; {FIX}"]
+    assert stand.launchd.calls == [] and not stand.cell.exists()
 
 
 def test_the_refusal_touches_nothing_in_the_guarded_folder(stand):
@@ -632,18 +737,23 @@ def test_install_replaces_an_older_plist_of_its_own(stand):
     assert stand.item() == install.plist(stand.python, stand.gate_root) == stand.launchd.holds()
 
 
-@pytest.mark.parametrize("why", ["the cell ignores it", "launchd refuses the stop", "bootout does not come back"])
-def test_a_cell_that_does_not_stop_changes_nothing(stand, capsys, why):
+@pytest.mark.parametrize("told, said", [(0, "it was told to stop and may still end"),
+                                        (36, "it was told to stop and may still end"), (-1, "it may still end"),
+                                        (3, "it may still end"), (113, "it may still end"), (1, None), (5, None)])
+def test_a_cell_that_does_not_stop_keeps_its_item(stand, capsys, told, said):
+    """Nothing was changed only when launchd refused the stop. Once it has accepted it, or did not say, the cell may
+    end any moment: then nothing watches until the next login, and the line must not deny it. 3 and 113 are "no such
+    cell", and `print` shows one: nobody knows then."""
     old = stand.earlier()
     before, start = _file(stand.plist), stand.clock.now
-    if why == "the cell ignores it":
-        stand.launchd.stops_in = None
-    else:
+    if told in (1, 5):
         stand.launchd.refuses.add("bootout")
-        if why == "bootout does not come back":
-            stand.launchd.answers["bootout"] = -1
+    stand.launchd.stops_in, stand.launchd.answers["bootout"] = None, told
     assert stand.install() == 20
-    assert _said(capsys) == [NOT_STOPPED]
+    then = "run `gate sense uninstall` and try again, or log out and in"
+    assert _said(capsys) == [f"nothing was changed: the cell that is running did not stop; {then}" if said is None else
+                             f"nothing was installed: the earlier cell did not stop within 30 s; {said}; {ITEM_STAYS};"
+                             f" {then}"]
     assert stand.launchd.story() == ["bootout", "print"]
     assert _file(stand.plist) == before and stand.item() == old == stand.launchd.holds() and stand.beside() == {}
     assert 29.0 <= stand.clock.now - start <= 31.0                   # waited for, and not for ever
@@ -657,8 +767,8 @@ def test_install_takes_no_answer_but_113_for_gone(stand, capsys, answer, earlier
     old = stand.earlier() if earlier else None
     stand.launchd.answers["print"] = answer
     assert stand.install() == 20
-    assert _said(capsys) == [f"nothing was installed: {NOT_SAID}; {TOLD}; {ITEM_STAYS}; {LOG_OUT}" if earlier else
-                             f"nothing was changed: {NOT_SAID}; {LOG_OUT}"]
+    assert _said(capsys) == [f"nothing was installed: {NOT_SAID}; it was told to stop and may still end; {ITEM_STAYS};"
+                             f" {LOG_OUT}" if earlier else f"nothing was changed: {NOT_SAID}; {LOG_OUT}"]
     assert stand.launchd.story() == ["bootout", "print"]
     assert stand.item() == old and stand.beside() == {}
 
@@ -739,6 +849,128 @@ def test_a_failed_install_says_what_is_left(stand, capsys, item_stays, cell_stay
 
 
 @pytest.mark.parametrize("earlier", [True, False])
+@pytest.mark.parametrize("bootstrap", ["succeeds", "fails", "hangs", "is interrupted"])
+@pytest.mark.parametrize("item_stays", [False, True])
+def test_from_the_rename_on_a_look_that_fails_changes_no_way_out(stand, capsys, bootstrap, earlier, item_stays):
+    """The rename has returned, so the item is this install's: it goes, the cell is stopped, and the line says what is
+    left without claiming what nobody could see. (A folder that lost its search permission refuses every removal too;
+    there is no temporary file any more, so none is said to stay.)"""
+    if earlier:
+        stand.earlier()
+        stand.launchd.stops_in = 0.5
+    with pytest.MonkeyPatch.context() as mp:
+        def blind():
+            _blind(mp, stand)
+            if item_stays:                                            # no name in there can be removed
+                mp.setattr(install.os, "unlink", _raises(OSError(errno.EACCES, os.strerror(errno.EACCES)), always=True))
+            if bootstrap == "is interrupted":
+                raise KeyboardInterrupt
+        stand.launchd.after["bootstrap"] = blind
+        if bootstrap == "hangs":
+            stand.launchd.takes["bootstrap"] = 60
+        elif bootstrap == "fails":
+            stand.launchd.refuses.add("bootstrap")
+        if bootstrap == "is interrupted":
+            with pytest.raises(KeyboardInterrupt):
+                stand.install()
+        else:
+            assert stand.install() == (0 if bootstrap == "succeeds" else 20)
+    if bootstrap == "succeeds":
+        assert _said(capsys) == [_installed(stand)] and stand.launchd.holds() == stand.item() is not None
+        return
+    assert stand.launchd.holds() is None and (stand.item() is not None) == item_stays and stand.beside() == {}
+    left = (f"the startup item {stand.plist} could not be removed ({os.strerror(errno.EACCES)}): remove it by hand"
+            if item_stays else f"whether the startup item {stand.plist} is gone could not be seen"
+                               f" ({os.strerror(errno.EIO)}): look there yourself")
+    why, then = {"fails": ("launchd did not load the cell (launchctl bootstrap ended with 5)", LOG_OUT),
+                 "hangs": ("launchctl did not finish loading the cell", LOG_OUT),
+                 "is interrupted": ("it was interrupted", AGAIN)}[bootstrap]
+    assert _said(capsys) == [f"nothing was installed: {why}; {left}, or a cell may start at login; {then}"]
+
+
+def test_an_item_that_something_else_replaced_does_not_hide_the_new_cell(stand, capsys):
+    """The rename has returned: from then on the way out does not depend on what stands at the name."""
+    old = stand.earlier()
+    stand.launchd.answers["bootstrap"] = -1
+
+    def replaced():
+        stand.plist.unlink()
+        stand.plist.write_bytes(old)
+    stand.launchd.after["bootstrap"] = replaced
+    assert stand.install() == 20
+    assert stand.launchd.holds() is None and stand.item() is None
+    assert _said(capsys) == [f"nothing was installed: launchctl did not finish loading the cell; {GONE_NOW}; {LOG_OUT}"]
+
+
+@pytest.mark.parametrize("step", ["renamed", "rename"])
+def test_a_ctrl_c_at_the_rename_with_a_look_that_fails_takes_the_full_way_out(stand, capsys, step):
+    """Whether the item has the name can only be seen, and it cannot be seen: it counts as done, and nothing stays."""
+    stand.earlier()
+    with pytest.MonkeyPatch.context() as mp:
+        _ctrl_c(stand, mp, step)
+        _blind(mp, stand)
+        with pytest.raises(KeyboardInterrupt):
+            stand.install()
+    assert stand.item() is None and stand.beside() == {} and stand.launchd.holds() is None
+    assert stand.launchd.story() == ["bootout", "print", "bootout", "print"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; whether the startup item {stand.plist} is"
+                             f" gone could not be seen ({os.strerror(errno.EIO)}): look there yourself, or a cell may"
+                             f" start at login; {AGAIN}"]
+
+
+def test_a_failed_rename_with_a_look_that_fails_never_says_that_none_starts(stand, capsys):
+    """A folder that lost its search permission during the wait: the earlier item is where it was, and nobody can see
+    it. The temporary file cannot be removed either, and that is said."""
+    old = stand.earlier()
+    with pytest.MonkeyPatch.context() as mp:
+        denied = _raises(OSError(errno.EACCES, os.strerror(errno.EACCES)), always=True)
+        mp.setattr(install.os, "rename", denied)
+        mp.setattr(install.os, "unlink", denied)
+        _blind(mp, stand, errno.EACCES)
+        assert stand.install() == 20
+    assert stand.item() == old and stand.launchd.story() == ["bootout", "print"]
+    (temporary, _), = stand.beside().items()
+    why = os.strerror(errno.EACCES)
+    assert _said(capsys) == [f"nothing was installed: the startup item cannot take its name {stand.plist} ({why});"
+                             f" {STOPPED}; whether its startup item is still in place could not be seen ({why});"
+                             f" {_stays(stand, temporary, why)}; {FIX}"]
+    assert stand.uninstall() == 0 and stand.beside() == {}
+
+
+def test_a_temporary_file_that_somebody_else_removed_does_not_cost_the_earlier_item(stand, capsys):
+    """The rename finds nothing to rename. The item at the name is not this install's, whatever became of its own."""
+    old = stand.earlier()
+    before = _file(stand.plist)
+
+    def gone():
+        for name in stand.beside():
+            (stand.plist.parent / name).unlink()
+    stand.launchd.after["bootout"] = gone
+    assert stand.install() == 20
+    assert stand.item() == old and _file(stand.plist) == before and stand.launchd.story() == ["bootout", "print"]
+    assert _said(capsys) == [f"nothing was installed: the startup item cannot take its name {stand.plist}"
+                             f" ({os.strerror(errno.ENOENT)}); {STOPPED}; {ITEM_STAYS}; {FIX}"]
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+def test_a_rename_that_reports_an_error_after_its_work_is_a_rename(stand, capsys, earlier):
+    if earlier:
+        stand.earlier()
+    real = os.rename
+
+    def rename(*args, **kwargs):
+        real(*args, **kwargs)
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(install.os, "rename", rename)
+        assert stand.install() == 20
+    assert stand.item() is None and stand.beside() == {} and stand.launchd.holds() is None
+    assert _said(capsys) == [f"nothing was installed: the startup item cannot take its name {stand.plist}"
+                             f" ({os.strerror(errno.EIO)}); {GONE_NOW}; {FIX}"]
+
+
+@pytest.mark.parametrize("earlier", [True, False])
 @pytest.mark.parametrize("error, why", [(OSError(errno.EIO, os.strerror(errno.EIO)), os.strerror(errno.EIO)),
                                         (RuntimeError("boom"), "an unexpected error, RuntimeError")])
 def test_an_item_that_cannot_take_its_name_leaves_the_earlier_one(stand, capsys, error, why, earlier):
@@ -792,7 +1024,8 @@ def test_a_link_planted_at_the_temporary_name_is_not_followed(stand, tmp_path, m
     assert stand.install() == 20
     assert target.read_text() == "untouched" and planted.is_symlink()                       # not ours: left alone
     assert stand.launchd.calls == [] and stand.item() == old
-    assert len(_said(capsys)) == 1
+    assert _said(capsys) == [f"nothing was changed: the startup item cannot be written into {stand.plist.parent}"
+                             f" ({os.strerror(errno.EEXIST)}); {FIX}"]
 
 
 @pytest.mark.parametrize("what", ["a link", "a file"])
@@ -852,6 +1085,36 @@ def test_plist_is_written_in_one_step(stand):
     assert flags & os.O_EXCL and flags & os.O_NOFOLLOW and mode == 0o600
     assert os.listdir(stand.plist.parent) == [stand.plist.name]                     # the temporary name is gone
     assert stand.item() == install.plist(stand.python, stand.gate_root)
+
+
+def test_the_item_is_written_whole_when_the_system_takes_it_in_pieces(stand):
+    """A write may take fewer bytes than it is given, and says so only by its result."""
+    pieces, real = [], os.write
+
+    def short(fd, data):
+        pieces.append(real(fd, data[:100]))
+        return pieces[-1]
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(install.os, "write", short)
+        assert stand.install() == 0
+    assert len(pieces) > 5 and max(pieces) <= 100
+    assert stand.item() == install.plist(stand.python, stand.gate_root) == stand.launchd.holds()
+
+
+@pytest.mark.parametrize("call", ["write", "fsync"])
+def test_a_temporary_file_that_stays_is_said(stand, capsys, call):
+    """Then something was changed after all. An `uninstall` removes it."""
+    old = stand.earlier()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(install.os, call, _raises(OSError(errno.EIO, os.strerror(errno.EIO))))
+        mp.setattr(install.os, "unlink", _raises(OSError(errno.EROFS, os.strerror(errno.EROFS)), always=True))
+        assert stand.install() == 20
+    (temporary, _), = stand.beside().items()
+    assert stand.item() == old == stand.launchd.holds() and stand.launchd.calls == []
+    stays = _stays(stand, temporary, os.strerror(errno.EROFS))
+    assert _said(capsys) == [f"nothing was installed: the startup item cannot be written into {stand.plist.parent}"
+                             f" ({os.strerror(errno.EIO)}); {stays}; {FIX}"]
 
 
 @pytest.mark.parametrize("call", ["write", "fsync"])
@@ -920,7 +1183,7 @@ def test_a_ctrl_c_while_the_item_is_written_changes_nothing(stand, capsys, step,
     _interrupted_install(stand, step)
     assert stand.launchd.calls == [] and stand.beside() == {}
     assert stand.item() == old == stand.launchd.holds() and (not earlier or _file(stand.plist) == before)
-    assert _said(capsys) == ["nothing was changed: it was interrupted"]
+    assert _said(capsys) == [f"nothing was changed: it was interrupted; {AGAIN}"]
 
 
 @pytest.mark.parametrize("step, cell", [("bootout", NOT_SAID), ("print", TOLD), ("sleep", TOLD), ("rename", STOPPED)])
@@ -933,7 +1196,7 @@ def test_a_ctrl_c_before_the_rename_leaves_the_earlier_item(stand, capsys, step,
     _interrupted_install(stand, step)
     assert stand.beside() == {} and stand.item() == old and _file(stand.plist) == before
     assert [args[0] for args in stand.launchd.calls if args[0] != "print"] == ["bootout"]
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {cell}; {ITEM_STAYS}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {cell}; {ITEM_STAYS}; {AGAIN}"]
 
 
 @pytest.mark.parametrize("step, outcome", [("bootout", "nothing was installed"), ("print", "nothing was changed"),
@@ -942,7 +1205,28 @@ def test_a_ctrl_c_before_the_rename_without_an_earlier_cell(stand, capsys, step,
     """As soon as launchd has said that no cell was loaded, it is known that nothing was changed."""
     _interrupted_install(stand, step)
     assert stand.beside() == {} and stand.item() is None and "bootstrap" not in stand.launchd.story()
-    assert _said(capsys) == [f"{outcome}: it was interrupted"]
+    assert _said(capsys) == [f"{outcome}: it was interrupted; {AGAIN}"]
+
+
+@pytest.mark.parametrize("told", [1, 5])
+def test_a_ctrl_c_after_launchd_refused_the_stop_changed_nothing(stand, capsys, told):
+    old = stand.earlier()
+    stand.launchd.refuses.add("bootout")
+    stand.launchd.answers["bootout"] = told
+    _interrupted_install(stand, "sleep")
+    assert stand.item() == old == stand.launchd.holds() and stand.beside() == {}
+    assert _said(capsys) == [f"nothing was changed: it was interrupted; {AGAIN}"]
+
+
+@pytest.mark.parametrize("told", [1, 5, -1])
+def test_a_cell_that_went_although_the_stop_was_refused_is_not_called_unchanged(stand, capsys, told):
+    """`bootout` failed to say so, but the cell is gone: that much launchd has said."""
+    old = stand.earlier()
+    stand.launchd.answers["bootout"] = told
+    _interrupted_install(stand, "rename")
+    assert stand.item() == old and stand.launchd.holds() is None
+    assert _said(capsys) == ["nothing was installed: it was interrupted; the earlier cell is not loaded now;"
+                             f" {ITEM_STAYS}; {AGAIN}"]
 
 
 def test_an_earlier_cell_that_was_stopping_already_is_told_apart_from_none(stand, capsys):
@@ -950,7 +1234,7 @@ def test_an_earlier_cell_that_was_stopping_already_is_told_apart_from_none(stand
     stand.launchd.ends_at = stand.clock.now + 5.0                    # `bootout` answers 36: already in progress
     _interrupted_install(stand, "sleep")
     assert stand.item() == old and stand.beside() == {}
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}; {ITEM_STAYS}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}; {ITEM_STAYS}; {AGAIN}"]
 
 
 def test_an_earlier_item_that_is_a_link_is_looked_at_and_not_followed(stand, tmp_path, capsys):
@@ -973,7 +1257,7 @@ def test_an_earlier_item_that_is_a_link_is_looked_at_and_not_followed(stand, tmp
             stand.install()
     assert not any(str(path).endswith(stand.plist.name) for path in followed)
     assert stand.plist.is_symlink() and stand.beside() == {}
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}; {ITEM_STAYS}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}; {ITEM_STAYS}; {AGAIN}"]
 
 
 def test_a_ctrl_c_while_a_cell_without_an_item_stops_says_that_it_has_none(stand, capsys):
@@ -982,7 +1266,7 @@ def test_a_ctrl_c_while_a_cell_without_an_item_stops_says_that_it_has_none(stand
     stand.launchd.stops_in = 1.0
     _interrupted_install(stand, "sleep")
     assert stand.beside() == {} and stand.item() is None
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}, and it has no startup item"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {TOLD}, and it has no startup item; {AGAIN}"]
 
 
 @pytest.mark.parametrize("earlier", [True, False])
@@ -995,7 +1279,7 @@ def test_a_ctrl_c_from_the_rename_on_leaves_nothing_behind(stand, capsys, step, 
         stand.launchd.stops_in = 1.0
     _interrupted_install(stand, step)
     assert stand.item() is None and stand.beside() == {} and stand.launchd.holds() is None
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {GONE_NOW}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {GONE_NOW}; {AGAIN}"]
 
 
 @pytest.mark.parametrize("failure", ["the cell does not stop", "the rename fails"])
@@ -1024,7 +1308,7 @@ def test_a_ctrl_c_on_the_way_out_before_the_rename_spares_the_earlier_item(stand
     assert stand.item() == old and _file(stand.plist) == before and stand.beside() == {}
     assert [args[0] for args in stand.launchd.calls if args[0] != "print"] == ["bootout"]
     cell = STOPPED if failure == "the rename fails" else TOLD
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {cell}; {ITEM_STAYS}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {cell}; {ITEM_STAYS}; {AGAIN}"]
 
 
 @pytest.mark.parametrize("step", ["unlink", "bootout", "print", "sleep"])
@@ -1039,7 +1323,7 @@ def test_a_ctrl_c_during_the_clean_up_starts_it_again(stand, capsys, step):
         with pytest.raises(KeyboardInterrupt):
             stand.install()
     assert stand.item() is None and stand.beside() == {} and stand.launchd.holds() is None
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; {GONE_NOW}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; {GONE_NOW}; {AGAIN}"]
 
 
 @pytest.mark.parametrize("verb", ["bootout", "print"])
@@ -1050,7 +1334,8 @@ def test_a_second_ctrl_c_cannot_keep_the_startup_item(stand, capsys, verb):
     with pytest.raises(KeyboardInterrupt):
         stand.install()
     assert stand.item() is None and stand.beside() == {}
-    assert _said(capsys) == [f"nothing was installed: it was interrupted; the startup item is gone, but {MAY_RUN}"]
+    assert _said(capsys) == [f"nothing was installed: it was interrupted; the startup item is gone, but {MAY_RUN};"
+                             f" {UNINSTALL}"]
 
 
 def test_a_second_ctrl_c_at_the_removal_itself_is_said(stand, capsys):
@@ -1062,7 +1347,67 @@ def test_a_second_ctrl_c_at_the_removal_itself_is_said(stand, capsys):
             stand.install()
     assert stand.item() is not None
     assert _said(capsys) == [f"nothing was installed: it was interrupted; the startup item {stand.plist} could not be"
-                             f" removed (it was not tried): remove it by hand; {MAY_RUN}"]
+                             f" removed (it was not tried): remove it by hand; {MAY_RUN}; {UNINSTALL}"]
+
+
+@pytest.mark.parametrize("step", ["renamed", "rename"])
+def test_a_second_ctrl_c_before_the_way_out_has_looked_at_the_rename(stand, capsys, step):
+    """The first came as the rename was called, or as it returned: only the disk can say whether it was done. The line
+    looks itself, so it never says that the earlier item is in place when the new one is."""
+    old = stand.earlier()
+    stop, real = _raises(KeyboardInterrupt()), os.lstat
+    with pytest.MonkeyPatch.context() as mp:
+        _ctrl_c(stand, mp, step)
+        mp.setattr(install.os, "lstat",
+                   lambda path, *, dir_fd=None: (dir_fd is not None and stop()) or real(path, dir_fd=dir_fd))
+        with pytest.raises(KeyboardInterrupt):
+            stand.install()
+    if step == "renamed":
+        assert stand.item() == install.plist(stand.python, stand.gate_root) and stand.beside() == {}
+        left = [f"the startup item {stand.plist} could not be removed (it was not tried): remove it by hand", MAY_RUN,
+                UNINSTALL]
+    else:
+        (temporary, _), = stand.beside().items()
+        assert stand.item() == old
+        left = [STOPPED, ITEM_STAYS, _stays(stand, temporary, "it was not tried"), AGAIN]
+    assert _said(capsys) == ["; ".join(["nothing was installed: it was interrupted", *left])]
+    assert stand.uninstall() == 0 and stand.item() is None and stand.beside() == {}
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+@pytest.mark.parametrize("step", ["write", "print", "rename"])
+def test_a_second_ctrl_c_that_keeps_the_temporary_file_is_said(stand, capsys, step, earlier):
+    """Then something was changed after all. An `uninstall` removes it."""
+    old = stand.earlier() if earlier else None
+    with pytest.MonkeyPatch.context() as mp:
+        _ctrl_c(stand, mp, step)
+        mp.setattr(install.os, "unlink", _raises(KeyboardInterrupt(), always=True))
+        with pytest.raises(KeyboardInterrupt):
+            stand.install()
+    (temporary, _), = stand.beside().items()
+    assert stand.item() == old
+    cell = {"write": [], "print": [TOLD, ITEM_STAYS], "rename": [STOPPED, ITEM_STAYS]}[step] if earlier else []
+    assert _said(capsys) == ["; ".join(["nothing was installed: it was interrupted", *cell,
+                                        _stays(stand, temporary, "it was not tried"), AGAIN])]
+    assert stand.uninstall() == 0 and stand.beside() == {}
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_a_second_ctrl_c_names_no_temporary_file_that_is_not_there(stand, capsys, made):
+    """The second one comes when the file has just gone, or the first one came before it was made."""
+    old, real_open, real_unlink = stand.earlier(), os.open, os.unlink
+    stop = _raises(KeyboardInterrupt(), always=True)
+    with pytest.MonkeyPatch.context() as mp:
+        if made:
+            _ctrl_c(stand, mp, "write")
+        else:
+            mp.setattr(install.os, "open", lambda path, flags, *args, **kwargs:
+                       stop() if flags & os.O_CREAT else real_open(path, flags, *args, **kwargs))
+        mp.setattr(install.os, "unlink", lambda *a, **k: (made and real_unlink(*a, **k)) or stop())
+        with pytest.raises(KeyboardInterrupt):
+            stand.install()
+    assert stand.beside() == {} and stand.item() == old == stand.launchd.holds()
+    assert _said(capsys) == [f"nothing was changed: it was interrupted; {AGAIN}"]
 
 
 def test_an_error_nobody_foresaw_takes_the_same_way_out_and_is_not_called_a_ctrl_c(stand, capsys):
@@ -1072,14 +1417,15 @@ def test_an_error_nobody_foresaw_takes_the_same_way_out_and_is_not_called_a_ctrl
         with pytest.raises(RuntimeError):
             stand.install()
     assert stand.item() == old == stand.launchd.holds() and stand.beside() == {} and stand.launchd.calls == []
-    assert _said(capsys) == ["nothing was changed: an unexpected error stopped it"]
+    assert _said(capsys) == [f"nothing was changed: an unexpected error stopped it; {AGAIN}"]
     stand.launchd.stops_in = 5.0
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(stand.clock, "sleep", _raises(RuntimeError("boom")))
         with pytest.raises(RuntimeError):
             stand.uninstall()
     assert stand.item() is None
-    assert _said(capsys) == [f"not finished: an unexpected error stopped it; the startup item is gone, but {MAY_RUN}"]
+    assert _said(capsys) == ["not finished: an unexpected error stopped it; the startup item is gone, but"
+                             f" {MAY_RUN}; {UNINSTALL} again"]
 
 
 # --- what install says about the package -------------------------------------------------------------------------
@@ -1181,6 +1527,16 @@ def test_uninstall_does_not_claim_what_bootout_left_open(stand, capsys, answer):
     assert _said(capsys) == ["nothing is left: no cell is loaded and none starts at login"]
 
 
+def test_uninstall_does_not_say_nothing_was_installed_of_a_cell_it_has_seen(stand, capsys):
+    """`bootout` knew no such cell, `print` showed one, and it went: only the end is known."""
+    stand.earlier()
+    stand.plist.unlink()
+    stand.launchd.stops_in, stand.launchd.answers["bootout"] = 0.5, 3
+    assert stand.uninstall() == 0
+    assert stand.launchd.holds() is None
+    assert _said(capsys) == ["nothing is left: no cell is loaded and none starts at login"]
+
+
 @pytest.mark.parametrize("what", ["LaunchAgents is a file", "Library is a file", "LaunchAgents is a dangling link"])
 def test_uninstall_where_there_can_be_no_plist_is_ok(stand, tmp_path, capsys, what):
     if what == "Library is a file":
@@ -1223,6 +1579,52 @@ def test_uninstall_never_says_removed_while_the_cell_is_loaded(stand, capsys, wh
     assert 29.0 <= stand.clock.now - start <= 31.0
 
 
+@pytest.mark.parametrize("cell_stays", [False, True])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_uninstall_says_so_when_the_item_is_back_after_the_wait(stand, capsys, cell_stays, interrupted):
+    """A sync tool, or an install in another window, may put it there again while the cell stops."""
+    old = stand.earlier()
+    stand.launchd.stops_in = None if cell_stays else 1.0
+    stand.launchd.after["bootout"] = lambda: _put(stand, old)
+    with pytest.MonkeyPatch.context() as mp:
+        if interrupted:
+            _ctrl_c(stand, mp, "sleep")
+            with pytest.raises(KeyboardInterrupt):
+                stand.uninstall()
+        else:
+            assert stand.uninstall() == 20
+    assert stand.item() == old
+    back = f"the startup item {stand.plist} is back, put there by something else: run `gate sense uninstall`"
+    left = (f"{back}; {MAY_RUN}; {UNINSTALL} again" if cell_stays or interrupted else
+            f"{back}, or a cell may start at login")
+    assert _said(capsys) == [f"not finished: it was interrupted; {left}" if interrupted else f"not finished: {left}"]
+
+
+def test_uninstall_does_not_say_finished_when_the_last_look_cannot_be_made(stand, capsys):
+    stand.earlier()
+    with pytest.MonkeyPatch.context() as mp:
+        stand.launchd.after["bootout"] = lambda: _blind(mp, stand)
+        assert stand.uninstall() == 20
+    assert stand.item() is None and stand.launchd.holds() is None
+    assert _said(capsys) == [f"not finished: whether the startup item {stand.plist} is gone could not be seen"
+                             f" ({os.strerror(errno.EIO)}): look there yourself, or a cell may start at login"]
+
+
+def test_an_item_that_goes_after_all_is_gone(stand, capsys):
+    """The removal reported an error, but nothing stands at the name when the line is said."""
+    stand.earlier()
+    real = os.unlink
+
+    def unlink(path, *, dir_fd=None):
+        real(path, dir_fd=dir_fd)
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(install.os, "unlink", unlink)
+        assert stand.uninstall() == 0
+    assert _said(capsys) == [_removed(stand.home_dir / "an-older-gate-home" / "sense")]
+
+
 @pytest.mark.parametrize("answer", [-1, 0, 1, 3, 5, 36, 37, 112, 125])
 @pytest.mark.parametrize("installed", [True, False])
 def test_uninstall_takes_no_answer_but_113_for_gone(stand, capsys, answer, installed):
@@ -1261,10 +1663,11 @@ def test_uninstall_boots_out_even_when_the_plist_is_gone(stand, capsys):
     assert _said(capsys) == [_removed()]                              # nothing says where its record is
 
 
-def test_uninstall_removes_a_link_not_its_target(stand, tmp_path, capsys):
-    target = tmp_path / "elsewhere.plist"
-    target.write_bytes(install.plist(stand.python, tmp_path / "not-asked"))
+@pytest.mark.parametrize("where", ["elsewhere", "beside it"])
+def test_uninstall_removes_a_link_not_its_target(stand, tmp_path, capsys, where):
     stand.plist.parent.mkdir(parents=True)
+    target = (tmp_path if where == "elsewhere" else stand.plist.parent) / "elsewhere.plist"
+    target.write_bytes(install.plist(stand.python, tmp_path / "not-asked"))
     stand.plist.symlink_to(target)
     assert stand.uninstall() == 0
     assert not os.path.lexists(stand.plist) and target.exists()
@@ -1341,6 +1744,27 @@ def test_uninstall_never_opens_a_pipe_at_the_plists_name(stand, capsys):
     assert not os.path.lexists(stand.plist) and _said(capsys) == [_removed()]
 
 
+def test_uninstall_lists_and_reads_nothing_in_a_guarded_folder(stand, capsys):
+    """`~/Library` was led into Documents after the install. The item goes by its name, as the owner asked; nothing
+    there is opened, listed or looked at. So a leftover beside it stays, and that the item did not come back is not
+    known."""
+    documents = stand.home_dir / "Documents"
+    agents = documents / "lib" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    (stand.home_dir / "Library").symlink_to(documents / "lib")
+    _put(stand, install.plist(stand.python, stand.gate_root))
+    (agents / OURS[0]).write_bytes(b"x")
+    (agents / "private.txt").write_text("private")
+    ids, seen = sense_touch.guarded_ids([documents]), []
+    with pytest.MonkeyPatch.context() as mp:
+        at_call = sense_touch.record(mp, seen, ids)
+        assert stand.uninstall() == 20
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+    assert sorted(os.listdir(agents)) == sorted([OURS[0], "private.txt"]) and stand.launchd.holds() is None
+    assert _said(capsys) == [f"not finished: whether the startup item {stand.plist} is gone could not be seen (it is in"
+                             " a folder the system guards): look there yourself, or a cell may start at login"]
+
+
 OURS = [f".{LABEL}.0123456789abcdef.tmp", f".{LABEL}.{'f' * 16}.tmp"]
 NOT_OURS = [f".{LABEL}.{'a' * 15}.tmp", f".{LABEL}.{'a' * 17}.tmp", f".{LABEL}.{'g' * 16}.tmp",
             f".{LABEL}.ABCDEF0123456789.tmp", f"{LABEL}.{'b' * 16}.tmp", f".{LABEL}.{'c' * 16}.tmp.plist",
@@ -1403,7 +1827,25 @@ def test_a_ctrl_c_cannot_keep_the_startup_item(stand, capsys, step):
         with pytest.raises(KeyboardInterrupt):
             stand.uninstall()
     assert stand.item() is None
-    assert _said(capsys) == [f"not finished: it was interrupted; the startup item is gone, but {MAY_RUN}"]
+    assert _said(capsys) == [f"not finished: it was interrupted; the startup item is gone, but {MAY_RUN}; {UNINSTALL}"
+                             " again"]
+
+
+def test_a_ctrl_c_after_the_last_step_of_uninstall_says_that_it_is_done(stand, capsys):
+    stand.install()
+    capsys.readouterr()
+    real = install._Cell.stop
+
+    def stop(cell):
+        real(cell)
+        raise KeyboardInterrupt
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(install._Cell, "stop", stop)
+        with pytest.raises(KeyboardInterrupt):
+            stand.uninstall()
+    assert stand.item() is None and stand.launchd.holds() is None
+    assert _said(capsys) == [f"removed: it was interrupted, but {GONE_NOW}"]
 
 
 # --- the cell never installs itself, and every path is shown safely ----------------------------------------------
@@ -1450,8 +1892,22 @@ def _said_with_an_odd_path(stand, case):
         (stand.home_dir / "Library").symlink_to(stand.home_dir / "Documents")
         assert stand.install() == 20
     elif case == "home folder":
-        stand.home_dir = install.Path("no-root") / stand.home_dir.name
+        stand.home_dir.rmdir()
+        stand.home_dir.symlink_to(stand.home_dir)                     # it leads to itself
         assert stand.install() == 20
+    elif case in ("another HOME", "the account's home"):
+        stand.account, plain = stand.home_dir, stand.home_dir.parent
+        if case == "another HOME":
+            stand.account, stand.home_dir = plain, stand.account
+        else:
+            stand.home_dir = plain
+        assert stand.install() == 20
+    elif case == "the temporary file":
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(install.os, "write", _raises(OSError(errno.EIO, "io")))
+            mp.setattr(install.os, "unlink", _raises(OSError(errno.EIO, "io"), always=True))
+            mp.setattr(install, "_why", lambda error: "io")
+            assert stand.install() == 20
     elif case == "a path a plist cannot hold":
         stand.home = Home(stand.home_dir / "gate")
         assert stand.install() == 20
@@ -1474,6 +1930,7 @@ def _said_with_an_odd_path(stand, case):
 
 @pytest.mark.parametrize("case", ["installed", "record kept", "cell folder", "guarded package",
                                   "guarded startup folder", "home folder", "a path a plist cannot hold",
+                                  "another HOME", "the account's home", "the temporary file",
                                   "startup folder", "write", "rename and the item that stays",
                                   "uninstall and the item that stays"])
 def test_every_path_said_by_install_and_uninstall_is_made_visible(stand, capsys, case):
