@@ -705,6 +705,89 @@ def cmd_attest(args, home: Home) -> int:
     return EXIT_OK
 
 
+# --- the watching cell (gate sense) ------------------------------------------------------------------------------
+# None of these needs an enrolled gate. `run` and `install` create the cell's folder; the reports read the record only.
+
+
+def cmd_sense_run(args, home: Home) -> int:
+    from .sense import observer
+    return observer.run(home, once=args.once, agent=args.agent)
+
+
+def _sense_error(text: object) -> str:
+    """A line for `gate: ...` on stderr, folded where a terminal window of 80 columns would cut it."""
+    import textwrap
+    return textwrap.fill(f"gate: {text}", 80, subsequent_indent="  ").removeprefix("gate: ")
+
+
+def _sense_page(make) -> int:
+    """Print a page of the reports. `make(reports)` gives its text and the exit code; a record that cannot be read
+    gives one line and 23. A letter that the terminal cannot show is printed as an escape."""
+    import contextlib
+    import sys
+
+    from .sense import reports
+    try:
+        text, exit_code = make(reports)
+    except reports.Unreadable as exc:
+        prompts.say(f"gate: {_sense_error(exc)}")
+        return EXIT_UNHEALTHY
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    with contextlib.suppress(BrokenPipeError):           # the reader has seen enough, as `| head` does
+        print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+    return exit_code
+
+
+def cmd_sense_status(args, home: Home) -> int:
+    return _sense_page(lambda reports: (reports.status(reports.folder_of(home), clock.now()), EXIT_OK))
+
+
+def cmd_sense_report(args, home: Home) -> int:
+    from .sense import reports
+    now = clock.now()
+    day = args.day if args.day is not None else _date(now)
+    try:
+        reports.day_bounds(day)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from None
+    return _sense_page(lambda reports: (reports.report(reports.folder_of(home), day, now, every=args.all), EXIT_OK))
+
+
+def cmd_sense_eval(args, home: Home) -> int:
+    from .sense import rules
+    if args.days is not None and not 1 <= args.days <= 1_000_000:
+        raise UsageError("--days counts whole days, from 1 to 1000000")
+    try:
+        rule_set = rules.load_path(Path(args.rules))
+    except ValueError as exc:
+        raise UsageError(_sense_error(f"the rules file cannot be used: {prompts.visible(exc)}")) from None
+    now = clock.now()
+    since = now - args.days * 86_400 if args.days is not None else None
+
+    def page(reports) -> tuple[str, int]:
+        text, met = reports.evaluation(reports.folder_of(home), rule_set, since, now)
+        return text, EXIT_OK if met else 1
+
+    return _sense_page(page)
+
+
+def cmd_sense_install(args, home: Home) -> int:
+    import os
+    import sys
+
+    import tesseract_gate
+    from .sense import install
+    need_terminal()
+    return install.install(home, Path.home(), Path(os.path.abspath(sys.executable)),
+                           Path(os.path.abspath(tesseract_gate.__file__)).parent)
+
+
+def cmd_sense_uninstall(args, home: Home) -> int:
+    from .sense import install
+    need_terminal()
+    return install.uninstall(Path.home())
+
+
 # --- the parser -------------------------------------------------------------------------------------------------
 
 
@@ -844,6 +927,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_log_verify)
     p = log_sub.add_parser("repair", help="after a crash: accept the one entry past the remembered tip")
     p.set_defaults(handler=cmd_log_repair)
+
+    sense = sub.add_parser("sense", help="the watching cell: observes this Mac and changes nothing")
+    sense_sub = sense.add_subparsers(dest="sense_command", required=True)
+    p = sense_sub.add_parser("run", help="run the observer (macOS only)")
+    p.add_argument("--once", action="store_true",
+                   help="one look, then stop; one look can miss a program that is just starting")
+    p.add_argument("--agent", action="store_true", help="started by launchd")
+    p.set_defaults(handler=cmd_sense_run, mode_check=False, errands=False)
+    p = sense_sub.add_parser("status", help="is the observer alive, and what has it seen")
+    p.set_defaults(handler=cmd_sense_status)
+    p = sense_sub.add_parser("report", help="what was new on one day, and what would have alerted")
+    p.add_argument("--day", metavar="YYYY-MM-DD", help="a UTC day (default: today, UTC)")
+    p.add_argument("--all", action="store_true", help="cut nothing: every item of a list, every text to its end")
+    p.set_defaults(handler=cmd_sense_report)
+    p = sense_sub.add_parser("eval", help="replay the record under a rule file: 0 bar met, 1 not met or not judged yet")
+    p.add_argument("--rules", required=True, metavar="FILE")
+    p.add_argument("--days", type=int, metavar="N",
+                   help="replay from N days ago (default: from the first moment that can be judged)")
+    p.set_defaults(handler=cmd_sense_eval)
+    p = sense_sub.add_parser("install", help="start the cell at every login (macOS; the owner, at a terminal)")
+    p.set_defaults(handler=cmd_sense_install)
+    p = sense_sub.add_parser("uninstall", help="stop the cell and remove its startup item; the record is kept")
+    p.set_defaults(handler=cmd_sense_uninstall)
     return parser
 
 
@@ -886,7 +992,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
     home = Home.locate()
-    if selfcheck.current_mode(home) == "dev":
+    # `sense run` opens nothing of a gate home before it knows that no guarded folder holds it.
+    if getattr(args, "mode_check", True) and selfcheck.current_mode(home) == "dev":
         prompts.say(f"tesseract-gate: dev mode (no release statement for {__version__})")
     try:
         return args.handler(args, home)
@@ -907,7 +1014,8 @@ def main(argv: list[str] | None = None) -> int:
                     "stopping is in the log (gate status)")
         return EXIT_DENIED
     finally:
-        _after_command(home)
+        if getattr(args, "errands", True):               # `sense run` ends at once: launchd waits for it
+            _after_command(home)
 
 
 if __name__ == "__main__":  # pragma: no cover

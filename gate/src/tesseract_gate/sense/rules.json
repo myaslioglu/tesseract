@@ -1,0 +1,4 @@
+{"v": 1, "alert_at": 70, "act_at": 100, "window": 90000,
+ "weights": {"new_identity": 10, "new_code": 20, "user_writable_start": 30, "new_destination": 30,
+             "startup_new": 40, "startup_changed": 40, "startup_unreadable": 30, "started_by_startup": 30,
+             "new_signin_source": 70, "gate_file_changed": 70}}
