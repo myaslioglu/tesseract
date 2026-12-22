@@ -1,5 +1,6 @@
 """The colony of evolve-6: its days, bodies, hive, weather, arms and records."""
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -263,6 +264,28 @@ class Records(unittest.TestCase):
         genes = [Genes.random(np.random.default_rng(k)) for k in range(12)]
         w = World(Params(), 7, "whole", ancestors=[g.record() for g in genes])
         self.assertEqual([b.genes.record() for b in w.alive], [g.record() for g in genes])
+
+
+class Ancestors(unittest.TestCase):
+    """docs/evolve_ancestors.py: instincts that lived, not typed in."""
+
+    def run_it(self, out, *args):
+        script = Path(__file__).resolve().parent.parent / "docs" / "evolve_ancestors.py"
+        done = subprocess.run([sys.executable, str(script), "--seeds", "1", "2", "3", "--days", "40", "--jobs", "1",
+                               "--out", str(out), "--upkeep", "0.8", *args], capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(Path(out).read_text(encoding="utf-8"))
+
+    def test_ancestors_are_drawn_from_the_living(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = self.run_it(Path(tmp) / "a.json")
+            b = self.run_it(Path(tmp) / "b.json")
+            self.assertEqual(a, b)
+            self.assertEqual(len(a["genes"]), 12)
+            living = [json.dumps(g, sort_keys=True) for g in a["living"]]
+            self.assertTrue(all(json.dumps(g, sort_keys=True) in living for g in a["genes"]))
+            self.assertEqual(a["params"]["upkeep"], 0.8)
+            World(Params(upkeep=0.8), 5, "whole", ancestors=a["genes"]).run(3)         # they can begin a colony
 
 
 if __name__ == "__main__":
