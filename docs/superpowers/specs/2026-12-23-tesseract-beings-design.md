@@ -42,7 +42,7 @@ day 41  Ada, 3rd generation   energy 12, falling   brain sound   2 kin near
 day 42  Ada   my seal is broken: someone touched my genome
         repairs     hurt; alarm left for the others
 day 43  Ada   energy 31, calm
-        studies     curious: weak at two hops, 41 % -> 58 %
+        studies     curious: weak at the third craft, 41 % -> 49 %
 ```
 
 and of the colony:
@@ -117,13 +117,25 @@ A run is a colony of up to 40 beings, starting with 12 from one founder, over
 about 400 days. Beings live for weeks, not for one step: about 40 to 80 days,
 drawn at birth. A being whose energy reaches zero dies.
 
-**Food.** Feeding is answering questions at the depth the season asks (the
-k-hop task of `pill.py`), at the being's place in the Mandelbrot habitat; the
-income is its right answers times the fertility there, shared with others who
-feed at the same place that day. So a being that can answer more eats better,
-and learning pays through feeding. Upkeep and metabolic efficiency follow the
-neural world. Lean and rich seasons come and go, and the depth asked rises a
-few times over a run.
+**Crafts and food.** There are a few crafts, each a small question-and-answer
+task of its own, and each with its own food. A being has a small brain for each
+craft it has begun to learn (a `pill.py` transformer, smaller than today's), so
+that learning one never costs another: with one brain for everything, today's
+brains lose what they knew within a few study blocks (see "What the check of
+this design measured"). A craft rises by degrees over a week or two of study.
+Feeding is answering questions of the craft that promises the most that day;
+the income is the right answers times that food's richness, and each food's
+supply is shared by all who feed on it. So learning pays through feeding,
+knowing several crafts is a kind of insurance, and a colony may come to divide
+the work among its members. Upkeep and metabolic efficiency follow the neural
+world.
+
+**Place and season.** The colony lives together in one hive, so there is no
+walking about in this stage. The hive itself drifts slowly along the boundary
+of the Mandelbrot set, Tesseract's old habitat, and the richness of each food
+follows the terrain it passes: that is where lean and rich seasons, and the
+turn of what is worth knowing, come from. Many hives with places of their own
+belong to stage 3.
 
 **Threat.** Calm stretches and storms. In a storm an attack may come to a being
 on any day; if it gets through, it takes energy, poisons part of its memory and
@@ -135,15 +147,16 @@ it.
 
 These three pressures move at different times, so no single habit is good
 throughout a run. That is what makes a choice worth something, and the pilot
-must show it: the best fixed rule must do clearly worse in some phases of a run
-than a being that switches.
+must show it before any study: beings whose choices follow their state must
+live better than beings that do the same amounts of each work in an order that
+ignores it (the *rota* below).
 
 ## What a being can do, one thing a day
 
 | choice | what it does |
 |---|---|
-| feed | answers questions, earns energy by skill and place |
-| study | a block of training on the depth it is weakest at; costs energy |
+| feed | answers questions of the craft that promises most that day; earns energy by its skill and that food's richness |
+| study | a block of training on one craft: the one with the most to gain, by its own recent progress; costs energy |
 | guard | lowers the chance that an attack gets through for some days |
 | repair | restores its seal and drops the poison; only useful when hurt |
 | help | gives part of its energy to a being that has shown need |
@@ -154,32 +167,40 @@ than a being that switches.
 
 **Senses.** About fifteen numbers between 0 and 1: its energy and its change,
 tiredness, whether its seal holds, how long it is still on guard, its age, how
-well it has been answering at the depth asked, whether it has been getting
-better, how rich its place was last time, how recently it was attacked, and
-from the hive: how strong the alarm is, how much need there is, how many kin
-are near and how large the colony is. It is not told the season or the storm;
-it must read them from its senses.
+well it answers in each craft and whether it has been getting better, how rich
+its food was last time, how recently it was attacked, and from the hive: how
+strong the alarm is, how much need there is, how many of its kin live and how
+large the colony is. It is not told the season or the storm; it must read them
+from its senses.
 
 **Drives.** Hunger, danger, hurt, curiosity, care, the urge to breed,
 tiredness. Each is a simple function of the senses with a weight and a
 threshold in the genome. Together they are the being's wellbeing: the lower the
-unmet needs, the better it feels.
+unmet needs, the better it feels. **A need is met by what happens, not by the
+act:** hunger falls with energy won, curiosity with a skill that really rose,
+hurt with a seal that holds again, care when a being in need is relieved. A
+being also feels, more faintly, how its children fare, by a weight in its
+genome, so that breeding and helping can be worth something to it.
 
 **Instinct.** Each drive speaks for its own choice, as strongly as it is felt.
 
-**Mind.** A small network from senses and drives to one value for each choice,
-trained every evening on what followed its past choices, from a memory of its
-own recent days, with the change in its wellbeing as its reward. The mind is
-inherited, mutated; so are the brain and the drives.
+**Mind.** A small learner that gives each choice a value and is trained every
+evening on what followed its past choices, from a memory of its own recent days,
+with the change in its wellbeing over the following days as its reward (it looks
+about ten days ahead, less and less surely). It is built so that every value is
+a sum of parts, one for each sense: then it can always say which sense moved it.
+The mind is inherited, mutated; so are the crafts and the drives.
 
 **Choice.** A weighted blend of instinct and mind, drawn with a little chance.
 The weight of the mind is the being's trust in its own judgement: near zero at
 birth, growing with the days it has lived and learned from; how fast is in its
 genome.
 
-**Reason.** For every choice the being records the drive that spoke most for
-it, whether its own judgement agreed or overruled its instinct, and by how much.
-The diary tells only that.
+**Reason.** For every choice the being records what really moved it: the drive
+that spoke most for it when instinct weighed more, the sense that moved its
+judgement most when the mind did, whether the two agreed, and by how much. A
+choice that came from the little chance in the draw is told as a whim. The diary
+tells only that.
 
 ## The hive
 
@@ -199,13 +220,17 @@ cannot read them tests.
 
 ## How it is judged
 
-Five arms, the same world and seeds:
+Six arms, the same world and seeds. All of them start from the same ancestors:
+beings whose instincts were evolved beforehand in worlds with instinct alone,
+not typed in by hand, so that the opponent is as good as evolution makes it and
+not as good as we wish it to be.
 
 | arm | what it is |
 |---|---|
 | whole | drives, instinct and learned mind |
 | instinct | the mind's weight held at zero: approach A |
-| fixed | one fixed rule, as good as we can write it by hand |
+| fixed | one good rule written by hand that reads the being's state (hurt: repair; alarm: guard; hungry: feed; rich: breed; else study), as strong an opponent as we can make |
+| rota | the amounts of each work that *whole* does, in an order that ignores the being's state |
 | lottery | a random choice among what is possible that day |
 | deaf | whole, but the hive's senses come from another day at random |
 
@@ -213,10 +238,11 @@ Five arms, the same world and seeds:
   live better? *whole* against *instinct*, one number per run, two-sided. The
   number is how well the colony lives in the second half of the run (how many
   live, how long, how well fed); the plan fixes its exact form after the pilot.
-- **Also asked:** *whole* against *fixed* and against *lottery*; *whole* against
-  *deaf*, on how the colony's work turns after the first alarm; whether a being
-  chooses better late in its life than early, against beings of its age in the
-  instinct arm; how strongly its choice depends on its state.
+- **Also asked:** *whole* against *fixed*, *rota* and *lottery*; *whole* against
+  *deaf*, on how much the beings that were not attacked themselves turn to
+  guarding after the first alarm; whether a being chooses better late in its
+  life than early, against beings of its age in the instinct arm; how strongly
+  its choice depends on its state.
 - *fixed* beating *whole* is a real possibility and an honest result. It would
   say that this world is too simple for choosing, or the mind too weak, and
   stage 2 would start from that.
@@ -234,24 +260,29 @@ with figures, as the earlier steps did.
 - The owner: the being is the centre, security is one task; the order of the
   four wishes; both the individual and the colony are beings; first fast
   experiments, then a colony that lives on without end; approach C.
-- My calls, open to correction: the seven kinds of work and the seven drives;
-  marks by reflex and without forgers in this stage; long lives of weeks; the
-  five arms; the diary in two languages; evolve-6 as its name; new files beside
-  the neural world instead of changes to it.
+- My calls, open to correction: separate small brains, one for each craft, in
+  place of one brain that forgets; the seven kinds of work and the seven drives;
+  a need met by results only, children included; instincts evolved beforehand,
+  not hand-tuned; one hive that drifts along the Mandelbrot boundary, no walking
+  about; marks by reflex and without forgers in this stage; long lives of weeks;
+  the six arms; the diary in two languages; evolve-6 as its name; new files
+  beside the neural world instead of changes to it.
 
 ## Left to the builder
 
 All numbers (energies, chances, sizes, rates), tuned in the pilot within the
-constraints above; the exact senses, drives and network, as long as what they
-mean stays as written; the learning method of the mind; whether threats reuse
-`immune.py` or a simpler stand-in; the files, as long as the world, the mind and
+constraints above; how many crafts and which tasks, as long as each rises by
+degrees within a week or two of study blocks and none takes from another; the
+exact senses and drives, as long as what they mean stays as written; the mind's
+learner, as long as its values are sums of parts it can name; how the ancestors
+are evolved; whether threats reuse `immune.py` or a simpler stand-in; the files, as long as the world, the mind and
 the diary are separate and tested on their own; the diary's look.
 
 ## Risks
 
 - **The world does not reward choosing.** Then every arm looks the same. The
-  pilot's first job is to show that it does, by the fixed rule failing in some
-  phase.
+  pilot's first job is to show that it does: *fixed*, which reads the state,
+  must beat its own *rota*, which does not.
 - **The mind learns something odd,** such as resting for ever. Its wellbeing
   must count what living well means, and the pilot looks at what beings do, not
   only at the score.
@@ -259,3 +290,22 @@ the diary are separate and tested on their own; the diary's look.
   and the report says so.
 - **Too slow to iterate.** Training a brain is the costly part; the study block
   per day is what sets the run's length.
+
+## What the check of this design measured
+
+A fresh builder read the first draft and timed it on the owner's Mac with
+today's `pill.py`:
+
+- One brain holds one depth of the k-hop task at a time: a brain at 99 to 100 %
+  on one hop fell to 12 to 21 % after 20 training steps on two hops, and
+  studying "the weakest depth" kept two depths at once on at most 12 of 60 days.
+  Two gentler ways of training forgot as fully. A new depth comes as a cliff
+  after thousands of steps, not by degrees. Hence the crafts.
+- A training step takes 1.9 ms alone and 4.4 ms with eight runs at once: a night
+  of 100 runs leaves a few hundred steps for a study day. Smaller brains for
+  each craft make this easier, not harder.
+- About 300 births in 400 days hardly move instincts by selection: hence
+  ancestors evolved beforehand.
+- After three births almost half of all children would live on barren ground in
+  the old habitat: hence one hive that moves, not beings that must be lucky in
+  where they are born.
