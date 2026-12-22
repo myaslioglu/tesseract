@@ -2008,48 +2008,6 @@ def test_no_text_widens_a_line_or_makes_one(folder, name):
         assert headings(page) == headings(model)
 
 
-def rows(lines):
-    """Lines as the page prints them."""
-    return reports._page(lines).splitlines()
-
-
-def test_a_long_text_is_cut_in_the_middle_and_its_end_stays_visible():
-    path = "/Users/someone/" + "deep/" * 60 + "tool"
-    assert reports._quoted(path) == f'"{path[:32]}…{path[-34:]}" ({len(path)} characters)'
-    assert reports._quoted("y" * 67) == f'"{"y" * 67}"'                # sixty-seven columns are not cut
-    assert reports._quoted("y" * 67 + "z") == f'"{"y" * 32}…{"y" * 33}z" (68 characters)'
-    assert reports._quoted("漢" * 34) == f'"{"漢" * 16}…{"漢" * 17}" (34 characters)'            # two columns each
-    assert reports._quoted("漢" * 33) == f'"{"漢" * 33}"'
-    escapes = reports._quoted("ab" + "\x1b" * 40)                      # one is not cut in two, at either end
-    assert escapes == '"ab' + "\\x1b" * 7 + "…" + "\\x1b" * 8 + '" (42 characters)'
-
-
-def test_a_quoted_text_cannot_end_its_own_quotes(folder):
-    label = 'com.example.sync", starts "/usr/libexec/syncd" (system)'                       # as if it were the page's
-    build(folder, [(at(4, 9), [startup_item(at(4, 9), "/Library/a.plist", label=label, program="/Users/someone/implant",
-                                            location="user_writable")])])
-    assert report(folder, 4).split("startup items: 1 change\n")[1].splitlines()[1:4] == [
-        '    starts "/Users/someone/implant" (user_writable),',
-        '        label "com.example.sync\\x22, starts \\x22/usr/libexec/syncd\\x22 (system)"', ""]
-
-
-def test_a_row_ends_where_the_line_may_be_read_on():
-    """After a comma or a semicolon when the rest then fits, else at the last space; never inside a text from outside, a
-    time or the page's own words in parentheses. What goes on stands four columns further in."""
-    path = "/Users/someone/Library/LaunchAgents/com.example.helper.plist"
-    assert rows([f'  09:00  would alert  startup item "{path}", score 80: startup_new, startup_unreadable']) == [
-        "  09:00  would alert  startup item",
-        f'      "{path}",', "      score 80: startup_new, startup_unreadable"]
-    assert rows(['  09:00  would alert  code 0123456789abcdef at "/Applications/Tool", score 80: new_code']) == [
-        '  09:00  would alert  code 0123456789abcdef at "/Applications/Tool",', "      score 80: new_code"]
-    assert rows(["x" * 60 + " (new source, noticed)"]) == ["x" * 60, "    (new source, noticed)"]
-    assert rows(["x" * 60 + " 2027-01-15 09:00 UTC"]) == ["x" * 60, "    2027-01-15 09:00 UTC"]
-    assert rows([f'    names "{"a b " * 16}" (unknown)']) == [f'    names "{"a b " * 16}"', "        (unknown)"]
-    assert rows(["x" * 80, "x" * 39 + " " + "y" * 40]) == ["x" * 80, "x" * 39 + " " + "y" * 40]    # eighty columns fit
-    assert rows(["x" * 39 + " " + "y" * 41]) == ["x" * 39, "    " + "y" * 41]
-    assert rows(["x" * 39 + " " + "y" * 40 + " z"]) == ["x" * 39 + " " + "y" * 40, "    z"]
-
-
 # --- read only, and records that cannot be read ----------------------------------------------------------------------
 
 def test_reports_do_not_write(folder):
