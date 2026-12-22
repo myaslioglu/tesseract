@@ -9,9 +9,8 @@ at most WAIT seconds; any other answer, or none, never counts as "gone".
 
 `install` writes the new item beside the plist's name (exclusive, non-following create, mode 0600, flushed to disk) and
 renames it over the name only when an earlier cell is gone: launchd never loads half a file, a link planted at the name
-is replaced, never followed, and an earlier cell that does not stop keeps its own item. When launchd then does not take
-the item, or on a Ctrl-C at any moment, there is one way out: the item goes first, then the cell, and one line says what
-is left.
+is replaced, never followed, and an earlier cell that does not stop keeps its own item. A failure and a Ctrl-C take the
+same way out, which takes back what this install did and nothing else (`_Attempt`), and one line says what was changed.
 
 `uninstall` removes the name itself, never what a link there points to, and removes it first, so that no Ctrl-C can keep
 it. It exits 0 only when the item is gone and launchd has said that the cell is. `launchctl` is reached only through
@@ -25,6 +24,7 @@ import os
 import plistlib
 import re
 import secrets
+import stat
 import sys
 import time
 from pathlib import Path
@@ -40,6 +40,7 @@ LABEL = safety.AGENT_LABEL
 OK, OFF_MACOS, REFUSED, OWNER_NEEDED = 0, 2, 20, 22
 GONE = 113                          # `launchctl print`: no such service. The only answer that says so
 NOT_LOADED = (3, 113)               # `launchctl bootout`: no such process, no such service. Nothing was loaded
+STOPPING = (0, 36)                  # `launchctl bootout`: the cell was told to stop, now or before
 NO_ANSWER = -1                      # the tool did not start, did not come back in time, or was killed
 TOOL_TIME = 20                      # seconds one call of the tool may take
 WAIT, STEP = 30, 0.2                # seconds a cell gets to stop (it needs one or two), and between two questions
@@ -54,6 +55,10 @@ AS_YOURSELF = "run it as yourself, not with sudo"
 FIX = "put that right and try again"
 LOG_OUT = "log out and in, then try again"
 MAY_RUN = "the cell may still run until you log out"
+ALL_GONE = "no cell is loaded now and none starts at login"
+NOT_SAID = "launchd did not say whether an earlier cell has stopped"
+ITEM_STAYS = ("its startup item is still in place, and it starts again at the next login or after `gate sense"
+              " install`")
 UNREADABLE = {"guarded": "it is in a folder the system guards",
               "missing": "a file or a folder of it is missing",
               "too_large": "it is larger than the cell reads",
@@ -146,19 +151,26 @@ def _agents_folder(home_dir: Path) -> int:
 
 
 def _write(folder: int, name: str, data: bytes) -> None:
-    """Bytes to a new file, flushed to disk. When that fails, the file is gone again."""
+    """Bytes to a new file, flushed to disk."""
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder)
     try:
-        try:
-            view = memoryview(data)
-            while view:
-                view = view[os.write(fd, view):]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _mode(name: str, folder: int) -> int | None:
+    """The mode of what stands at the name, of a link itself and not of its target. None when nothing does, 0 when that
+    cannot be told."""
+    try:
+        return os.lstat(name, dir_fd=folder).st_mode
+    except FileNotFoundError:
+        return None
     except OSError:
-        _unlink(name, folder)
-        raise
+        return 0
 
 
 def _unlink(path: Path | str, folder: int | None = None) -> tuple[bool, str | None]:
@@ -207,92 +219,143 @@ def _launchctl(args: list[str], timeout: int = TOOL_TIME) -> int:
         return NO_ANSWER
 
 
-def _stop(service: str) -> tuple[int, int]:
-    """Tells launchd to stop the cell and waits until it is gone: what `bootout` answered, and the last answer of
-    `print`. Only GONE as the second says that no cell is loaded."""
-    told = _launchctl(["bootout", service])
-    left = WAIT
-    end = time.monotonic() + left
-    while True:                                           # a tool that hangs gets no more time than is left
-        answer = _launchctl(["print", service], timeout=max(1, min(TOOL_TIME, int(left))))
-        left = end - time.monotonic()
-        if answer == GONE or left <= 0:
-            return told, answer
-        time.sleep(min(STEP, left))
+class _Cell:
+    """The cell as launchd knows it under the label: `told` is what `bootout` answered, `last` the last answer of
+    `print`. A Ctrl-C leaves what was heard until then."""
+
+    def __init__(self, uid: int) -> None:
+        self.domain, self.service = f"gui/{uid}", f"gui/{uid}/{LABEL}"
+        self.told = self.last = NO_ANSWER
+
+    def stop(self) -> None:
+        """Tells launchd to stop the cell and waits until it is gone, for at most WAIT seconds."""
+        self.told = _launchctl(["bootout", self.service])
+        left = WAIT
+        end = time.monotonic() + left
+        while True:                                       # a tool that hangs gets no more time than is left
+            self.last = _launchctl(["print", self.service], timeout=max(1, min(TOOL_TIME, int(left))))
+            left = end - time.monotonic()
+            if self.gone or left <= 0:
+                return
+            time.sleep(min(STEP, left))
+
+    @property
+    def gone(self) -> bool:
+        """Only GONE from `print` says that no cell is loaded."""
+        return self.last == GONE
 
 
 def _ended_by(error: BaseException) -> str:
     return "it was interrupted" if isinstance(error, KeyboardInterrupt) else "an unexpected error stopped it"
 
 
-def _what_is_left(target: Path, stays: str | None, answer: int) -> str:
-    """In words, from why the startup item is still there (None: it is gone) and the last answer of `print`."""
+def _what_is_left(target: Path, stays: str | None, gone: bool) -> str:
+    """In words, from why the startup item is still there (None: it is gone) and whether launchd says the cell is."""
     if stays is None:
-        return "no cell is loaded now and none starts at login" if answer == GONE else \
-            f"the startup item is gone, but {MAY_RUN}"
+        return ALL_GONE if gone else f"the startup item is gone, but {MAY_RUN}"
     item = f"the startup item {visible(target)} could not be removed ({stays}): remove it by hand"
-    return f"{item}, or a cell may start at login" if answer == GONE else f"{item}; {MAY_RUN}"
+    return f"{item}, or a cell may start at login" if gone else f"{item}; {MAY_RUN}"
 
 
-def _hand_over(folder: int, temporary: str, target: Path, uid: int) -> tuple[str, str] | None:
-    """Gives the new item its name and has launchd load the cell from it. None when it did, else why not and what to
-    do."""
-    try:
-        os.rename(temporary, target.name, src_dir_fd=folder, dst_dir_fd=folder)
-    except Exception as error:
-        return _cannot_write(target, error), FIX
-    code = _launchctl(["bootstrap", f"gui/{uid}", str(target)])
-    if code == 0:
-        return None
-    if code == NO_ANSWER:                                 # launchd may have the cell all the same
-        return "launchctl did not finish loading the cell", LOG_OUT
-    return f"launchd did not load the cell (launchctl bootstrap ended with {code})", LOG_OUT
+# --- one install, from its first byte on --------------------------------------------------------------------------
+
+class _Failed(Exception):
+    """A step did not succeed: why, what to do, and whether the earlier cell is loaded as it was."""
+
+    def __init__(self, why: str, what_to_do: str, unchanged: bool = False) -> None:
+        super().__init__(why)
+        self.why, self.what_to_do, self.unchanged = why, what_to_do, unchanged
 
 
-def _cannot_write(target: Path, error: Exception) -> str:
-    return f"the startup item cannot be written into {visible(target.parent)} ({_why(error)})"
+class _Attempt:
+    """One install in three steps. It knows how far it came, so that a failure and a Ctrl-C take the same way out: it
+    takes back what it did itself, and nothing else.
 
+    - "write", only the temporary file is there: it goes, and nothing was changed.
+    - "stop", launchd was asked to stop an earlier cell: the temporary file goes. That cell keeps its startup item, and
+      it is not started again.
+    - "load", the new item has the plist's name: the item goes first, so that no second Ctrl-C can keep it, then the
+      cell."""
 
-def _take_back(folder: int, name: str, temporary: str) -> str | None:
-    """Removes the startup item, then the temporary file: why the item is still there, or None."""
-    stays = _unlink(name, folder)[1]
-    _unlink(temporary, folder)
-    return stays
+    def __init__(self, folder: int, target: Path, uid: int) -> None:
+        self.folder, self.target = folder, target
+        self.temporary = f".{LABEL}.{secrets.token_hex(8)}.tmp"
+        self.ours = True                                  # what stands at that name, if anything does
+        self.earlier, self.new = _Cell(uid), _Cell(uid)
+        self.step, self.stays = "write", "it was not tried"
 
-
-def _load(folder: int, target: Path, data: bytes, uid: int) -> str | None:
-    """Writes the new item, waits until an earlier cell is gone, then hands the item over. None when launchd has loaded
-    the cell; else the line to say, and nothing is left but what the line names. A Ctrl-C ends the same way, with the
-    line said here, and goes on."""
-    temporary, service = f".{LABEL}.{secrets.token_hex(8)}.tmp", f"gui/{uid}/{LABEL}"
-    try:
+    def load(self, data: bytes) -> bool:
+        """Whether launchd has loaded the cell; when it has not, the line is said. A Ctrl-C goes on after its line."""
         try:
-            _write(folder, temporary, data)
+            try:
+                self._steps(data)
+                return True
+            except _Failed as failure:
+                self._take_back()
+                say(self._line(failure.why, failure.what_to_do, failure.unchanged))
+                return False
+        except BaseException as error:                    # also one that comes on the way out above: it starts again
+            try:
+                self._take_back()
+            finally:                                      # said also when another Ctrl-C ends the way out
+                say(self._line(_ended_by(error)))
+            raise
+
+    def _steps(self, data: bytes) -> None:
+        try:
+            _write(self.folder, self.temporary, data)
         except OSError as error:
-            return f"nothing was installed: {_cannot_write(target, error)}; {FIX}"
-        _, answer = _stop(service)
-        if answer != GONE:                                # an earlier cell keeps its own item
-            _unlink(temporary, folder)
-            if answer == 0:                               # launchd still has it; any other answer says nothing
-                return ("nothing was changed: the cell that is running did not stop; run `gate sense uninstall` and"
-                        " try again, or log out and in")
-            return f"nothing was installed: launchd did not say whether an earlier cell has stopped; {LOG_OUT}"
-        problem = _hand_over(folder, temporary, target, uid)
-        if problem is None:
-            return None
-        why, what_to_do = problem
-        stays = _take_back(folder, target.name, temporary)
-        _, answer = _stop(service)
-        return f"nothing was installed: {why}; {_what_is_left(target, stays, answer)}; {what_to_do}"
-    except BaseException as error:
-        why = _ended_by(error)
-        stays, answer = "it was not tried", NO_ANSWER
+            self.ours = not isinstance(error, FileExistsError)      # the name was taken: that file stays
+            raise _Failed(f"the startup item cannot be written into {visible(self.target.parent)} ({_why(error)})",
+                          FIX) from None
+        self.step = "stop"
+        self.earlier.stop()
+        if self.earlier.last == 0:                        # after all that time launchd still has it
+            raise _Failed("the cell that is running did not stop", "run `gate sense uninstall` and try again, or log"
+                          " out and in", unchanged=True)
+        if not self.earlier.gone:
+            raise _Failed(NOT_SAID, LOG_OUT)
+        self.step = "load"
         try:
-            stays = _take_back(folder, target.name, temporary)
-            _, answer = _stop(service)
-        finally:                                          # said also when a second Ctrl-C ends the wait
-            say(f"nothing was installed: {why}; {_what_is_left(target, stays, answer)}")
-        raise
+            os.rename(self.temporary, self.target.name, src_dir_fd=self.folder, dst_dir_fd=self.folder)
+        except Exception as error:
+            raise _Failed(f"the startup item cannot take its name {visible(self.target)} ({_why(error)})",
+                          FIX) from None
+        code = _launchctl(["bootstrap", self.new.domain, str(self.target)])
+        if code == NO_ANSWER:                             # launchd may have the cell all the same
+            raise _Failed("launchctl did not finish loading the cell", LOG_OUT)
+        if code != 0:
+            raise _Failed(f"launchd did not load the cell (launchctl bootstrap ended with {code})", LOG_OUT)
+
+    def _take_back(self) -> None:
+        if self.step == "load" and _mode(self.temporary, self.folder) is not None:
+            self.step = "stop"                            # it is still beside the name, so the name was not touched
+        if self.step == "load":
+            self.stays = _unlink(self.target.name, self.folder)[1]
+            self.new.stop()
+        elif self.ours:
+            _unlink(self.temporary, self.folder)
+
+    def _line(self, why: str, what_to_do: str = "", unchanged: bool = False) -> str:
+        if self.step == "load":
+            words = [f"nothing was installed: {why}", _what_is_left(self.target, self.stays, self.new.gone)]
+        elif self.step == "write" or unchanged or self.earlier.told in NOT_LOADED:
+            words = [f"nothing was changed: {why}"]
+        else:
+            words = [f"nothing was installed: {why}", *(w for w in self._earlier_cell() if w != why)]
+        return "; ".join([*words, what_to_do] if what_to_do else words)
+
+    def _earlier_cell(self) -> list[str]:
+        """What became of the earlier cell and of its startup item, as far as that is known."""
+        told_to_stop = self.earlier.told in STOPPING
+        mode = _mode(self.target.name, self.folder)
+        if mode is not None and (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+            if self.earlier.gone:
+                return ["the earlier cell was stopped", ITEM_STAYS]
+            return ["the earlier cell was told to stop" if told_to_stop else NOT_SAID, ITEM_STAYS]
+        if self.earlier.gone:
+            return [ALL_GONE]
+        return ["the earlier cell was told to stop, and it has no startup item"] if told_to_stop else []
 
 
 # --- the two commands ------------------------------------------------------------------------------------------
@@ -343,11 +406,10 @@ def install(home: Home, home_dir: Path, python: Path, package: Path) -> int:
     except OSError as error:
         return _refuse(f"the startup folder {visible(target.parent)} cannot be used ({_why(error)}); {FIX}")
     try:
-        problem = _load(folder, target, data, uid)
+        loaded = _Attempt(folder, target, uid).load(data)
     finally:
         os.close(folder)
-    if problem is not None:
-        say(problem)
+    if not loaded:
         return REFUSED
     say("installed: the cell is loaded and starts at every login; look at `gate sense status` in ten minutes; the"
         f" record is in {visible(cell)}")                 # loaded, not running: a `gate sense run` may hold the lock
@@ -366,30 +428,29 @@ def uninstall(home_dir: Path) -> int:
     if uid == 0:
         say(f"nothing was removed: {AS_YOURSELF}")
         return REFUSED
-    target, record = plist_path(home_dir), None
+    target, cell, record = plist_path(home_dir), _Cell(uid), None
     was_there, stays = False, "it was not tried"
-    told = answer = NO_ANSWER
     try:
         record = _record_of(home_dir)
         was_there, stays = _unlink(target)
         _remove_temporaries(home_dir)
         if sys.platform == "darwin":
-            told, answer = _stop(f"gui/{uid}/{LABEL}")
+            cell.stop()
         else:
-            told = answer = GONE                          # there is no launchd, so nothing can be loaded
+            cell.told = cell.last = GONE                  # there is no launchd, so nothing can be loaded
     except BaseException as error:
         if stays is not None:                             # no Ctrl-C can keep the item, wherever it came
             _, stays = _unlink(target)
-        say(f"not finished: {_ended_by(error)}; {_what_is_left(target, stays, answer)}")
+        say(f"not finished: {_ended_by(error)}; {_what_is_left(target, stays, cell.gone)}")
         raise
-    if stays is not None or answer != GONE:
-        again = "" if answer == GONE else "; log out and in, or run `gate sense uninstall` again"
-        say(f"not finished: {_what_is_left(target, stays, answer)}{again}")
+    if stays is not None or not cell.gone:
+        again = "" if cell.gone else "; log out and in, or run `gate sense uninstall` again"
+        say(f"not finished: {_what_is_left(target, stays, cell.gone)}{again}")
         return REFUSED
-    if was_there or told == 0:
+    if was_there or cell.told == 0:
         say("removed: no cell is loaded and none starts at login; its record is kept"
             + (f" in {visible(record)}" if record is not None else ""))
-    elif told in NOT_LOADED:
+    elif cell.told in NOT_LOADED:
         say("nothing was installed")
     else:                                                 # `bootout` did not say whether there was a cell
         say("nothing is left: no cell is loaded and none starts at login")
