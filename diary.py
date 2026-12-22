@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""diary.py — the life of a colony of evolve-6 as one page: what each being did, day by day, and why.
+
+Usage: python3 beings.py --seed 7 --out runs/s7 --choices && python3 diary.py runs/s7    # writes runs/s7/diary.html
+       python3 diary.py runs/s7 --lang tr    # opens in Turkish whatever the reader's browser speaks
+
+The page is one file, in Turkish and in English, that needs nothing from anywhere else. Every reason in it is the
+one the being recorded when it chose (mind.Reason); nothing is worked out afterwards.
+"""
+import argparse
+import gzip
+import html
+import json
+import sys
+from pathlib import Path
+
+from mind import CHOICES, DRIVES
+
+DOUBTS = 0.15                        # below this trust a young being's judgement is not worth telling
+GROUPS = {"feed": "food", "guard": "watch", "repair": "watch", "study": "growth", "breed": "growth", "help": "growth", "rest": "rest"}
+
+WORDS = {
+    "en": {
+        "choice": {"feed": "I feed", "study": "I study", "guard": "I stand guard", "repair": "I repair myself",
+                   "help": "I help", "breed": "I have a child", "rest": "I rest"},
+        "doing": {"feed": "feeding", "study": "studying", "guard": "on guard", "repair": "under repair", "help": "helping",
+                  "breed": "having a child", "rest": "resting"},
+        "drive": {"hunger": "I am hungry", "curiosity": "I am curious", "danger": "there is danger", "hurt": "I am hurt",
+                  "care": "someone is in need", "urge": "I want a child", "weary": "I am tired"},
+        "sense": {"energy": "my energy", "energy_change": "how my energy goes", "tired": "my tiredness", "seal": "my seal",
+                  "guarded": "being on guard", "age": "my age", "skill_lore": "how much lore I know",
+                  "skill_count": "how well I count", "skill_recall": "how well I recall", "progress": "what I learned lately",
+                  "food": "how rich the food is", "attacked": "the attack on me", "alarm": "the alarm",
+                  "need": "someone's need", "kin": "my kin", "crowd": "how full the hive is", "new_child": "my new child",
+                  "hunger": "my hunger", "curiosity": "my curiosity", "danger": "the danger", "hurt": "my wound",
+                  "care": "someone's trouble", "urge": "wanting a child", "weary": "my weariness", "habit": "my habit"},
+        "by": {"rule": "the rule says so", "rota": "it is the rota's turn", "lot": "by lot"},
+        "cause": {"old age": "I die of old age", "starved": "I starve", "killed": "the storm kills me", "alive": "I live on"},
+        "arm": {"whole": "drives and a mind that learns", "instinct": "instinct alone", "fixed": "one fixed rule",
+                "rota": "a rota", "lottery": "everything by lot", "deaf": "a mind that hears another day's hive"},
+        "agrees": "; my judgement agrees", "doubts": ", though my judgement says otherwise",
+        "overrules": "my judgement overrules instinct (%s)", "judges": "my judgement says so (%s); instinct agrees",
+        "judges_alone": "my judgement says so (%s)", "whim": "a whim",
+        "attacked": "I was attacked, but my guard held", "hurt": "I was attacked, and my seal is broken",
+        "child": "a child is born to me: %s", "born": "I am born, child of %s", "first": "I am one of the first",
+        "title": "The diary of a hive", "groups": {"food": "feed", "watch": "guard, repair", "growth": "study, help, breed", "rest": "rest"},
+        "died_out": "The colony died out on day %d.", "lives_on": "%d beings are alive on day %d.",
+        "lived": "%d lived in all", "seed": "seed %d", "storm": "storm", "food_now": "food",
+        "alive": "Living beings", "work": "What the hive does", "rich": "How rich each food is", "beings": "The beings",
+        "tap": "Tap a being to read its life. Tap the charts to read a day.", "more": "Show more",
+        "gen": "generation %d", "days_lived": "%d days", "children": "%d children", "foods": ["lore", "count", "recall"],
+        "order": {"born": "in order of birth", "long": "longest life", "kids": "most children"},
+    },
+    "tr": {
+        "choice": {"feed": "besleniyorum", "study": "çalışıyorum", "guard": "nöbet tutuyorum", "repair": "kendimi onarıyorum",
+                   "help": "yardım ediyorum", "breed": "çocuk yapıyorum", "rest": "dinleniyorum"},
+        "doing": {"feed": "besleniyor", "study": "çalışıyor", "guard": "nöbette", "repair": "onarımda", "help": "yardım ediyor",
+                  "breed": "çocuk yapıyor", "rest": "dinleniyor"},
+        "drive": {"hunger": "açım", "curiosity": "merak ediyorum", "danger": "tehlike var", "hurt": "yaralıyım",
+                  "care": "birinin derdi var", "urge": "çocuk istiyorum", "weary": "yorgunum"},
+        "sense": {"energy": "enerjim", "energy_change": "enerjimin gidişi", "tired": "yorgunluğum", "seal": "mührüm",
+                  "guarded": "nöbette oluşum", "age": "yaşım", "skill_lore": "ne kadar bilgi bildiğim",
+                  "skill_count": "saymayı ne kadar bildiğim", "skill_recall": "ne kadar iyi hatırladığım",
+                  "progress": "son öğrendiklerim", "food": "yiyeceğin bolluğu", "attacked": "uğradığım saldırı",
+                  "alarm": "alarm", "need": "birinin ihtiyacı", "kin": "akrabalarım", "crowd": "kovanın kalabalığı",
+                  "new_child": "yeni çocuğum", "hunger": "açlığım", "curiosity": "merakım", "danger": "tehlike", "hurt": "yaram",
+                  "care": "başkasının derdi", "urge": "çocuk isteğim", "weary": "bitkinliğim", "habit": "alışkanlığım"},
+        "by": {"rule": "kural böyle", "rota": "sıra onda", "lot": "kura böyle çıktı"},
+        "cause": {"old age": "yaşlılıktan ölüyorum", "starved": "açlıktan ölüyorum", "killed": "fırtınada ölüyorum",
+                  "alive": "yaşamaya devam ediyorum"},
+        "arm": {"whole": "dürtüler ve öğrenen bir zihin", "instinct": "yalnızca içgüdü", "fixed": "tek bir sabit kural",
+                "rota": "nöbet çizelgesi", "lottery": "her şey kurayla", "deaf": "başka günün kovanını duyan zihin"},
+        "agrees": "; yargım da aynı fikirde", "doubts": "; yargım başka diyor",
+        "overrules": "yargım içgüdümü bastırdı (%s)", "judges": "yargım böyle diyor (%s); içgüdüm de aynı fikirde",
+        "judges_alone": "yargım böyle diyor (%s)", "whim": "içimden öyle geldi",
+        "attacked": "saldırıya uğradım ama nöbetim tuttu", "hurt": "saldırıya uğradım, mührüm kırıldı",
+        "child": "çocuğum doğdu: %s", "born": "doğdum, beni %s dünyaya getirdi", "first": "ilklerdenim",
+        "title": "Bir kovanın günlüğü", "groups": {"food": "beslenme", "watch": "nöbet, onarım", "growth": "çalışma, yardım, üreme", "rest": "dinlenme"},
+        "died_out": "Koloni %d. günde yok oldu.", "lives_on": "%d birey yaşıyor (%d. gün).",
+        "lived": "toplam %d birey yaşadı", "seed": "tohum %d", "storm": "fırtına", "food_now": "yiyecek",
+        "alive": "Yaşayan bireyler", "work": "Kovan ne yapıyor", "rich": "Yiyeceklerin bolluğu", "beings": "Bireyler",
+        "tap": "Yaşamını okumak için bir bireye dokunun. Bir günü okumak için grafiklere dokunun.", "more": "Daha fazla",
+        "gen": "%d. kuşak", "days_lived": "%d gün", "children": "%d çocuk", "foods": ["bilgi", "sayma", "hatırlama"],
+        "order": {"born": "doğum sırası", "long": "en uzun yaşam", "kids": "en çok çocuk"},
+    },
+}
+
+
+def reason(day, words):
+    """What moved a choice, in words: only what the being recorded."""
+    by = day["by"]
+    if by in words["by"]:
+        return words["by"][by]
+    if by == "whim":
+        return words["whim"]
+    if by == "instinct":
+        said = words["drive"][day["drive"]]
+        if day["trust"] < DOUBTS:
+            return said
+        return said + (words["agrees"] if day["agreed"] else words["doubts"])
+    sense = words["sense"][day["sense"]]
+    return (words["judges"] if day["agreed"] else words["overrules"]) % sense
+
+
+def tell(life, days, names, lang):
+    """A being's life as lines: (which days, what). Days alike in what and why are told once."""
+    words, lines = WORDS[lang], []
+    births = life.get("births") or {}
+    hurt = False
+
+    def add(day, text, fold=False):
+        if fold and lines and lines[-1][2] and lines[-1][1] == text:
+            lines[-1][0][1] = day
+        else:
+            lines.append([[day, day], text, fold])
+
+    if life["born"]:
+        add(life["born"], words["born"] % names.get(life["parent"], "?"))
+    elif days and days[0]["day"] == 1:
+        add(1, words["first"])
+    for d in days:
+        if d["senses"]["attacked"] >= 1:                     # yesterday, told on the morning it was felt
+            broken = d["senses"]["seal"] == 0 and not hurt
+            add(d["day"], words["hurt"] if broken else words["attacked"])
+        hurt = d["senses"]["seal"] == 0
+        add(d["day"], "%s: %s" % (words["choice"][d["choice"]], reason(d, words)), fold=True)
+        if d["day"] in births:
+            add(d["day"], words["child"] % births[d["day"]])
+    if life["cause"] != "alive":
+        add(life["died"], words["cause"][life["cause"]])
+    return [("%d" % a if a == b else "%d–%d" % (a, b), text) for (a, b), text, _ in lines]
+
+
+def read(folder):
+    folder = Path(folder)
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    days = [json.loads(line) for line in (folder / "days.jsonl").read_text(encoding="utf-8").splitlines()]
+    lives = [json.loads(line) for line in (folder / "lives.jsonl").read_text(encoding="utf-8").splitlines()]
+    by_being = {}
+    with gzip.open(folder / "choices.jsonl.gz", "rt", encoding="utf-8") as fh:
+        for line in fh:
+            row = json.loads(line)
+            by_being.setdefault(row["id"], []).append(row)
+    return config, days, lives, by_being
+
+
+def write(folder, lang=None):
+    """Write diary.html beside a run's records; returns its path. `lang`: what it opens in (else the browser says)."""
+    config, days, lives, by_being = read(folder)
+    names = {life["id"]: life["name"] for life in lives}
+    born = {life["id"]: life["born"] for life in lives}
+    beings = []
+    for life in sorted(lives, key=lambda x: (x["born"], x["id"])):
+        life["births"] = {born[c]: names[c] for c in life["children"] if c in names}
+        rows = by_being.get(life["id"], [])
+        beings.append({
+            "n": life["name"], "g": life["generation"], "b": life["born"], "k": len(life["children"]),
+            "d": len(rows), "c": life["cause"], "s": rows[0]["day"] if rows else life["born"],
+            "w": "".join(str(CHOICES.index(r["choice"])) for r in rows),
+            "t": {lang: tell(life, rows, names, lang) for lang in WORDS}})
+    last = days[-1]
+    head = {lang: (WORDS[lang]["died_out"] % last["day"] if last["alive"] == 0 else WORDS[lang]["lives_on"] % (last["alive"], last["day"]))
+            for lang in WORDS}
+    data = {"beings": beings, "head": head, "seed": config["seed"], "arm": config["arm"], "lang": lang,
+            "days": [[d["day"], d["alive"], int(d["storm"]), [round(r, 2) for r in d["richness"]],
+                      [d["choices"][c] for c in CHOICES]] for d in days]}
+    words = {lang: {k: v for k, v in WORDS[lang].items() if k in SHOWN} for lang in WORDS}
+    body = PAGE
+    for key, value in (("DATA", data), ("WORDS", words), ("CHOICES", list(CHOICES)), ("GROUPS", GROUPS)):
+        body = body.replace("/*%s*/" % key, json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
+    title = "%s · %s" % (WORDS["tr"]["title"], WORDS["en"]["title"])
+    out = Path(folder) / "diary.html"
+    out.write_text(body.replace("TITLE", html.escape(title)), encoding="utf-8")
+    return out
+
+
+SHOWN = ("title", "arm", "groups", "lived", "seed", "storm", "alive", "work", "rich", "beings", "tap", "more", "gen",
+         "days_lived", "children", "foods", "order", "doing")
+
+PAGE = """<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TITLE</title>
+<style>
+:root { color-scheme: light; --page:#f6f6f4; --card:#ffffff; --ink:#191919; --soft:#666666; --line:#e4e4e0;
+  --food:#257de0; --watch:#f47230; --growth:#00b894; --rest:#c9c9c4; --storm:rgba(120,120,116,.18); }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page:#111111; --card:#191919; --ink:#efefef;
+  --soft:#9c9c9c; --line:#2d2d2b; --food:#338ced; --watch:#e76624; --growth:#00a888; --rest:#4a4a47; --storm:rgba(170,170,166,.16); } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+p { margin: 0; }
+.soft { color: var(--soft); font-size: 14px; }
+.lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.lang button { font: inherit; font-size: 14px; padding: 6px 12px; border: 0; background: var(--card); color: var(--soft); cursor: pointer; }
+.lang button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
+canvas { display: block; width: 100%; touch-action: manipulation; }
+#work { height: clamp(150px, 24vw, 230px); } #alive { height: 72px; } #rich { height: 66px; }
+.axis { display: flex; justify-content: space-between; color: var(--soft); font-size: 12px; margin-top: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: var(--soft); margin-bottom: 10px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; margin-right: 6px; vertical-align: -1px; }
+#told { min-height: 48px; margin-top: 10px; }
+.row { display: grid; grid-template-columns: 1fr; gap: 4px 16px; align-items: center; width: 100%; padding: 9px 0;
+  border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.row div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.row b { font-weight: 600; }
+@media (min-width: 720px) { .row { grid-template-columns: 270px 1fr; } }
+.row small { color: var(--soft); font-size: 13px; }
+.row canvas { height: 14px; }
+ol { list-style: none; margin: 0 0 12px; padding: 4px 0 8px; }
+li { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 2px 0; font-size: 15px; }
+li span { color: var(--soft); font-variant-numeric: tabular-nums; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.controls button, #more { font: inherit; font-size: 14px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+.controls button[aria-pressed="true"] { border-color: var(--ink); }
+#more { margin-top: 12px; }
+button:focus-visible { outline: 2px solid var(--food); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1 id="title"></h1><p id="head"></p><p class="soft" id="sub"></p></div>
+  <div class="lang" role="group"><button data-lang="tr" aria-pressed="true">TR</button><button data-lang="en" aria-pressed="false">EN</button></div>
+</header>
+<section><h2 id="h-work"></h2><div class="legend" id="legend"></div><canvas id="work" role="img"></canvas>
+  <h2 id="h-alive" style="margin-top:16px"></h2><div class="legend" id="storms"></div><canvas id="alive" role="img"></canvas>
+  <h2 id="h-rich" style="margin-top:16px"></h2><canvas id="rich" role="img"></canvas>
+  <p class="axis"><span id="from"></span><span id="to"></span></p>
+  <p id="told" class="soft" aria-live="polite"></p></section>
+<section><h2 id="h-beings"></h2><div class="controls" id="order"></div><div id="list"></div><button id="more"></button></section>
+</main>
+<script>
+const DATA = /*DATA*/, WORDS = /*WORDS*/, CHOICES = /*CHOICES*/, GROUPS = /*GROUPS*/;
+const KEYS = ["food", "watch", "growth", "rest"], $ = id => document.getElementById(id);
+const recall = () => { try { return localStorage.getItem("diary-lang"); } catch { return null; } };
+const keep = value => { try { localStorage.setItem("diary-lang", value); } catch { /* a page shown inside another keeps nothing */ } };
+let lang = recall() || DATA.lang || (navigator.language || "tr").slice(0, 2), order = "born", shown = 40, picked = null;
+if (!WORDS[lang]) lang = "tr";
+const fill = (text, ...args) => { let i = 0; return text.replace(/%[ds]/g, () => args[i++]); };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
+const groupOf = CHOICES.map(c => KEYS.indexOf(GROUPS[c]));
+const snap = x => Math.round(x * (devicePixelRatio || 1)) / (devicePixelRatio || 1);      // whole pixels: no seams between days
+const dayName = n => lang === "tr" ? n + ". gün" : "day " + n;
+function canvas(el, draw) {
+  const w = el.clientWidth, h = el.clientHeight, k = devicePixelRatio || 1;
+  el.width = w * k; el.height = h * k; const c = el.getContext("2d"); c.scale(k, k); c.clearRect(0, 0, w, h); draw(c, w, h);
+}
+function buckets(width) {
+  const days = DATA.days, n = Math.max(1, Math.ceil(days.length / Math.max(1, Math.floor(width / 4)))), out = [];
+  for (let i = 0; i < days.length; i += n) out.push(days.slice(i, i + n));
+  return out;
+}
+function storms(c, w, h) {
+  const step = w / DATA.days.length; c.fillStyle = css("storm");
+  DATA.days.forEach((d, i) => { if (d[2]) c.fillRect(snap(i * step), 0, snap((i + 1) * step) - snap(i * step), h); });
+}
+function marker(c, w, h) {
+  if (picked === null) return; const x = (picked + .5) / DATA.days.length * w;
+  c.strokeStyle = css("ink"); c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke();
+}
+function charts() {
+  canvas($("work"), (c, w, h) => {
+    const bs = buckets(w), step = w / bs.length;
+    bs.forEach((b, i) => {
+      const sums = [0, 0, 0, 0]; b.forEach(d => d[4].forEach((n, k) => sums[groupOf[k]] += n));
+      const all = sums.reduce((a, x) => a + x, 0); if (!all) return; let y = h;
+      sums.forEach((n, g) => { const t = n / all * h; if (t > 0) { c.fillStyle = css(KEYS[g]); c.fillRect(snap(i * step), y - t, Math.max(1, snap((i + 1) * step) - snap(i * step) - 1), Math.max(0, t - 1)); } y -= t; });
+    });
+    marker(c, w, h);
+  });
+  canvas($("alive"), (c, w, h) => {
+    storms(c, w, h); const top = Math.max(1, ...DATA.days.map(d => d[1])), step = w / DATA.days.length;
+    c.strokeStyle = css("ink"); c.lineWidth = 2; c.beginPath();
+    DATA.days.forEach((d, i) => { const x = (i + .5) * step, y = h - 3 - d[1] / top * (h - 8); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke();
+    c.fillStyle = css("soft"); c.font = "12px system-ui"; c.fillText(String(top), 4, 13); marker(c, w, h);
+  });
+  canvas($("rich"), (c, w, h) => {
+    const step = w / DATA.days.length, row = h / 3;
+    DATA.days.forEach((d, i) => d[3].forEach((r, f) => { c.globalAlpha = Math.min(1, .08 + r / 1.6 * .92); c.fillStyle = css("food"); c.fillRect(snap(i * step), f * row, snap((i + 1) * step) - snap(i * step), row - 3); }));
+    c.globalAlpha = 1; c.font = "12px system-ui"; c.fillStyle = css("ink");
+    WORDS[lang].foods.forEach((n, f) => { c.fillStyle = css("card"); const t = c.measureText(n).width; c.fillRect(3, f * row + 2, t + 8, 15); c.fillStyle = css("ink"); c.fillText(n, 7, f * row + 14); });
+    marker(c, w, h);
+  });
+}
+function tellDay(i) {
+  picked = i; const d = DATA.days[i], W = WORDS[lang], parts = CHOICES.map((c, k) => d[4][k] ? d[4][k] + " " + W.doing[c] : "").filter(Boolean);
+  $("told").textContent = dayName(d[0]) + " · " + d[1] + (lang === "tr" ? " birey" : " beings") + (d[2] ? " · " + W.storm : "") + " · " + parts.join(", ");
+  charts();
+}
+function lifeline(el, b) {
+  canvas(el, (c, w, h) => {
+    const from = 1, span = DATA.days.length, step = w / span; let i = 0;
+    while (i < b.w.length) { const g = groupOf[+b.w[i]]; let j = i; while (j < b.w.length && groupOf[+b.w[j]] === g) j++;
+      c.fillStyle = css(KEYS[g]); c.fillRect((b.s - from + i) * step, 2, Math.max(1, (j - i) * step), h - 4); i = j; }
+  });
+}
+function list() {
+  const W = WORDS[lang], bs = [...DATA.beings];
+  if (order === "long") bs.sort((a, b) => b.d - a.d); if (order === "kids") bs.sort((a, b) => b.k - a.k);
+  const box = $("list"); box.textContent = "";
+  bs.slice(0, shown).forEach(b => {
+    const row = document.createElement("button"); row.className = "row"; row.setAttribute("aria-expanded", "false");
+    const who = document.createElement("div"), name = document.createElement("b"), small = document.createElement("small"), strip = document.createElement("canvas");
+    name.textContent = b.n; small.textContent = [fill(W.gen, b.g), fill(W.days_lived, b.d), b.k ? fill(W.children, b.k) : ""].filter(Boolean).join(" · ");
+    who.append(name, small); row.append(who, strip); box.append(row); lifeline(strip, b);
+    row.addEventListener("click", () => {
+      const open = row.getAttribute("aria-expanded") === "true"; row.setAttribute("aria-expanded", String(!open));
+      if (open) { row.nextSibling.remove(); return; }
+      const ol = document.createElement("ol");
+      b.t[lang].forEach(([days, text]) => { const li = document.createElement("li"), s = document.createElement("span"); s.textContent = dayName(days); li.append(s, text); ol.append(li); });
+      row.after(ol);
+    });
+  });
+  $("more").hidden = shown >= bs.length; $("more").textContent = W.more;
+}
+function all() {
+  const W = WORDS[lang]; document.documentElement.lang = lang;
+  $("title").textContent = W.title; $("head").textContent = DATA.head[lang];
+  $("sub").textContent = [W.arm[DATA.arm], fill(W.seed, DATA.seed), fill(W.lived, DATA.beings.length)].join(" · ");
+  for (const [id, key] of [["h-work", "work"], ["h-alive", "alive"], ["h-rich", "rich"], ["h-beings", "beings"]]) $(id).textContent = W[key];
+  $("legend").innerHTML = KEYS.map(k => `<span><i style="background:var(--${k})"></i>${W.groups[k]}</span>`).join("");
+  $("storms").innerHTML = `<span><i style="background:var(--storm);border:1px solid var(--line)"></i>${W.storm}</span>`;
+  $("from").textContent = dayName(DATA.days[0][0]); $("to").textContent = dayName(DATA.days[DATA.days.length - 1][0]);
+  for (const id of ["work", "alive", "rich"]) $(id).setAttribute("aria-label", W[id]);
+  if (picked === null) $("told").textContent = W.tap; else tellDay(picked);
+  $("order").innerHTML = ""; Object.entries(W.order).forEach(([k, v]) => { const b = document.createElement("button"); b.textContent = v; b.setAttribute("aria-pressed", String(k === order)); b.onclick = () => { order = k; all(); }; $("order").append(b); });
+  document.querySelectorAll("[data-lang]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+  charts(); list();
+}
+["work", "alive", "rich"].forEach(id => { const el = $(id), at = e => { const r = el.getBoundingClientRect(); tellDay(Math.min(DATA.days.length - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * DATA.days.length)))); };
+  el.addEventListener("click", at); el.addEventListener("pointermove", e => { if (e.pointerType === "mouse") at(e); }); });
+document.querySelectorAll("[data-lang]").forEach(b => b.onclick = () => { lang = b.dataset.lang; keep(lang); all(); });
+$("more").onclick = () => { shown += 40; list(); };
+addEventListener("resize", () => { charts(); list(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", all);
+all();
+</script>
+</body>
+</html>
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Tell a run of beings.py (made with --choices) as one page.")
+    ap.add_argument("folder", type=Path)
+    ap.add_argument("--lang", choices=sorted(WORDS), help="the language the page opens in (default: the reader's browser says)")
+    args = ap.parse_args()
+    if not (args.folder / "choices.jsonl.gz").exists():
+        print("%s holds no choices: run beings.py with --choices" % args.folder, file=sys.stderr)
+        return 1
+    print(write(args.folder, args.lang))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

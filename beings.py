@@ -337,10 +337,11 @@ class World:
             choice, why = self.decide(b, s, possible, felt)
             b.yesterday, b.feels, b.morning_energy = (f, CHOICES.index(choice), well), alone, b.energy
             b.counts[choice] += 1
-            b.trust_sum += trust(b.genes, b.days_learned) if self.arm in LEARNS else 0.0
+            trusted = trust(b.genes, b.days_learned) if self.arm in LEARNS else 0.0
+            b.trust_sum += trusted
             record["choices"][choice] += 1
             plan.append((b, choice))
-            told.append((b, s, felt, choice, why, well))
+            told.append((b, s, felt, choice, why, well, trusted))
         self.heard.append({"alarm": self.board.alarm_level(), "need": min(1.0, sum(self.board.needs.values())),
                            "crowd": len(self.alive) / p.most})
         order = [plan[i] for i in self.world_rng.permutation(len(plan))]
@@ -465,12 +466,12 @@ class World:
         if self._days is not None:
             self._days.write(json.dumps(record) + "\n")
         if self._choices is not None:
-            for b, s, felt, choice, why, well in told:
+            for b, s, felt, choice, why, well, trusted in told:
                 self._choices.write(json.dumps({
                     "day": self.today, "id": b.id, "choice": choice, "energy": rounded(b.energy), "wellbeing": rounded(well),
                     "senses": {k: rounded(v) for k, v in s.items()}, "drives": [rounded(v) for v in felt],
                     "by": why.by, "drive": why.drive, "sense": why.sense, "agreed": bool(why.agreed),
-                    "margin": rounded(why.margin)}) + "\n")
+                    "margin": rounded(why.margin), "trust": rounded(trusted)}) + "\n")
 
     def run(self, days, out=None, choices=False):
         """Live `days` more days, or fewer if the colony dies out; with `out`, write its records there."""
