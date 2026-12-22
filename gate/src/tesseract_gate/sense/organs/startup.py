@@ -22,6 +22,7 @@ import re
 import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 
 from tesseract_gate.sense import safety
@@ -59,6 +60,10 @@ _PIECE = re.compile(r"[ \t\n]++|<key>[^<]++</key>|<(string|integer|real)>[^<]*+<
 _TAIL = re.compile(rf"(?P<end></plist>)(?>(?:[^<]++|{_COMMENT})*)")
 # Objects of a binary file whose first byte alone says how many bytes follow: false, true, numbers, dates.
 _FIXED = {0x08: 0, 0x09: 0, 0x10: 1, 0x11: 2, 0x12: 4, 0x13: 8, 0x14: 16, 0x22: 4, 0x23: 8, 0x33: 8}
+# node tries these endings when no file has its script's name, and the executions organ tries them with it. bun and deno
+# may try others, and there it does not follow them: that no file has the name does not say that nothing runs.
+_NODE_ENDINGS = ("", ".js", ".mjs", ".cjs")
+_LOOK_FURTHER = ("bun", "deno")
 
 
 def FOLDERS(home_dir: Path) -> list[tuple[Path, str]]:     # noqa: N802 - the plan's name, patched by the tests
@@ -81,11 +86,12 @@ class Item:
 
     Bytes that were read but not understood are `unreadable:not_a_plist:<sha256>`, so a change behind them is seen.
     Any other item's fingerprint is `<sha256 of the bytes>:<16 hex of what it starts>`, so a re-pointed link is seen.
-    `program_location` is `unknown` unless the guard found the program's file. `inline` is true for an interpreter
-    without a stored script: such an item has no text to join with. `followed` is false when the guard refused to follow
-    the program or the script to its end, for any reason but a name that does not exist yet. A path that is guarded as
-    text is then taken at its word, because the cell may not look there. For any other path `unfollowed` is the guard's
-    reason: the item keeps its names and is not `readable`.
+    `program_location` is `unknown` unless the guard found the program's file, and also while the script that the item
+    names does not exist yet: so its coming is a change. `inline` is true for an interpreter without a stored script:
+    such an item has no text to join with. `followed` is false when the guard refused to follow the program or the
+    script to its end, for any reason but a name that does not exist yet. A path that is guarded as text is then taken
+    at its word, because the cell may not look there. For any other path `unfollowed` is the guard's reason: the item
+    keeps its names and is not `readable`.
     """
     path: str
     scope: str
@@ -266,26 +272,40 @@ def _stored_program(program: str, guard: safety.Guard) -> tuple[str, str, str | 
     except safety.Refused as refused:
         if refused.reason != "missing":
             return _text(safety.canonical_hint(program)), "unknown", refused.reason
+    return _not_there(program, guard), "unknown", None
+
+
+def _not_there(path: str, guard: safety.Guard) -> str:
+    """The text of an absolute path that does not exist yet: with links followed as far as they lead, else its hint."""
     try:
-        return _text(str(guard.resolve(Path(program)))), "unknown", None
+        return _text(str(guard.resolve(Path(path))))
     except safety.Refused:
-        return _text(safety.canonical_hint(program)), "unknown", None
+        return _text(safety.canonical_hint(path))
 
 
-def _script(found: str | None, guard: safety.Guard) -> tuple[str | None, str | None]:
-    """(text, refused). A claimed script as the executions organ stores it: resolved when its file is there, its hint
-    when the guard refuses it as guarded and it has a script extension, else None. Inline code or a token never reaches
-    the event. `refused` as for a program."""
-    if found is None or not found.startswith("/") or "\0" in found \
-            or len(found.encode("utf-8", "surrogatepass")) > safety.MAX_PATH:
-        return None, None
-    try:
-        return _text(str(guard.resolve(Path(found), must_exist=True))), None
-    except safety.Refused as refused:
-        if refused.reason == "missing":
-            return None, None
-        named = refused.reason == "guarded" and found.rsplit("/", 1)[-1].lower().endswith(SCRIPT_EXTS)
-        return _text(safety.canonical_hint(found)) if named else None, refused.reason
+def _script(claim: str | None, family: str, arguments: list[str],
+            guard: safety.Guard) -> tuple[str | None, str | None, bool]:
+    """(text, refused, missing). A claimed script as the executions organ stores it: resolved when its file is there,
+    its hint when the guard refuses it as guarded and it has a script extension. A `missing` one is stored as a program
+    is, if it is the script for certain: behind a long option, which the tables may not know, it could be that option's
+    value, and there it needs a script extension. Anything else is None: inline code or a token never reaches the event.
+    `refused` as for a program."""
+    if claim is None or not claim.startswith("/") or "\0" in claim \
+            or len(claim.encode("utf-8", "surrogatepass")) > safety.MAX_PATH:
+        return None, None, False
+    for ending in _NODE_ENDINGS if family == "node" else ("",):
+        path = claim + ending
+        try:
+            return _text(str(guard.resolve(Path(path), must_exist=True))), None, False
+        except safety.Refused as refused:
+            if refused.reason != "missing":
+                named = refused.reason == "guarded" and path.lower().endswith(SCRIPT_EXTS)
+                return _text(safety.canonical_hint(path)) if named else None, refused.reason, False
+    before = takewhile(lambda argument: argument != claim, arguments[1:])
+    certain = claim.lower().endswith(SCRIPT_EXTS) or not any(argument.startswith("--") for argument in before)
+    if family in _LOOK_FURTHER or not certain:
+        return None, None, False
+    return _not_there(claim, guard), None, True
 
 
 def _family(program: str) -> str | None:
@@ -329,8 +349,10 @@ def read_item(path: Path, scope: str, guard: safety.Guard) -> Item:
         family = _family(raw) or _family(stored)
         if family is not None:
             claim = script_argument(family, arguments or [])
-            script, script_refused = _script(claim, guard)
+            script, script_refused, missing = _script(claim, family, arguments or [], guard)
             inline = script is None
+            if missing:
+                location = "unknown"
     unfollowed = None                                # the first reason that is not about a path guarded as text
     for given, why in ((raw, program_refused), (claim, script_refused)):
         if why is not None and unfollowed is None and not guard.lexically_guarded(given):

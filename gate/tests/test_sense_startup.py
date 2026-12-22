@@ -20,7 +20,8 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from tesseract_gate.sense import safety
-from tesseract_gate.sense.organs import startup
+from tesseract_gate.sense.model import Identity
+from tesseract_gate.sense.organs import executions, startup
 from tesseract_gate.sense.organs.startup import Item, StartupOrgan, read_item
 
 NOW = 1_800_000_000
@@ -614,7 +615,7 @@ def test_the_interpreter_is_also_recognised_by_the_written_name(guard, tmp_path,
     ["/bin/sh", "/" + "a" * safety.MAX_PATH],                # longer than MAX_PATH bytes
     ["/usr/bin/perl", "-E", "print 1"],                      # inline code
     ["/bin/sh", "-c", "/usr/bin/true"],                      # inline code that looks like a path
-    ["/bin/sh", "/private/tmp/.h/missing.sh"],               # a claim no file stands behind
+    ["/bin/sh", "-c", "/private/tmp/.h/missing.sh"],         # the same, and no file has that name
 ])
 def test_a_script_that_is_not_a_path_is_not_stored_and_the_item_is_inline(guard, agents, arguments):
     path = agents / "a.plist"
@@ -623,12 +624,13 @@ def test_a_script_that_is_not_a_path_is_not_stored_and_the_item_is_inline(guard,
     assert item.readable and item.script is None and item.inline is True
 
 
-def test_a_token_after_an_unknown_option_is_not_stored(guard, agents, tmp_path):
+@pytest.mark.parametrize("before", [["/usr/local/bin/node"], ["/bin/bash", "-e"]], ids=" ".join)
+def test_a_token_after_an_unknown_option_is_not_stored(guard, agents, tmp_path, before):
     app = script_file(tmp_path / "s", "app.js")
-    path = plist(agents / "a.plist", ProgramArguments=["/usr/local/bin/node", "--made-up-flag", "/Ab3dTOKEN==",
-                                                       str(app)])
-    item = read_item(path, "user-agent", guard)
-    assert item.script is None and item.inline is True
+    for after in ([str(app)], []):
+        path = plist(agents / "a.plist", ProgramArguments=[*before, "--made-up-flag", "/Ab3dTOKEN==", *after])
+        item = read_item(path, "user-agent", guard)
+        assert item.script is None and item.inline is True and "TOKEN" not in repr(item)
 
 
 def test_bash_with_an_option_reports_its_script(guard, agents, tmp_path):
@@ -1097,6 +1099,7 @@ def test_inline_only_for_an_interpreter_without_a_stored_script(guard, agents, t
         "relative.plist": (["/bin/sh", "job.sh"], True),
         "bare.plist": (["/bin/sh"], True),
         "script.plist": (["/bin/sh", str(script)], False),
+        "later.plist": (["/bin/sh", str(script.with_name("later.sh"))], False),
         "binary.plist": (["/usr/bin/true", "-c", "x"], False),
     }
     for name, (arguments, _) in cases.items():
@@ -1318,48 +1321,132 @@ def test_a_path_that_is_guarded_as_written_joins_and_is_not_followed(guard, home
         assert organ.snapshot() == {str(path): fp(path.read_bytes(), *names, location, *refused)}
 
 
-def test_a_name_that_does_not_exist_yet_is_as_before(guard, home, agents):
-    s = script_file(home / "s").parent
+def test_a_name_that_does_not_exist_yet_is_kept(guard, home, agents):
+    """A script's as a program's. The guard refused nothing, so the item was followed; its place is unknown."""
+    s, shell = script_file(home / "s").parent, str(guard.resolve(Path("/bin/sh")))
     linked(s / "l", "none")
-    for claimed, program in ((f"{s}/none", str(guard.resolve(s / "none"))), (f"{s}/l", str(guard.resolve(s / "none"))),
-                             (f"{s}/none/../job.sh", safety.canonical_hint(f"{s}/job.sh"))):
-        path = plist(agents / "a.plist", Program=claimed)
-        organ = StartupOrgan(guard, {})
-        (ev,) = organ.poll(NOW)
-        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, True)
-        assert ev.attrs["program"] == program
-        assert organ.snapshot() == {str(path): fp(path.read_bytes(), program, None, "unknown")}      # the value it had
-        plist(agents / "a.plist", ProgramArguments=["/bin/sh", claimed])
-        (ev,) = StartupOrgan(guard, {}).poll(NOW)
-        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, True)
-        assert ev.attrs["inline"] is True
+    for claimed, stored in ((f"{s}/none", str(guard.resolve(s / "none"))), (f"{s}/l", str(guard.resolve(s / "none"))),
+                            (f"{s}/none/../job.sh", safety.canonical_hint(f"{s}/job.sh"))):
+        for values, names in (({"Program": claimed}, (stored, None)),
+                              ({"ProgramArguments": ["/bin/sh", claimed]}, (shell, stored))):
+            path = plist(agents / "a.plist", **values)
+            organ = StartupOrgan(guard, {})
+            (ev,) = organ.poll(NOW)
+            assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["followed"]) == (True, None, True)
+            assert (ev.attrs["program"], ev.attrs["script"]) == names
+            assert (ev.attrs["program_location"], ev.attrs["inline"]) == ("unknown", False)
+            assert organ.snapshot() == {str(path): fp(path.read_bytes(), *names, "unknown")}
+            assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []    # told once
 
 
-@pytest.mark.parametrize("starts", [lambda path: {"Program": path},
-                                    lambda path: {"ProgramArguments": ["/bin/sh", path]},
-                                    lambda path: {"Program": "/.vol/1/sh", "ProgramArguments": ["sh", path]}],
+@pytest.mark.parametrize("starts, placed", [(lambda path: {"Program": path}, True),
+                                            (lambda path: {"ProgramArguments": ["/bin/sh", path]}, True),
+                                            (lambda path: {"Program": "/.vol/1/sh", "ProgramArguments": ["sh", path]},
+                                             False)],
                          ids=["the program", "the script", "the script of a program that is guarded as written"])
 @pytest.mark.parametrize("down", [False, True], ids=["between two looks", "while the organ was down"])
-def test_whatever_comes_to_stand_at_the_path_is_one_change(guard, home, agents, starts, down):
-    """No byte of the item changes. The newest event says how the item stands, whatever the look before had found."""
+def test_whatever_comes_to_stand_at_the_path_is_one_change(guard, home, agents, starts, placed, down):
+    """No byte of the item changes. The newest event says how the item stands, whatever the look before had found. (An
+    item whose program is guarded as written has no place: when its script's file comes, nothing that it says changes.)
+    """
     s = script_file(home / "s").parent
     script_file(home / "Documents")
     plist(agents / "a.plist", **starts(f"{s}/start.sh"))
-    targets = [None, "job.sh", FAR + "job.sh", home / "Documents" / "job.sh", "start.sh"]    # the last leads to itself
+    states = [None, "a file", "job.sh", FAR + "job.sh", home / "Documents" / "job.sh", "start.sh"]     # and four links
 
-    def look(organ, target):
+    def look(organ, state):
         (s / "start.sh").unlink(missing_ok=True)
-        if target is not None:
-            (s / "start.sh").symlink_to(target)
+        if state == "a file":
+            script_file(s, "start.sh")
+        elif state is not None:
+            (s / "start.sh").symlink_to(state)
         return [(ev.attrs["change"], {**ev.attrs, "change": None}) for ev in organ.poll(NOW)]
-    for before in targets:
-        for after in targets:
+    for before in states:
+        for after in states:
             organ = StartupOrgan(guard, {})
             (_, first), = look(organ, before)
             told = look(StartupOrgan(guard, organ.snapshot()) if down else organ, after)
             (_, as_new), = look(StartupOrgan(guard, {}), after)
-            assert told == ([] if before == after else [("changed", as_new)]), (before, after)
-            assert (first == as_new) is (before == after), (before, after)
+            same = before == after or not placed and {before, after} == {None, "a file"}
+            assert told == ([] if same else [("changed", as_new)]), (before, after)
+            assert (first == as_new) is same, (before, after)
+
+
+# --- closing round 4: a script that is not there yet ------------------------------------------------------------------
+
+def test_a_script_that_appears_later_is_changed(guard, agents, tmp_path):
+    """The item has named it all along: its place tells the change, as for a program that appears later."""
+    path = plist(agents / "a.plist", ProgramArguments=["/bin/sh", f"{tmp_path}/later/job.sh"])
+    shell, script = str(guard.resolve(Path("/bin/sh"))), str(guard.resolve(tmp_path / "later" / "job.sh"))
+    organ = StartupOrgan(guard, {})
+    (first,) = organ.poll(NOW)
+    assert (first.attrs["script"], first.attrs["program_location"], first.attrs["inline"]) == (script, "unknown", False)
+    script_file(tmp_path / "later")
+    (ev,) = organ.poll(NOW + 60)
+    assert ev.subject == subject(path)
+    assert dict(ev.attrs) == {**first.attrs, "change": "changed", "program_location": guard.location_class(shell)}
+    assert organ.snapshot() == {str(path): fp(path.read_bytes(), shell, script, guard.location_class(shell))}
+    assert organ.poll(NOW + 120) == []
+
+
+def test_a_name_that_no_file_has_is_kept_only_where_it_is_a_script_for_certain(guard, home, agents):
+    """What stands behind a long option can be the value of one that the tables do not know, and no argument is stored:
+    there the name needs a script's extension. (The tables know every option of one letter.)"""
+    later, bash = f"{home}/s/later", str(guard.resolve(Path("/bin/bash")))
+    for arguments, stored in (([later], later), (["-eu", later], later), (["-o", "pipefail", later], later),
+                              ([later, "--daily"], later), (["--login", f"{later}.sh"], f"{later}.sh"),
+                              (["--login", f"{later}.SH", "--daily"], f"{later}.SH"), (["--login", later], None),
+                              (["--login", "-e", later], None), (["-e", "--login", later, later], None)):
+        path = plist(agents / "a.plist", ProgramArguments=["/bin/bash", *arguments])
+        item = read_item(path, "user-agent", guard)
+        script = None if stored is None else str(guard.resolve(Path(stored)))
+        place = guard.location_class(bash) if stored is None else "unknown"
+        assert item == Item(str(path), "user-agent", fp(path.read_bytes(), bash, script, place), True, None, bash,
+                            script, place, stored is None), arguments
+
+
+BASH, NODE = Identity("platform", "platform", "com.apple.bash", None), Identity("team", "TEAM1", "node", None)
+
+
+@pytest.mark.parametrize("interpreter, identity", [("/bin/sh", BASH), ("/usr/local/bin/node", NODE)],
+                         ids=["sh", "node"])
+def test_an_item_names_its_script_as_the_executions_organ_does(guard, home, agents, interpreter, identity):
+    """The engine joins the two by that text, whether the guard followed it or not. For a name that no file has, node
+    tries a few endings: the item, too, names the file that runs."""
+    s, named = script_file(home / "s").parent, {}
+    for name in ("app.js", "tool.js.js", "mod.mjs", "old.cjs", "both.mjs", "both.js", "run", "run.js"):
+        script_file(s, name)
+    script_file(home / "Documents")
+    linked(s / "hid.js", home / "Documents" / "job.sh")
+    endings = {"app": "app.js", "tool.js": "tool.js.js", "mod": "mod.mjs", "old": "old.cjs", "both": "both.js",
+               "run": "run", "hid": "hid.js"}
+    claims = [make(home, script_file(home / f"s{n}").parent) for n, (make, _) in enumerate(UNFOLLOWED.values())]
+    for claim in (*claims, *(f"{s}/{name}" for name in (*endings, "job.sh", "none", "none/../job.sh")), str(s),
+                  linked(s / "alias.sh", s / "job.sh"), linked(s / "late.sh", "none.sh"), f"{home}/Documents/job.sh",
+                  f"{home}/Documents/job", f"/.nofollow{s}/job.sh", "/.vol/1/2"):
+        argv = [interpreter, claim]
+        item = read_item(plist(agents / "a.plist", ProgramArguments=argv), "user-agent", guard)
+        ran = executions.recognise_script(identity, interpreter, argv, "/", guard)
+        named[claim] = item.script
+        if ran is None:                          # no file has the name, and nothing runs: it is kept as a program's is
+            as_program = read_item(plist(agents / "a.plist", Program=claim), "user-agent", guard)
+            assert (item.script, item.program_location) == (as_program.program, "unknown"), claim
+        else:
+            assert (item.script, item.inline) == (ran.path, ran.path is None), claim
+    assert {name: Path(named[f"{s}/{name}"]).name for name in endings} == (
+        endings if interpreter.endswith("node") else {name: name for name in endings})
+
+
+@pytest.mark.parametrize("command", [["/opt/homebrew/bin/bun"], ["/opt/homebrew/bin/bun", "run"],
+                                     ["/opt/homebrew/bin/deno", "run"]], ids=lambda command: " ".join(command)[18:])
+def test_a_script_that_bun_or_deno_may_find_under_another_name_stays_inline(guard, home, agents, command):
+    """bun runs app.ts for `app` and even for `app.js`, and so does deno when it is told to. The executions organ does
+    not follow them there: that no file has the name does not say that nothing runs."""
+    s = script_file(home / "s", "app.ts").parent
+    for name, script in (("app.ts", str(guard.resolve(s / "app.ts"))), ("app", None), ("app.js", None)):
+        path = plist(agents / "a.plist", ProgramArguments=[*command, f"{s}/{name}"])
+        item = read_item(path, "user-agent", guard)
+        assert (item.script, item.inline, item.followed) == (script, script is None, True), name
 
 
 # --- fix round 2: the subset checked against the loader's own reader, contained in a child process ------------------

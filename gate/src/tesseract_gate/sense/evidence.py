@@ -204,10 +204,12 @@ class Engine:
             # Each event stands for the item's whole state: nothing is carried over from an earlier one, so a
             # warm-up that hands over only the item's newest event gives what one long-running engine has.
             text = _text(attrs.get("script")) or attrs.get("program")
-            if attrs.get("readable") is True and attrs.get("inline") is not True and isinstance(text, str) \
-                    and text.startswith("/"):
+            # Its names are known also when they were not followed. The start of a script is told by the same text, and
+            # a program behind a link starts under a path of its own: there nothing joins.
+            understood = attrs.get("readable") is True or attrs.get("followed") is False
+            if understood and attrs.get("inline") is not True and isinstance(text, str) and text.startswith("/"):
                 self._join(subject, join_key(text))
-            else:                                          # unreadable, inline or naming no absolute path
+            else:                                          # not read, inline or naming no absolute path
                 self._unjoin(subject)
             key = self._item_program.get(subject)
             if key is not None:
