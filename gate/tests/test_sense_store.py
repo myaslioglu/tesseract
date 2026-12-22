@@ -1611,6 +1611,16 @@ def test_temporary_storage_stays_in_memory(folder):
     writer.close()
 
 
+def test_a_checkpoint_is_flushed_to_the_disk_itself(folder):
+    """A Mac's plain fsync ends in the disk's own memory. A power cut while the log goes into the main file could take
+    pages of both from there, and with them the record. It is a setting of the connection: the one that makes the record
+    has it, and one that opens it later."""
+    for _ in range(2):
+        record = Store.open(folder)
+        assert record._conn.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 1
+        record.close()
+
+
 def test_warmup_gives_what_an_engine_needs_to_start(folder):
     record = Store.open(folder)
     at, window = 100 * DAY, DAY

@@ -271,6 +271,7 @@ def _settings(conn: sqlite3.Connection, busy: float) -> None:
     _set_busy_timeout(conn, busy)
     conn.execute("PRAGMA temp_store = MEMORY")       # no temporary file anywhere outside the cell's folder
     conn.execute("PRAGMA secure_delete = ON")        # a pruned row leaves no bytes behind
+    conn.execute("PRAGMA checkpoint_fullfsync = ON")            # through the disk's own memory, where a Mac's fsync ends
 
 
 def _header(conn: sqlite3.Connection) -> tuple[int, int]:
