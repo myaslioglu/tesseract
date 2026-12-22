@@ -52,6 +52,7 @@ _ORGAN_OF = {"exec_start": "executions", "exec_end": "executions", "connection":
 _CLOCK = ("clock_back", "clock_set")
 _OWN = ("gap", *_CLOCK)                                        # when nobody watched, as the observer tells it
 _ITSELF = (*_OWN, "pace")                                      # and all else that it says of itself
+_WHOSE_RULES = {"own": "your rules.json", "packaged": "the rules that come with the gate"}
 # Why the guard did not follow a path to its end, for a path that is not in a guarded folder as it is written.
 _UNFOLLOWED = {"guarded": "a link into a folder the cell does not look into", "link": "a link the cell does not follow",
                "loop": "links that lead in a circle, or too many of them",
@@ -401,10 +402,19 @@ def _observer(st: Store, now: int) -> str:
     return f"observer: {runs}, last tick noted {page.span(now - last)} ago ({page.when(last)})"
 
 
+def _rules_in_use(st: Store) -> tuple[str, str]:
+    """The id of the rules the cell goes by, as it noted at its last start, and in words with whose they are. Both are
+    empty in a record from before it noted that."""
+    whose, _, rules_id = (st.meta_get("rules_used") or "").partition(":")
+    if whose not in _WHOSE_RULES or not rules_id:
+        return "", ""
+    return rules_id, f"{_WHOSE_RULES[whose]}, id {page.digest(rules_id)}"
+
+
 def _rules_and_reset(st: Store) -> list[str]:
-    error, reset = st.meta_get("rules_error"), _number(st, "reset_at")
-    lines = [f"rules: the observer could not use the local rules file and took the packaged ones: "
-             f"{page.quoted(error)}"] if error else []
+    (_, used), error, reset = _rules_in_use(st), st.meta_get("rules_error"), _number(st, "reset_at")
+    lines = [f"rules: {used}"] if used else []
+    lines += [f"rules: your rules.json could not be used: {page.quoted(error)}"] if error else []
     if reset is not None:
         lines.append(f"reset: a broken record was moved aside at {page.when(reset)} and this one begun")
     return lines
@@ -521,7 +531,7 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
         for section in (_identities(seen), _code(seen), _scripts(seen), _destinations(seen, paths),
                         _left_out(seen, paths), _startup_items(seen), _signins(seen), _gate_files(seen)):
             lines += ["", *section] if section else []
-        lines += ["", f"verdicts: {_counts(strongest)}", *_rule_sets(rules_id for _, rules_id in stored),
+        lines += ["", f"verdicts: {_counts(strongest)}", *_made_under(st, (rules_id for _, rules_id in stored)),
                   *page.listed(_alerts(strongest, paths), every)]
         return page.folded(lines, every)
 
@@ -874,10 +884,16 @@ def _gate_files(day: _Day) -> list[str]:
     return [f"gate files: {page.counted(len(items), 'change')}", *page.listed(items, day.every)]
 
 
-def _rule_sets(ids: Iterable[str]) -> list[str]:
-    """Said only when the day's verdicts cannot be compared with one another."""
-    sets = sorted(set(ids))
-    return [f"  made under {len(sets)} rule sets: {', '.join(map(page.digest, sets))}"] if len(sets) > 1 else []
+def _made_under(st: Store, ids: Iterable[str]) -> list[str]:
+    """By which rules the day was judged, and by which ones the cell goes now: verdicts of different rules cannot be
+    compared. Of a day without a verdict only the second is known."""
+    sets, (now, used) = sorted(set(ids)), _rules_in_use(st)
+    if used and sets == [now]:
+        return [f"  made under {used}"]
+    said = [f"made under {page.counted(len(sets), 'rule set')}: {', '.join(map(page.digest, sets))}"] \
+        if len(sets) > 1 or used and sets else []
+    said += [f"the cell now goes by {used}"] if used else []
+    return [f"  {'; '.join(said)}"] if said else []
 
 
 # --- eval ------------------------------------------------------------------------------------------------------------

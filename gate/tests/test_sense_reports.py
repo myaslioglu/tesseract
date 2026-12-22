@@ -766,8 +766,7 @@ def test_status_shows_tick_count_gaps_reset_and_stretch(folder, monkeypatch):
     lines = unfolded(reports.status(folder, now))
     assert lines[0] == f"observer: running, last tick noted 4 s ago ({day_text(at(5))} 01:00 UTC)"
     assert lines[1] == "today (UTC): 1 would alert, 0 of them would act"
-    assert ('rules: the observer could not use the local rules file and took the packaged ones: "rules are not valid'
-            ' JSON"') in lines
+    assert 'rules: your rules.json could not be used: "rules are not valid JSON"' in lines
     assert f"reset: a broken record was moved aside at {day_text(at(0))} 01:00 UTC and this one begun" in lines
     assert (f"record: {events} events and 5 verdicts kept, {size:,} bytes; it began"
             f" {day_text(at(0))} 01:00 UTC") in lines
@@ -2093,6 +2092,40 @@ def test_verdicts_under_two_rule_sets_are_said_to_be(folder):
     assert line == f"  made under 2 rule sets: {', '.join(sorted((RULES.id[:16], LOUD.id[:16])))}"
 
 
+def test_the_pages_name_the_rules_the_cell_goes_by(folder):
+    """Whose they are, and the id that `eval` prints for a file: so the owner sees whether his own is in use. On a day's
+    page also whether that day's verdicts were made by them."""
+    gates, mine = RULES.id[:16], LOUD.id[:16]
+
+    def said(day):
+        status = [line for line in unfolded(reports.status(folder, at(6))) if line.startswith("rules")]
+        return status, [line for line in section(report(folder, day, at(8)), "verdicts") if "rule" in line]
+
+    build(folder, [(at(4, 1), [signin(at(4, 1), "bob", "198.51.100.4")])])
+    assert said(4) == ([], [])                                         # a record from before the cell noted it
+    with opened(folder) as st:
+        st.meta_set("rules_used", f"packaged:{RULES.id}")
+    whose = f"the rules that come with the gate, id {gates}"
+    assert said(4) == ([f"rules: {whose}"], [f"  made under {whose}"])
+    assert said(5)[1] == [f"  the cell now goes by {whose}"]           # a day without a verdict
+    build(folder, [(at(5, 2), [signin(at(5, 2), "carol", "198.51.100.5")])], LOUD)
+    with opened(folder) as st:
+        st.meta_set("rules_used", f"own:{LOUD.id}")
+        st.meta_set("rules_error", "")
+    whose = f"your rules.json, id {mine}"
+    assert said(5) == ([f"rules: {whose}"], [f"  made under {whose}"])
+    assert said(4)[1] == [f"  made under 1 rule set: {gates}; the cell now goes by {whose}"]
+    build(folder, [(at(4, 3), [signin(at(4, 3), "dora", "198.51.100.6")])], LOUD)
+    assert said(4)[1] == [f"  made under 2 rule sets: {', '.join(sorted((gates, mine)))}; the cell now goes by {whose}"]
+    for odd in ("", "own", "theirs:" + "ab" * 32):
+        with opened(folder) as st:
+            st.meta_set("rules_used", odd)
+        assert said(5) == ([], [])
+    with opened(folder) as st:
+        st.meta_set("rules_used", "own:no hash")
+    assert said(5)[0] == ['rules: your rules.json, id "no hash"']
+
+
 def test_the_days_failures_have_their_reason_and_scope(folder):
     ticks = [(at(4, hour), [failure(at(4, hour)), failure(at(4, hour), "startup", "the folder could not be listed: io",
                                                           scope="user-agent")]) for hour in range(10, 24)]
@@ -2190,6 +2223,7 @@ def test_every_text_from_outside_is_shown_and_none_raw(tmp_path, monkeypatch, ca
         st.snapshot_set("startup", {m("standing item"): f"unreadable:{m('its reason')}"})
         st.snapshot_set("self", {m("standing file"): f"unreadable:{m('the reason for it')}:{'ab' * 32}"})
         st.meta_set("rules_error", m("error of the rules"))
+        st.meta_set("rules_used", f"own:{m('id of the rules')}")
     (tmp_path / "loud.json").write_text(rules_text(alert_at=1, act_at=1000))
     monkeypatch.setattr("tesseract_gate.clock.now", lambda: t + 600)
     out = ""
@@ -2263,6 +2297,7 @@ def test_no_text_widens_a_line_or_makes_one(folder, name):
             st.snapshot_set("startup", {f"/Library/{text}": f"unreadable:{text}"})
             st.snapshot_set("self", {f"keys/{text}": f"unreadable:{text}:{'ab' * 32}"})
             st.meta_set("rules_error", text)
+            st.meta_set("rules_used", f"own:{text}")
         return (reports.status(place, t + 60), report(place, 4), report(place, 4, every=True),
                 reports.evaluation(place, LOUD, None)[0])
 

@@ -253,6 +253,15 @@ def test_a_missing_folder_means_the_default(tmp_path):
     assert rules.load(tmp_path / "absent") == rules.load(None)
 
 
+def test_the_rules_know_whether_they_are_the_owners(tmp_path):
+    """Two sets with the same content are the same rules, whoever wrote them; the pages say whose file is in use."""
+    shipped = rules.load(tmp_path)
+    (tmp_path / "rules.json").write_bytes(rules._packaged())
+    owners = rules.load(tmp_path)
+    assert (shipped.own, owners.own, rules.load(None).own) == (False, True, False)
+    assert shipped == owners == rules.load(None)
+
+
 def test_load_does_not_follow_a_link(tmp_path):
     target = tmp_path / "elsewhere.json"
     target.write_bytes(encode(default_obj()))

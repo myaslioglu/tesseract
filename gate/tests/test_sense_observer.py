@@ -3284,6 +3284,30 @@ def test_a_bad_local_rule_file_falls_back_and_is_reported(tmp_path, monkeypatch)
     assert not open_store(folder).meta_get("rules_error")
 
 
+@macos
+def test_the_record_says_which_rules_the_cell_goes_by(tmp_path, monkeypatch):
+    """The owner sees on the pages whether the file he put there is in use, and that one is there at all."""
+    home = gate_home(tmp_path, monkeypatch)
+    folder = safety.cell_folder(home)
+    own = json.loads(rules._packaged()) | {"alert_at": 60}
+    scripted_live(monkeypatch)
+
+    def says():
+        assert observer.run(home, once=True) == 0
+        with contextlib.closing(open_store(folder)) as st:
+            return st.meta_get("rules_used")
+
+    assert says() == f"packaged:{rules.load(None).id}"
+    (folder / "rules.json").write_text(json.dumps(own))
+    assert says() == f"own:{rules.load(folder).id}" != f"own:{rules.load(None).id}"
+    (folder / "rules.json").write_text("{")
+    assert says() == f"packaged:{rules.load(None).id}"
+    (folder / "rules.json").write_bytes(rules._packaged())
+    assert says() == f"own:{rules.load(None).id}"
+    (folder / "rules.json").unlink()
+    assert says() == f"packaged:{rules.load(None).id}"
+
+
 # --- run: the loop ---------------------------------------------------------------------------------------------------
 
 @macos

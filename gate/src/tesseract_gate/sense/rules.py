@@ -8,7 +8,7 @@ import json
 import os
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from pathlib import Path
 from types import MappingProxyType
@@ -28,12 +28,13 @@ OPTIONAL = frozenset({"window"})
 class Rules:
     """`id` is the SHA-256 of the canonical JSON of the rules after the default window is filled in (sorted keys,
     no spaces, UTF-8), so a verdict can name the rule set that made it and a file without `window` has the id of
-    the same file with the default written out."""
+    the same file with the default written out. `own`: they are from the owner's `rules.json`."""
     id: str
     weights: Mapping[str, int]
     alert_at: int
     act_at: int
     window: int = WINDOW
+    own: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "weights", MappingProxyType(dict(self.weights)))
@@ -115,7 +116,7 @@ def load(folder: Path | None) -> Rules:
         data = _read(_as_path(folder) / "rules.json")
     except FileNotFoundError:
         return parse(_packaged())
-    return parse(data)
+    return replace(parse(data), own=True)
 
 
 def load_path(path: Path) -> Rules:

@@ -539,16 +539,18 @@ def _why(error: BaseException) -> str:
 
 
 def _rules(folder: Path, st: Store) -> Rules:
+    """The rules the cell goes by until it is started again. The record says which they are, for the pages."""
+    error = ""
     try:
-        loaded = rules.load(folder)
-    except ValueError as error:
-        text = str(error)[:200]
-        say(f"the local rules file cannot be used, the packaged rules are used: {visible(text)}")
-        st.meta_set("rules_error", text)
-        return rules.load(None)
-    if st.meta_get("rules_error"):
-        st.meta_set("rules_error", "")
-    return loaded
+        used = rules.load(folder)
+    except ValueError as problem:
+        error = str(problem)[:200]
+        say(f"the local rules file cannot be used, the packaged rules are used: {visible(error)}")
+        used = rules.load(None)
+    for key, value in (("rules_error", error), ("rules_used", f"{'own' if used.own else 'packaged'}:{used.id}")):
+        if (st.meta_get(key) or "") != value:
+            st.meta_set(key, value)
+    return used
 
 
 def _note_reset(folder: Path, st: Store, reset: int | None) -> None:
