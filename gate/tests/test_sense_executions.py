@@ -102,15 +102,17 @@ class FakeKernel:
         self.calls["list_pids"] += 1
         return list(self.listing) if self.listing is not None else sorted(self.procs)
 
-    def key(self, pid):
+    def key(self, pid):                                  # the generation moved while the row was read: no key
         self.calls["key"] += 1
         p = self.procs.get(pid)
-        return None if p is None or p["unreadable"] else ExecKey(pid, p["start"], p["gen"])
+        moved = p is not None and p["exec_in"] == "key"
+        self._during(pid, "key")
+        return None if p is None or p["unreadable"] or moved else ExecKey(pid, p["start"], p["gen"])
 
     def exec_gen(self, pid):                             # `moved`: the process exec'ed while it was being read
         self.calls["exec_gen"] += 1
         p = self.procs.get(pid)
-        if p is None or p["gen_gone"]:
+        if p is None or p["gen_gone"] or p["unreadable"]:                          # as of a process that is a zombie
             return None
         return p["gen"] + (1 if p["moved"] else 0)
 
@@ -1155,9 +1157,50 @@ def test_kernel_calls_per_poll(guard):
     assert fake.calls["key"] == 3 and fake.calls["exec_gen"] == 3
     assert fake.calls["identity"] == fake.calls["path"] == fake.calls["args_cwd"] == 3
     fake.calls.clear()
+    organ.poll(now())                                     # what runs on is asked for its generation and nothing else
+    assert fake.calls == {"list_pids": 1, "exec_gen": 3}
+    fake.calls.clear()
+    fake.add(91, gen=2)                                   # one has become another program, and one is new
+    fake.add(93)
     organ.poll(now())
-    assert fake.calls["key"] == 3 and fake.calls["list_pids"] == 1
-    assert sum(fake.calls[n] for n in ("identity", "path", "args_cwd", "responsible", "proc", "exec_gen")) == 0
+    assert fake.calls["key"] == fake.calls["identity"] == 2 and fake.calls["exec_gen"] == 3 + 2
+    fake.calls.clear()
+    organ.poll(now())
+    assert fake.calls == {"list_pids": 1, "exec_gen": 4}
+
+
+def test_a_generation_that_moved_is_another_execution_whatever_ran_there(guard):
+    """The row is read only then. A pid that was given away between two looks, a process that ended and is listed on,
+    and one whose row cannot be read at one look: each is told as before the generation was asked first."""
+    fake = FakeKernel()
+    for pid in (94, 95, 96, 97):
+        fake.add(pid)
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    fake.add(94, start=2_000_000, gen=7)                  # another process with this pid
+    fake.procs[95]["unreadable"] = True                   # a zombie: listed, and without a generation
+    fake.add(96, gen=2, exec_in="key")                    # it execs once more while its row is read
+    events = organ.poll(now())
+    assert [(e.kind, e.attrs["exec"]) for e in events] == [
+        ("exec_end", "94.1000000.1"), ("exec_end", "95.1000000.1"), ("exec_end", "96.1000000.1"),
+        ("exec_start", "94.2000000.7")]
+    fake.procs[95]["unreadable"] = False
+    events = organ.poll(now())                            # both are there again: each is told once
+    assert [(e.kind, e.attrs["exec"]) for e in events] == [("exec_start", "95.1000000.1"),
+                                                            ("exec_start", "96.1000000.3")]
+    assert organ.poll(now()) == []
+
+
+def test_after_a_poll_that_failed_the_rows_are_known_still(guard):
+    fake = FakeKernel()
+    fake.add(98)
+    organ = organ_over(fake, guard)
+    organ.poll(now())
+    fake.listing = []
+    organ.poll(now())
+    fake.listing = None
+    fake.calls.clear()
+    assert organ.poll(now()) == [] and fake.calls["key"] == 0
 
 
 def test_the_cells_own_process_and_its_children(guard):

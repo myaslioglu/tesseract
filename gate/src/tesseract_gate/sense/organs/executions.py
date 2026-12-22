@@ -438,16 +438,22 @@ class ExecutionOrgan:
             if entry is not None:
                 self._open[text], self._evidence[text] = entry
         self._unseen = set(self._open)                   # from the snapshot and not yet seen by this instance
-        self._pids: dict[int, str] = {}                  # pid -> subject_of's answer, after the last good poll
+        self._running: dict[int, ExecKey] = {}           # pid -> what ran there at the last good poll
 
     def poll(self, now: int) -> list[Event]:
-        present: dict[str, ExecKey] = {}
+        """The kernel gives every start and every exec a generation of its own, and none twice. So what runs on is known
+        by that one answer, and a process's row is read only when its pid is new or its generation moved: there are
+        hundreds of processes, and a look every two seconds."""
+        running: dict[int, ExecKey] = {}
         for pid in self._kernel.list_pids():
-            found = self._kernel.key(pid)
+            found = self._running.get(pid)
+            if found is None or self._kernel.exec_gen(pid) != found.gen:
+                found = self._kernel.key(pid)
             if found is not None:
-                present[str(found)] = found
-        if not present:                                  # an empty or unreadable list: a failure, not an absence
+                running[pid] = found
+        if not running:                                  # an empty or unreadable list: a failure, not an absence
             return [Event(now, "organ_failure", ORGAN, {"why": "the process list is empty or unreadable"})]
+        present = {str(key): key for key in running.values()}
 
         events = [Event(now, "exec_end", subject, {"exec": text, "while_down": text in self._unseen})
                   for text, subject in self._open.items() if text not in present]
@@ -464,14 +470,13 @@ class ExecutionOrgan:
             opened[text] = draft.subject
             evidence[text] = draft.evidence
         programs = {key.pid: opened[text] for text, key in present.items() if text in opened}
-        pids = {key.pid: evidence[text] for text, key in present.items() if text in evidence}
         for draft in drafts.values():
             attrs = dict(draft.attrs)
             attrs["parent"] = programs.get(draft.ppid) if draft.ppid is not None else None
             attrs["responsible"] = programs.get(draft.responsible) if draft.responsible is not None else None
             events.append(Event(now, "exec_start", draft.subject, attrs))
 
-        self._open, self._evidence, self._pids = opened, evidence, pids
+        self._open, self._evidence, self._running = opened, evidence, running
         self._unseen.clear()
         return events
 
@@ -519,4 +524,5 @@ class ExecutionOrgan:
     def subject_of(self, pid: int) -> str | None:
         """For the connection organ: the script's subject when the execution runs one, else the program's. None
         until a poll has succeeded: after a restart the snapshot's pids may belong to other programs."""
-        return self._pids.get(pid)
+        key = self._running.get(pid)
+        return None if key is None else self._evidence.get(str(key))
