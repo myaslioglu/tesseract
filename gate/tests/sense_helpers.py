@@ -202,13 +202,13 @@ def stored_verdicts(st, since=None):
 # --- pages -----------------------------------------------------------------------------------------------------------
 
 def unfolded(text):
-    """The lines of a page before the fold: a row that goes on stands four columns further in than its line. (Where it
-    was folded between two columns, one space is left of two.)"""
+    """The lines of a page before the fold: a row that goes on stands four columns further in than its line, and one that
+    goes on inside a text from outside five. (Where it was folded between two columns, one space is left of two.)"""
     lines, indent = [], 0
     for row in text.splitlines():
         here = len(row) - len(row.lstrip(" "))
-        if lines and row.strip() and here == indent + 4:
-            lines[-1] += f" {row.strip()}"
+        if lines and row.strip() and here in (indent + 4, indent + 5):
+            lines[-1] += f"{' ' if here == indent + 4 else ''}{row.strip()}"
         else:
             lines.append(row)
             indent = here

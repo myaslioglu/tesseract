@@ -2192,15 +2192,28 @@ def test_every_text_from_outside_is_shown_and_none_raw(tmp_path, monkeypatch, ca
     (tmp_path / "loud.json").write_text(rules_text(alert_at=1, act_at=1000))
     monkeypatch.setattr("tesseract_gate.clock.now", lambda: t + 600)
     out = ""
-    for gate_home, exit_codes in ((home, (0, 0, 1)), (f"/nowhere/{m('a home without a record')}", (0, 0, 1))):
+    for gate_home in (home, f"/nowhere/{m('a home without a record')}"):
         monkeypatch.setenv("GATE_HOME", str(gate_home))
-        for argv, exit_code in zip((["status"], ["report", "--day", day_text(t)],
-                                    ["eval", "--rules", str(tmp_path / "loud.json")]), exit_codes, strict=True):
+        for argv, exit_code in ((["status"], 0), (["report", "--day", day_text(t)], 0),
+                                (["report", "--day", day_text(t), "--all"], 0),
+                                (["eval", "--rules", str(tmp_path / "loud.json")], 1)):
             assert main(["sense", *argv]) == exit_code
             page = capsys.readouterr().out
             assert_plain(page)
             out += page
     assert [name for name in m.names if f"<{name}>{SHOWN}" not in out] == []
+
+
+def test_a_long_text_is_whole_with_all_and_cut_without(folder):
+    """The path of a program that would alert can be read, and copied, to its end."""
+    path = f"/Users/someone/{'deep/' * 40}run me"
+    build(folder, [(at(4, 9), [exec_start(at(4, 9), TOOL, path=path)])], LOUD)
+    alert = f'  09:00  would alert  code aaaaaaaaaaaaaaaa at "{{}}" ({len(path)} characters), score '
+    whole = "\n".join(unfolded(report(folder, 4, every=True)))
+    assert f"\n{alert.format(path)}" in whole and "…" not in whole
+    for text in (report(folder, 4), reports.evaluation(folder, LOUD, None)[0]):
+        cut = "\n".join(unfolded(text))
+        assert f"\n{alert.format(f'{path[:32]}…{path[-34:]}')}" in cut and path not in cut
 
 
 def test_the_place_of_a_record_that_is_not_there_is_shown_as_such_a_text_too(tmp_path):
@@ -2249,7 +2262,8 @@ def test_no_text_widens_a_line_or_makes_one(folder, name):
             st.snapshot_set("startup", {f"/Library/{text}": f"unreadable:{text}"})
             st.snapshot_set("self", {f"keys/{text}": f"unreadable:{text}:{'ab' * 32}"})
             st.meta_set("rules_error", text)
-        return (reports.status(place, t + 60), report(place, 4), reports.evaluation(place, LOUD, None)[0])
+        return (reports.status(place, t + 60), report(place, 4), report(place, 4, every=True),
+                reports.evaluation(place, LOUD, None)[0])
 
     plain = pages(folder, "some_word")
     for page, model in zip(pages(folder.parent / "other", text), plain, strict=True):

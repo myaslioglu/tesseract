@@ -939,7 +939,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_sense_status)
     p = sense_sub.add_parser("report", help="what was new on one day, and what would have alerted")
     p.add_argument("--day", metavar="YYYY-MM-DD", help="a UTC day (default: today, UTC)")
-    p.add_argument("--all", action="store_true", help="list every item, not the first 20 of a list")
+    p.add_argument("--all", action="store_true", help="cut nothing: every item of a list, every text to its end")
     p.set_defaults(handler=cmd_sense_report)
     p = sense_sub.add_parser("eval", help="replay the record under a rule file: 0 bar met, 1 not met or not judged yet")
     p.add_argument("--rules", required=True, metavar="FILE")

@@ -1,17 +1,17 @@
 """The text layer of the reports: how a line is written, folded and listed, and how times and numbers read.
 
 Nothing here knows the record or an event. A page is a list of lines, and `folded` folds one that is wider than WIDTH at
-a space, never inside a quoted text. A text from outside (a path, a name, an address, a reason) reaches a page only
-through `quoted`: escaped, cut in the middle, and in quotes that it cannot end itself. `word` and `digest` let through
-without quotes what was found to be a short lower-case name, as the code's own sets have them, or a hash. Days and times
-are UTC.
+a space. A text from outside (a path, a name, an address, a reason) reaches a page only through `quoted`: escaped, and
+in quotes that it cannot end itself. `folded` cuts a long one in the middle; on a whole page it goes on over the rows
+that it needs, further in than any line of the page's own. `word` and `digest` let through without quotes what was found
+to be a short lower-case name, as the code's own sets have them, or a hash. Days and times are UTC.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 
 from tesseract_gate.prompts import visible
 
@@ -26,17 +26,13 @@ _WORD = re.compile(r"[a-z][a-z_-]{0,31}")
 _DIGEST = re.compile(r"[0-9a-f]{16,}")
 # What a fold keeps whole: a word, a quoted text with its spaces, a time, and the page's own words in parentheses.
 _TOKEN = re.compile(r'(\s*)((?:"[^"]*"|\([^()"]{1,40}\)|[0-9-]{10} [0-9:]{5} UTC|[^\s"])+)')
+_QUOTED = re.compile(r'"([^"]*)"')
+_MARK = re.compile(r"\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})|.")          # a letter as it is shown: an escape is one
 
 
 def _columns(text: str) -> int:
     """What a text takes on a terminal, at most: a mark that joins the letter before it is counted too."""
     return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
-
-
-def _marks(letters: Iterable[str]) -> Iterator[str]:
-    """Each letter as it is shown: what a terminal would obey as an escape (tabs too), and a quote as one."""
-    for letter in letters:
-        yield visible(letter).replace("\t", "\\x09").replace('"', "\\x22")
 
 
 def _fitting(marks: Iterable[str], room: int) -> list[str]:
@@ -50,16 +46,22 @@ def _fitting(marks: Iterable[str], room: int) -> list[str]:
 
 
 def quoted(value: object) -> str:
-    """The one way a text from outside is printed: escaped, in quotes, and with its own quotes as escapes, so that its
-    end is visible. One wider than TEXT columns keeps its head and its tail, and its full length stands behind the
-    quotes. The tail says which file a path leads to, and gets a little more room. No escape is cut in two."""
+    """The one way a text from outside is printed: with an escape for all that a terminal would obey (tabs too), in
+    quotes, and with its own quotes as escapes, so that its end is visible. Behind one wider than TEXT columns, which
+    `folded` may cut, stands its full length."""
     text = str(value)
-    marks = list(_marks(text[:TEXT + 1]))                  # a letter takes a column at least: no more can fit
-    if _columns("".join(marks)) <= TEXT:
-        return f'"{"".join(marks)}"'
-    head = _fitting(marks, TEXT // 2 - 1)
-    tail = _fitting(_marks(reversed(text)), TEXT - TEXT // 2)
-    return f'"{"".join(head)}…{"".join(reversed(tail))}" ({len(text)} characters)'
+    shown = visible(text).replace("\t", "\\x09").replace('"', "\\x22")
+    return f'"{shown}"' if _columns(shown) <= TEXT else f'"{shown}" ({len(text)} characters)'
+
+
+def _cut(text: re.Match[str]) -> str:
+    """A quoted text as it is, or its head and its tail when it is wider than TEXT columns. The tail says which file a
+    path leads to, and gets a little more room. No escape is cut in two."""
+    if _columns(text[1]) <= TEXT:
+        return text[0]
+    marks = _MARK.findall(text[1])
+    head, tail = _fitting(marks, TEXT // 2 - 1), _fitting(reversed(marks), TEXT - TEXT // 2)
+    return f'"{"".join(head)}…{"".join(reversed(tail))}"'
 
 
 def word(value: object) -> str:
@@ -90,13 +92,36 @@ def _fold(line: str) -> list[str]:
             row, comma = hang + (row[cut:] + space + token).lstrip(), 0
         else:
             row += space + token
+        if token.endswith('"') and _columns(row) > WIDTH:
+            *full, row = _over_rows(row, f"{hang} ")
+            rows += full
         if token.endswith((",", ";")):
             comma = len(row)
     return [*rows, row]
 
 
-def folded(lines: Iterable[str]) -> str:
-    return "\n".join(row for line in lines for row in _fold(line))
+def _over_rows(row: str, indent: str) -> list[str]:
+    """A row that ends with a quoted text wider than itself, as the rows that the text needs. They go on at `indent`. No
+    escape is broken, and no row ends or begins with a space of the text, which nobody would see there: the break goes a
+    letter or two back, or the space is shown as an escape."""
+    before, _, text = row[:-1].partition('"')
+    marks, rows, row, at = _MARK.findall(text), [], f'{before}"', 0
+    while True:
+        end = at + len(_fitting(marks[at:at + WIDTH], WIDTH - _columns(row) - 3))       # the last can become an escape
+        if end == len(marks):
+            return [*rows, f'{row}{"".join(marks[at:])}"']
+        end = next((n for n in (end, end - 1, end - 2) if " " not in marks[n - 1:n + 1]), end)
+        for n in (end - 1, end):
+            if marks[n] == " ":
+                marks[n] = "\\x20"
+        rows.append(row + "".join(marks[at:end]))
+        row, at = indent, end
+
+
+def folded(lines: Iterable[str], whole: bool = False) -> str:
+    """The page. `whole`: no text from outside is cut."""
+    shown = lines if whole else (_QUOTED.sub(_cut, line) for line in lines)
+    return "\n".join(row for line in shown for row in _fold(line))
 
 
 def counted(count: int, noun: str) -> str:

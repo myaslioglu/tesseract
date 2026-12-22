@@ -31,7 +31,7 @@ import pytest
 import sense_touch
 from hypothesis import given
 from hypothesis import strategies as st
-from sense_helpers import code, exec_start, startup_item
+from sense_helpers import code, exec_start, startup_item, unfolded
 
 from tesseract_gate import prompts
 from tesseract_gate.home import Home
@@ -737,7 +737,7 @@ def life(tmp_path_factory) -> SimpleNamespace:
 def test_the_living_cell_saw_what_there_was(life):
     """The control for the tests below: each organ was at work, and so was the installer."""
     assert life.codes == [0, 0, 0, 0] and "installed: " in life.said and "removed: " in life.said
-    status, report, bar = (" ".join(page.split()) for page in life.pages)          # the pages fold their lines
+    status, report, bar = (" ".join(" ".join(unfolded(page)).split()) for page in life.pages)
     assert "observer: running" in status and "processes at the last look: 4 " in status
     for words in ("would act script", 'home/bin/job.py"', "would act code abababababababab at", 'home/Downloads/tool"',
                   '"203.0.113.70:443"', 'com.example.linked.plist"', 'sign-in of "alice" from "198.51.100.4"',

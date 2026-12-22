@@ -5,28 +5,73 @@ What becomes of a text from outside in every place where a command shows one is 
 
 from __future__ import annotations
 
+import random
+import unicodedata
+
 import pytest
-from sense_helpers import D0
+from sense_helpers import D0, unfolded
 
 from tesseract_gate.sense import page
 
 HOUR, DAY = 3600, 86_400
 
 
-def rows(lines):
+def rows(lines, whole=False):
     """Lines as the page prints them."""
-    return page.folded(lines).splitlines()
+    return page.folded(lines, whole).splitlines()
+
+
+def columns(row):
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in row)
 
 
 def test_a_long_text_is_cut_in_the_middle_and_its_end_stays_visible():
     path = "/Users/someone/" + "deep/" * 60 + "tool"
-    assert page.quoted(path) == f'"{path[:32]}…{path[-34:]}" ({len(path)} characters)'
-    assert page.quoted("y" * 67) == f'"{"y" * 67}"'                # sixty-seven columns are not cut
-    assert page.quoted("y" * 67 + "z") == f'"{"y" * 32}…{"y" * 33}z" (68 characters)'
-    assert page.quoted("漢" * 34) == f'"{"漢" * 16}…{"漢" * 17}" (34 characters)'            # two columns each
-    assert page.quoted("漢" * 33) == f'"{"漢" * 33}"'
-    escapes = page.quoted("ab" + "\x1b" * 40)                      # one is not cut in two, at either end
-    assert escapes == '"ab' + "\\x1b" * 7 + "…" + "\\x1b" * 8 + '" (42 characters)'
+    assert rows([page.quoted(path)]) == [f'"{path[:32]}…{path[-34:]}"', f"    ({len(path)} characters)"]
+    assert rows([page.quoted("y" * 67)]) == [f'"{"y" * 67}"']                         # sixty-seven columns are not cut
+    assert rows([page.quoted("y" * 67 + "z")]) == [f'"{"y" * 32}…{"y" * 33}z"', "    (68 characters)"]
+    assert rows([page.quoted("漢" * 34)]) == [f'"{"漢" * 16}…{"漢" * 17}"', "    (34 characters)"]   # two columns each
+    assert rows([page.quoted("漢" * 33)]) == [f'"{"漢" * 33}"']
+    escapes = rows([page.quoted("ab" + "\x1b" * 40)])                    # one is not cut in two, at either end
+    assert escapes == ['"ab' + "\\x1b" * 7 + "…" + "\\x1b" * 8 + '"', "    (42 characters)"]
+    assert rows([page.quoted("\\x1b" * 20)])[1] == "    (80 characters)"          # a text that looks like one is counted so
+
+
+def test_a_whole_page_cuts_no_text():
+    """It goes on over as many rows as it needs, one column behind its quote, and its length stands behind it as on a
+    page that cuts it."""
+    path = "/Users/someone/" + "deep/" * 40 + "tool"
+    line = f"  09:00  would alert  code 0123456789abcdef at {page.quoted(path)}, score 80: new_code"
+    assert rows([line], whole=True) == [
+        "  09:00  would alert  code 0123456789abcdef at", f'      "{path[:70]}', f"       {path[70:140]}",
+        f"       {path[140:210]}", f'       {path[210:]}" ({len(path)} characters), score 80: new_code']
+    assert rows([page.quoted("y" * 67)], whole=True) == [f'"{"y" * 67}"']
+    assert rows([page.quoted("y" * 78)], whole=True) == [f'"{"y" * 78}"', "    (78 characters)"]          # a row is enough
+    assert rows([f"    names ({page.quoted('z' * 90)}), label"], whole=True) == [
+        "    names", f'        ("{"z" * 67}', f'         {"z" * 23}" (90 characters)), label']
+
+
+def test_a_break_inside_a_text_hides_nothing_of_it():
+    """No escape is broken, and no row ends or begins with a space of the text: nobody would see it there. Between two
+    words it goes a letter or two back; a longer run of spaces shows the one at the break as an escape."""
+    escapes = "a" * 66 + "\x1b" * 20
+    assert rows([page.quoted(escapes)], whole=True) == [
+        '"' + "a" * 66 + "\\x1b" * 2, "     " + "\\x1b" * 18 + '"', "    (86 characters)"]
+    for before in range(70, 78):
+        first, *rest = rows([page.quoted("b" * before + " " + "c" * 40)], whole=True)
+        assert first[-1] != " " and rest[0][:6] == "     " + rest[0][5] and "\\x20" not in first + rest[0]
+    wide = rows([page.quoted("d" * 60 + " " * 60 + "e")], whole=True)
+    assert wide == ['"' + "d" * 60 + " " * 15 + "\\x20", "     \\x20" + " " * 43 + 'e" (121 characters)']
+
+
+def test_a_whole_text_can_be_put_together_again():
+    dice, letters = random.Random(4), "ab/. -漢é\x1b\u202e\U000e0041\"\t"
+    for _ in range(2000):
+        text = page.quoted("".join(dice.choices(letters, k=dice.randrange(68, 400))))
+        line = f"{dice.choice(['', '  ', '    names ', '    x ('])}{text}, label {page.quoted('short')}"
+        shown = rows([line], whole=True)
+        assert max(map(columns, shown)) <= 80 and [row.rstrip() for row in shown] == shown
+        assert [row.replace("\\x20", " ") for row in unfolded("\n".join(shown))] == [line]
 
 
 def test_a_quoted_text_cannot_end_its_own_quotes():

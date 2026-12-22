@@ -492,7 +492,7 @@ class _Day:
     events: list[Event]                                    # by time
     own: list[Event]                                       # what the observer says of itself, of all days, as stored
     new: frozenset[str]                                    # the keys first seen that day
-    every: bool                                            # --all: no list is cut
+    every: bool                                            # --all: no list and no text is cut
 
     def of(self, kind: str) -> list[Event]:
         return [event for event in self.events if event.kind == kind]
@@ -523,7 +523,7 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
             lines += ["", *section] if section else []
         lines += ["", f"verdicts: {_counts(strongest)}", *_rule_sets(rules_id for _, rules_id in stored),
                   *page.listed(_alerts(strongest, paths), every)]
-        return page.folded(lines)
+        return page.folded(lines, every)
 
 
 def _own_events(st: Store, start: int, end: int) -> list[Event]:
