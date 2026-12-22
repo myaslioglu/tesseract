@@ -3,10 +3,15 @@
 """Evolve the instincts the beings of evolve-6 start from, in colonies that live by instinct alone.
 
 The study compares a mind that learns with instinct. If the instincts were typed in, how well they were typed would
-decide the answer; so they are what lived: genes drawn at random, colonies on the instinct arm for a few thousand
-days, and twelve beings drawn from all those still alive at the end.
+decide the answer; so they are what lived. The first colonies begin with genes drawn at random. At the end of a round
+twelve founders for each new colony are drawn from all who are still alive, in all colonies: one that died out leaves
+nobody. The world hardens over the first rounds; put into its full hardness at once, nearly every colony of random
+genes dies. The ancestors are twelve of the living of the last round.
 
-Usage: python3 docs/evolve_ancestors.py --seeds 1 2 3 4 5 6 7 8 --days 3000 --out data/evolve6/ancestors.json
+Two genes do nothing by instinct alone, how fast a being trusts its judgement and how much it feels for its children.
+What they drifted to means nothing, so the ancestors get them anew.
+
+Usage: python3 docs/evolve_ancestors.py --out data/evolve6/ancestors.json
 Every number of the world (beings.Params) is a flag here too, as in beings.py.
 """
 import argparse
@@ -23,62 +28,67 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np                                        # noqa: E402
 
 from beings import Params, World, rounded                 # noqa: E402
+from mind import Genes                                    # noqa: E402
 from world_net import code_version                        # noqa: E402
 
 DRAWN = 12
+FIRST_SEED = 10_000                                       # far from the seeds of the pilot and the study
 
 
-def mean_genes(alive):
-    rows = [b.genes for b in alive]
-    return {"w": [rounded(v) for v in np.mean([g.w for g in rows], axis=0)],
-            "theta": [rounded(v) for v in np.mean([g.theta for g in rows], axis=0)],
-            **{k: rounded(np.mean([getattr(g, k) for g in rows])) for k in ("child", "trust", "eff")}}
+def eased(params, part):
+    """A milder world: what it takes from a being, cut to a part of its full measure."""
+    return dataclasses.replace(params, **{k: getattr(params, k) * part for k in ("upkeep", "attack", "breach_cost", "tired_costs")})
 
 
-def one_world(job):
-    seed, days, params = job
-    world, history = World(Params(**params), seed, "instinct"), []
-    for _ in range(days):
-        world.day()
-        if not world.alive:
-            break
-        if world.today % 100 == 0 or world.today == 1:
-            history.append({"day": world.today, "alive": len(world.alive), **mean_genes(world.alive)})
-    return {"seed": seed, "days": world.today, "lived": len(world.dead) + len(world.alive),
-            "living": [b.genes.record() for b in world.alive], "history": history}
+def one_colony(job):
+    seed, days, params, founders = job
+    world = World(params, seed, "instinct", ancestors=founders).run(days)
+    return [b.genes.record() for b in world.alive]
+
+
+def spread(rows, name):
+    """The mean and the standard deviation of a gene among the living."""
+    values = np.array([g[name] for g in rows], dtype=float)
+    return {"mean": np.round(values.mean(axis=0), 4).tolist(), "sd": np.round(values.std(axis=0), 4).tolist()}
 
 
 def main():
     p = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.splitlines()[0])
-    p.add_argument("--seeds", type=int, nargs="+", default=list(range(1, 9)))
-    p.add_argument("--days", type=int, default=3000)
+    p.add_argument("--rounds", type=int, default=12)
+    p.add_argument("--colonies", type=int, default=16, help="colonies in a round")
+    p.add_argument("--days", type=int, default=400, help="days of a round, as many as a run of the study")
+    p.add_argument("--ease", type=int, default=5, help="rounds over which the world comes to its full hardness")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
-    p.add_argument("--draw", type=int, default=0, help="seeds the draw of the ancestors from the living")
+    p.add_argument("--seed", type=int, default=0, help="seeds the draws of founders and ancestors")
     p.add_argument("--out", type=Path, required=True)
     for f in dataclasses.fields(Params):
         p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
     opt = p.parse_args()
     params = {f.name: getattr(opt, f.name) for f in dataclasses.fields(Params)}
-    jobs = [(seed, opt.days, params) for seed in opt.seeds]
-    if opt.jobs == 1:
-        worlds = [one_world(j) for j in jobs]
-    else:
-        with ProcessPoolExecutor(opt.jobs) as pool:
-            worlds = list(pool.map(one_world, jobs))
-    living = [genes for w in worlds for genes in w["living"]]
-    for w in worlds:
-        print("seed %d: %s, %d lived in all" % (w["seed"], "%d alive at day %d" % (len(w["living"]), w["days"])
-                                                 if w["living"] else "died out on day %d" % w["days"], w["lived"]))
-    if len(living) < DRAWN:
-        p.error("only %d beings lived to the end, of all worlds: no ancestors to draw" % len(living))
-    rng = np.random.default_rng(opt.draw)
-    genes = [living[i] for i in sorted(rng.choice(len(living), DRAWN, replace=False))]
+    rng, living, history = np.random.default_rng([opt.seed, 6]), None, []
+
+    def draw(n):
+        return [living[i] for i in sorted(rng.choice(len(living), n, replace=False))]
+    with ProcessPoolExecutor(opt.jobs) as pool:
+        for r in range(opt.rounds):
+            part = min(1.0, (1 + 2 * r / opt.ease) / 3) if opt.ease else 1.0
+            world = eased(Params(**params), part)
+            jobs = [(FIRST_SEED + 100 * r + k, opt.days, world, draw(DRAWN) if living else None) for k in range(opt.colonies)]
+            ends = list(pool.map(one_colony, jobs))
+            living = [genes for end in ends for genes in end]
+            if len(living) < DRAWN:
+                p.error("in round %d only %d beings lived to the end, of all colonies" % (r + 1, len(living)))
+            history.append({"round": r + 1, "hardness": rounded(part), "lasted": sum(bool(e) for e in ends), "living": len(living),
+                            "genes": {k: spread(living, k) for k in ("w", "theta", "eff")}})
+            print("round %d, hardness %.2f: %d of %d colonies lasted, %d alive" % (
+                r + 1, part, history[-1]["lasted"], opt.colonies, len(living)), flush=True)
+    genes = [dict(g, **{k: v for k, v in Genes.random(rng).record().items() if k in ("trust", "child")}) for g in draw(DRAWN)]
     opt.out.parent.mkdir(parents=True, exist_ok=True)
-    opt.out.write_text(json.dumps({
-        "genes": genes, "living": living, "seeds": opt.seeds, "days": opt.days, "draw": opt.draw, "params": params,
-        "worlds": [{k: w[k] for k in ("seed", "days", "lived", "history")} for w in worlds],
-        "code": code_version(("beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py"))}, indent=1) + "\n",
-        encoding="utf-8")
+    head = {"rounds": opt.rounds, "colonies": opt.colonies, "days": opt.days, "ease": opt.ease, "seed": opt.seed, "params": params,
+            "code": code_version(("beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py")), "history": history}
+    lines = ["%s: %s" % (json.dumps(k), json.dumps(v)) for k, v in head.items()]
+    lines += ["%s: [\n%s\n]" % (json.dumps(k), ",\n".join(json.dumps(g) for g in rows)) for k, rows in (("genes", genes), ("living", living))]
+    opt.out.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
     return 0
 
 

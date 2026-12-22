@@ -4,7 +4,8 @@
 
 Senses are numbers from 0 to 1. Needs are read from them; drives are the needs as this being feels them, by its own
 genes. Instinct lets each drive speak for its own choice. The mind gives every choice a value it has learned from its
-own days. Trust, zero at birth, says how much the mind counts. What is chosen is drawn from the two together, and
+own days: how much better or worse than usual such a day turned out after it. Trust, zero at birth, says how much the
+mind counts; a mind earns it by foreseeing how its days turn out. What is chosen is drawn from the two together, and
 the being records what really moved the choice.
 
 The mind's value of a choice is a sum of parts, one for each sense and drive, so that it can always say which one
@@ -23,6 +24,8 @@ KNOTS = np.array([0.0, 1 / 3, 2 / 3, 1.0])                  # each input's part 
 GROWN = 0.15                                                 # the age, of a whole life, at which a being may breed
 TOP_TRUST = 0.9
 HEAT = 0.12
+AHEAD = 0.9                                                  # what a day ahead counts beside today: about ten days in sight
+HOLDS = {"worth": 10.0, "choice": 30.0}                      # how firmly a mind holds to what it was born believing
 LEAST_SPREAD = 0.1                                           # below this, choices count as felt or valued alike
 
 
@@ -31,7 +34,7 @@ def needs(s):
     """What a being lacks, each from 0 (nothing) to 1, read from its senses alone."""
     best_two = sum(sorted((s["skill_lore"], s["skill_count"], s["skill_recall"]))[1:]) / 2
     return {"hunger": 1 - s["energy"],
-            "curiosity": (1 - best_two) * (0.5 + 0.5 * s["progress"]),
+            "curiosity": (1 - best_two) * (1 - s["progress"]),      # met, for some days, by a skill that rose
             "danger": max(s["alarm"], s["attacked"]) * (1 - s["guarded"]),
             "hurt": 1 - s["seal"],
             "care": s["need"],
@@ -45,7 +48,7 @@ class Genes:
     w: np.ndarray             # how strongly each need is felt, 0.2 to 2
     theta: np.ndarray         # how large a need must be before it is felt, 0 to 0.6
     child: float              # how much its children's wellbeing counts for its own, 0 to 1
-    trust: float              # how fast it comes to trust its own judgement, 0.02 to 0.2 a day
+    trust: float              # how readily it comes to trust its own judgement, 0.02 to 0.2
     eff: float                # metabolic efficiency, as in the neural world, 0.5 to 2
 
     @staticmethod
@@ -99,9 +102,16 @@ def features(s, felt):
 
 @dataclass
 class Mind:
-    """A value for each choice, a sum of parts for each sense and drive, learned from the being's own days."""
-    weights: np.ndarray
+    """What a being has made of its days: the worth of a state, and for each choice how much better or worse than that
+    such a day turned out. Both are sums of parts, one for each sense and drive, so it can always say which one moved it.
+
+    It starts from what it was born believing, its parent's mind at that time, and moves from there only as far as its
+    last days speak for it: one life is short, and most of what happens in a day is chance.
+    """
+    weights: np.ndarray                                      # a row for each choice, and a last one: the worth of a state
     born_with: np.ndarray = field(default=None)
+    evidence: float = 0.0                                    # how much its judgement helped to foresee its days
+    usual: float = 0.09                                      # the square of a usual day's surprise
 
     def __post_init__(self):
         if self.born_with is None:
@@ -109,17 +119,20 @@ class Mind:
 
     @staticmethod
     def nothing():
-        return Mind(np.zeros((len(CHOICES), len(INPUTS) * len(KNOTS) + 1)))
+        return Mind(np.zeros((len(CHOICES) + 1, len(INPUTS) * len(KNOTS) + 1)))
 
     @staticmethod
     def random(rng, sigma=0.05):
-        return Mind(rng.normal(0, sigma, (len(CHOICES), len(INPUTS) * len(KNOTS) + 1)))
+        return Mind(rng.normal(0, sigma, Mind.nothing().weights.shape))
 
-    def mutated(self, rng, sigma=0.05):
+    def mutated(self, rng, sigma=0.003):
         return Mind(self.weights + rng.normal(0, sigma, self.weights.shape))
 
     def values(self, f):
-        return self.weights @ f
+        return self.weights[:-1] @ f
+
+    def worth(self, f):
+        return float(self.weights[-1] @ f)
 
     def parts(self, f, choice):
         """What each sense and drive, and habit (the constant), adds to the value of a choice."""
@@ -129,23 +142,36 @@ class Mind:
         parts["habit"] = float(row[-1])
         return parts
 
-    def learn(self, memory, rng, gamma=0.9, lr=0.1, passes=4):
-        """From remembered days (features, choice, reward, next features, what was possible next).
+    def weigh(self, day):
+        """Hold its judgement of a choice against how the day turned out, before learning from that day.
 
-        `lr` is the share of the error a day corrects. A pull toward what the being was born with keeps a mind that
-        has seen little from running away. A target that is no number is passed over.
+        `day` is (features, choice, reward, features of the next morning). Evidence grows when the choice's value
+        foretold the surprise, falls when it misled, and fades over a month.
         """
-        for _ in range(passes):
-            for i in rng.permutation(len(memory)):
-                f, c, reward, after, possible = memory[i]
-                hope = 0.0
-                if possible:
-                    v = self.values(after)
-                    hope = gamma * max(v[CHOICES.index(p) if isinstance(p, str) else p] for p in possible)
-                error = reward + hope - self.weights[c] @ f
-                if np.isfinite(error):
-                    self.weights[c] += lr * error / (f @ f) * f
-            self.weights += 0.001 * (self.born_with - self.weights)
+        f, choice, reward, after = day
+        came, said = reward + AHEAD * self.worth(after) - self.worth(f), float(self.weights[choice] @ f)
+        if np.isfinite(came) and np.isfinite(said):
+            self.evidence = max(-2.0, 0.97 * self.evidence + said * (2 * came - said) / self.usual)
+            self.usual = 0.97 * self.usual + 0.03 * came * came
+
+    def learn(self, memory):
+        """The beliefs nearest to those it was born with that fit its remembered days (ridge regression, exact)."""
+        days = [d for d in memory if np.isfinite(d[2])]
+        if not days:
+            return
+        f, after = np.array([d[0] for d in days]), np.array([d[3] for d in days])
+        choice, reward = np.array([d[1] for d in days]), np.array([d[2] for d in days])
+        born, one = self.born_with, np.eye(len(days))
+        step = f - AHEAD * after
+        worth = born[-1] + f.T @ np.linalg.solve(step @ f.T + HOLDS["worth"] * one, reward - step @ born[-1])
+        surprise = reward - step @ worth
+        new = born.copy()
+        new[-1] = worth
+        for c in np.unique(choice):
+            x, y = f[choice == c], surprise[choice == c]
+            new[c] = born[c] + x.T @ np.linalg.solve(x @ x.T + HOLDS["choice"] * np.eye(len(x)), y - x @ born[c])
+        if np.isfinite(new).all():
+            self.weights = new
 
 
 # ------------------------------------------------------------------ the choice
@@ -159,9 +185,9 @@ class Reason:
     margin: float             # how far the choice stood above the next best
 
 
-def trust(genes, days_learned):
-    """How much a being's judgement counts beside its instinct: none at birth, most of it after a life of days."""
-    return TOP_TRUST * (1 - float(np.exp(-genes.trust * days_learned)))
+def trust(genes, evidence):
+    """How much a being's judgement counts beside its instinct: nothing at birth, more as it proves right."""
+    return TOP_TRUST * (1 - float(np.exp(-3 * genes.trust * max(0.0, evidence))))
 
 
 def _scaled(v):
@@ -169,13 +195,13 @@ def _scaled(v):
     return v / max(float(v.std()), LEAST_SPREAD)
 
 
-def choose(s, genes, mind, days_learned, possible, rng, mode="whole", heat=HEAT):
+def choose(s, genes, mind, possible, rng, mode="whole", heat=HEAT):
     """One day's choice, the true reason for it, and the drives as felt."""
     felt = drives(s, genes)
     index = [CHOICES.index(c) for c in possible]
     f = features(s, felt)
     instinct, value = _scaled(felt[index]), _scaled(mind.values(f)[index])
-    t = trust(genes, days_learned) if mode == "whole" else 0.0
+    t = trust(genes, mind.evidence) if mode == "whole" else 0.0
     blend = (1 - t) * instinct + t * value
     p = np.exp((blend - blend.max()) / heat)
     got = int(rng.choice(len(index), p=p / p.sum()))

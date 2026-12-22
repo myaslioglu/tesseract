@@ -54,26 +54,27 @@ class Params:
     most: int = 40
     founder_blocks: int = 6         # study days of each craft behind the founders' brains
     founder_energy: float = 20.0
-    full: float = 40.0              # energy at which a being feels full
+    full: float = 40.0              # energy at which a body is full: it holds no more
     life_min: int = 40
     life_max: int = 80
     # a day's costs and gains
-    upkeep: float = 1.6             # times eff squared, half at rest
+    upkeep: float = 2.0             # times eff squared, half at rest
     work_tires: float = 0.15
+    tired_costs: float = 0.8        # share of a day's meal lost by a being that is tired out
     rest_mends: float = 0.5
     income: float = 9.0
-    supply: float = 10.0            # full meals of each food a day, shared by those who feed on it
+    supply: float = 5.0             # full meals of each food a day, shared by those who feed on it
     questions: int = 16
     study_cost: float = 1.0
     guard_cost: float = 1.0
     guard_days: int = 3
     repair_cost: float = 2.0
-    help_most: float = 4.0
+    help_most: float = 6.0
     breed_from: float = 26.0
     breed_age: int = 10
     breed_rest: int = 8
     child_energy: float = 10.0
-    hungry: float = 8.0             # below this a being shows its need
+    hungry: float = 12.0            # below this a being shows its need
     # the world outside
     drift: float = 0.002            # radians a day along the Mandelbrot set's main cardioid
     lean: float = 0.2
@@ -81,14 +82,17 @@ class Params:
     facts_drift: float = 0.03       # share of the lore drawn anew every thirtieth day
     storm_start: float = 1 / 25     # chance a day that a storm begins, and that one ends
     storm_end: float = 1 / 8
-    attack: float = 0.15            # in a storm, for each being, each day
-    breach: float = 0.6
-    breach_guarded: float = 0.15
-    breach_cost: float = 5.0
+    attack: float = 0.3             # in a storm, for each being, each day
+    breach: float = 0.8
+    breach_guarded: float = 0.1
+    breach_cost: float = 9.0
     poison: float = 0.03            # noise in every brain, each evening a being is hurt
     # the rule of the fixed arm
     rule_alarm: float = 0.3
+    rule_starving: float = 8.0       # below this it feeds, however tired
     rule_hungry: float = 27.0        # above breed_from: a rule that fed only when starving never bred, and died out
+    rule_learned: float = 0.4        # below this (the mean of its two best crafts) it studies before it feeds
+    rule_studies: float = 16.0       # with at least this much energy
     rule_gives: float = 24.0
     rule_weary: float = 0.7
 
@@ -170,7 +174,7 @@ class Being:
     brains: dict
     estimate: dict              # how good it believes it is at each craft
     richness: dict = field(default_factory=lambda: dict.fromkeys(CRAFTS, 0.8))   # how rich it remembers each food
-    gain: dict = field(default_factory=lambda: dict.fromkeys(CRAFTS, 0.0))       # what its last studies brought
+    gain: dict = field(default_factory=lambda: dict.fromkeys(CRAFTS, 0.0))       # what it learned lately; fades by the day
     memory: deque = field(default_factory=lambda: deque(maxlen=60))
     energy: float = None
     tired: float = 0.0
@@ -179,7 +183,6 @@ class Being:
     attacked: int = None
     last_child: int = None
     children: list = field(default_factory=list)
-    days_learned: int = 0
     days_studied: int = 0
     feels: float = 0.0          # its wellbeing this morning, without its children
     yesterday: tuple = None     # what it knew and chose yesterday, waiting for today's morning
@@ -264,7 +267,7 @@ class World:
                 "guarded": max(0, b.guard_until - d + 1) / p.guard_days if b.guard_until >= d else 0.0,
                 "age": min(1.0, (d - b.born) / max(1, b.lifespan)),
                 "skill_lore": b.estimate["lore"], "skill_count": b.estimate["count"], "skill_recall": b.estimate["recall"],
-                "progress": min(1.0, 4 * sum(b.gain.values())), "food": max(b.richness.values()) / p.rich,
+                "progress": min(1.0, 8 * sum(b.gain.values())), "food": max(b.richness.values()) / p.rich,
                 "attacked": 0.0 if b.attacked is None else max(0.0, 1 - (d - b.attacked) / 5), "new_child": childed, **hive}
 
     def possible(self, b):
@@ -283,7 +286,7 @@ class World:
     def decide(self, b, s, possible, felt_day):
         if self.arm in ("whole", "deaf", "instinct"):
             mode = "instinct" if self.arm == "instinct" else "whole"
-            choice, why, _ = choose(s, b.genes, b.mind, b.days_learned, possible, self.rng, mode=mode)
+            choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, mode=mode)
             return choice, why
         if self.arm == "fixed":
             choice, by = self.fixed_rule(b, s, possible), "rule"
@@ -299,13 +302,18 @@ class World:
             return "repair"
         if s["alarm"] > p.rule_alarm and s["guarded"] == 0:
             return "guard"
-        if b.energy < p.rule_hungry:
+        if b.energy < p.rule_starving:
             return "feed"
+        if b.tired > p.rule_weary:
+            return "rest"
         if "breed" in possible:
             return "breed"
         if "help" in possible and b.energy > p.rule_gives:
             return "help"
-        return "rest" if b.tired > p.rule_weary else "study"
+        best_two = sum(sorted((s["skill_lore"], s["skill_count"], s["skill_recall"]))[1:]) / 2
+        if best_two < p.rule_learned and b.energy > p.rule_studies:
+            return "study"
+        return "feed" if b.energy < p.rule_hungry else "study"
 
     def next_on_the_rota(self, possible):
         """The same amounts of each work as another colony, in an order that ignores the being's state.
@@ -346,13 +354,14 @@ class World:
             f = features(s, felt)
             if b.yesterday is not None and self.arm in LEARNS:
                 then_f, then_c, then_well = b.yesterday
-                b.memory.append((then_f, then_c, well - then_well, f, possible))
-                b.days_learned += 1
-                b.mind.learn(b.memory, self.rng)
+                yesterday = (then_f, then_c, well - then_well, f)
+                b.mind.weigh(yesterday)
+                b.memory.append(yesterday)
+                b.mind.learn(b.memory)
             choice, why = self.decide(b, s, possible, felt)
             b.yesterday, b.feels, b.morning_energy = (f, CHOICES.index(choice), well), alone, b.energy
             b.counts[choice] += 1
-            trusted = trust(b.genes, b.days_learned) if self.arm in LEARNS else 0.0
+            trusted = trust(b.genes, b.mind.evidence) if self.arm in LEARNS else 0.0
             b.trust_sum += trusted
             record["choices"][choice] += 1
             plan.append((b, choice))
@@ -378,6 +387,7 @@ class World:
             if b.hurt_since is not None:
                 b.brains = {c: crafts.mutate_brain(b.brains[c], self.rng, sigma=p.poison) for c in CRAFTS}
             b.pay(p.upkeep * b.genes.eff ** 2 * (0.5 if b.id in rested else 1.0))
+            b.gain = {c: 0.7 * g for c, g in b.gain.items()}
             if d - b.born == 20:
                 b.skills["day 20"] = {c: crafts.skill(b.brains[c], c, self.rng, self.facts) for c in CRAFTS}
             if b.energy < p.hungry:
@@ -389,7 +399,11 @@ class World:
         return record
 
     def _feed(self, eaters, food):
-        """Each feeder picks the craft it thinks will pay most; each food is shared by those who came for it."""
+        """Each feeder picks the craft it thinks will pay most; each food is shared by those who came for it.
+
+        It remembers what a full answer brought it there, its share included, so a crowd spreads over the foods. A
+        full body takes no more.
+        """
         p = self.p
         at = {}
         for b in eaters:
@@ -400,8 +414,9 @@ class World:
             for b in crowd:
                 got = crafts.skill(b.brains[craft], craft, self.rng, self.facts, n=p.questions)
                 b.estimate[craft] += 0.3 * (got - b.estimate[craft])
-                b.richness[craft] += 0.5 * (food[craft] - b.richness[craft])
-                won = p.income * got * food[craft] * math.sqrt(b.genes.eff) * (1 - 0.5 * b.tired) * share
+                b.richness[craft] += 0.5 * (food[craft] * share - b.richness[craft])
+                won = p.income * got * food[craft] * math.sqrt(b.genes.eff) * (1 - p.tired_costs * b.tired) * share
+                won = min(won, max(0.0, p.full - b.energy))
                 b.energy += won
                 b.income += won
 
@@ -413,10 +428,9 @@ class World:
             craft = max(CRAFTS, key=lambda c: b.gain[c]) if max(b.gain.values()) > 0.02 else min(CRAFTS, key=lambda c: b.estimate[c])
             before = b.estimate[craft]
             b.brains[craft] = crafts.study(b.brains[craft], craft, self.rng, self.facts, tired=b.tired)
-            now = crafts.skill(b.brains[craft], craft, self.rng, self.facts, n=p.questions)
+            now = crafts.skill(b.brains[craft], craft, self.rng, self.facts, n=8 * p.questions)
             b.estimate[craft] += 0.5 * (now - before)
-            b.gain = {c: 0.8 * g for c, g in b.gain.items()}
-            b.gain[craft] = 0.5 * b.gain[craft] + 0.5 * max(0.0, b.estimate[craft] - before)
+            b.gain[craft] += max(0.0, b.estimate[craft] - before)
             b.days_studied += 1
             b.pay(p.study_cost)
         elif choice == "guard":

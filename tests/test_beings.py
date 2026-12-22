@@ -78,6 +78,58 @@ class Bodies(unittest.TestCase):
             crowded.day()
         self.assertLess(sum(b.income for b in crowded.alive), sum(b.income for b in rich.alive) / 2)
 
+    def fed(self, skill=1.0, estimate=1.0, **changed):
+        """A world after one day on which every being fed, answering `skill` of its questions."""
+        w = world(**dict(CALM, **changed))
+        for b in w.alive:
+            b.estimate = dict.fromkeys(crafts.CRAFTS, estimate)
+        with scripted(w, lambda being, possible: "feed"), mock.patch.object(beings.crafts, "skill", return_value=skill):
+            w.day()
+        return w
+
+    def test_a_body_holds_no_more_than_full(self):
+        w = self.fed(founder_energy=39.5, income=50.0)
+        for b in w.alive:
+            self.assertAlmostEqual(b.income, 0.5)                                  # the rest of the meal is lost
+            self.assertAlmostEqual(b.energy, w.p.full - w.p.upkeep * b.genes.eff ** 2)
+
+    def test_a_tired_being_wins_less(self):
+        for costs in (0.3, 0.8):
+            w = world(tired_costs=costs, supply=99.0, **CALM)
+            rested, weary = w.alive[:2]
+            weary.genes.eff = rested.genes.eff
+            weary.tired = 1.0
+            with scripted(w, lambda being, possible: "feed"), mock.patch.object(beings.crafts, "skill", return_value=0.5):
+                w.day()
+            self.assertAlmostEqual(weary.income / rested.income, 1 - costs)
+
+    def test_a_being_remembers_what_it_got(self):
+        alone, crowded = self.fed(supply=99.0), self.fed(supply=6.0)               # twelve on a food for six
+        self.assertAlmostEqual(alone.records[0]["richness"][0], crowded.records[0]["richness"][0])
+        food = max(alone.records[0]["richness"])
+        for w, got in ((alone, food), (crowded, food / 2)):
+            b = w.alive[0]
+            went = [c for c in crafts.CRAFTS if b.richness[c] != 0.8]
+            self.assertEqual(len(went), 1)
+            here = w.records[0]["richness"][crafts.CRAFTS.index(went[0])] * (got / food)
+            self.assertAlmostEqual(b.richness[went[0]], 0.8 + 0.5 * (here - 0.8))
+
+    def test_what_was_learned_contents_for_some_days(self):
+        w = world(**CALM)
+        b = w.alive[0]
+        b.estimate = dict.fromkeys(crafts.CRAFTS, 0.1)
+        with scripted(w, lambda being, possible: "study"), mock.patch.object(beings.crafts, "skill", return_value=0.3):
+            w.day()
+        first = w.senses(b)["progress"]
+        self.assertGreater(first, 0.3)
+        with scripted(w, lambda being, possible: "rest"):
+            seen = []
+            for _ in range(8):
+                w.day()
+                seen.append(w.senses(b)["progress"])
+        self.assertEqual(seen, sorted(seen, reverse=True))
+        self.assertLess(seen[-1], first / 5)
+
     def test_hurt_costs_until_repaired(self):
         w = world(**CALM)
         b = w.alive[0]
@@ -125,7 +177,7 @@ class Bodies(unittest.TestCase):
             w.day()
         child = [b for b in w.alive if b.parent == p.id][0]
         self.assertEqual(child.generation, p.generation + 1)
-        self.assertEqual((len(child.memory), child.days_learned), (0, 0))
+        self.assertEqual((len(child.memory), child.mind.evidence), (0, 0.0))
         self.assertFalse(np.array_equal(child.genes.w, p.genes.w))
         self.assertLess(np.abs(child.genes.w - p.genes.w).max(), 0.5)
         near = np.abs(child.brains["lore"]["Wu"] - p.brains["lore"]["Wu"]).max()
@@ -205,18 +257,20 @@ class Arms(unittest.TestCase):
                 self.assertNotIn("NaN", text)
 
     def test_the_fixed_rule_follows_its_list(self):
-        w = world()
+        w = world(rule_starving=8.0, rule_weary=0.7, rule_learned=0.4, rule_studies=16.0, rule_hungry=30.0)
         b = w.alive[0]
-        b.tired, b.energy = 0.0, 30.0
-        cases = [(dict(hurt_since=0), {}, "repair"), (dict(energy=5.0), {}, "feed"),
-                 (dict(energy=30.0), {"alarm": 0.5}, "guard"), (dict(energy=30.0, tired=0.9), {}, "rest"),
-                 (dict(energy=30.0), {}, "study")]
+        b.tired, b.energy, b.estimate = 0.0, 39.0, dict.fromkeys(crafts.CRAFTS, 0.8)
+        cases = [(dict(hurt_since=0, energy=1.0), {"alarm": 0.5}, "repair"), (dict(energy=1.0), {"alarm": 0.5}, "guard"),
+                 (dict(energy=1.0, tired=1.0), {}, "feed"), (dict(energy=20.0, tired=1.0), {}, "rest"),
+                 (dict(energy=20.0), {}, "feed"), (dict(energy=20.0), {"skill_lore": 0.0, "skill_count": 0.1, "skill_recall": 0.1}, "study"),
+                 (dict(energy=9.0), {"skill_lore": 0.0, "skill_count": 0.1, "skill_recall": 0.1}, "feed"),
+                 (dict(tired=1.0), {}, "rest"), (dict(), {}, "study")]
         for body, hive, want in cases:
             for k, v in body.items():
                 setattr(b, k, v)
             s = dict(w.senses(b), **hive)
             self.assertEqual(w.fixed_rule(b, s, w.possible(b)), want)
-            b.hurt_since, b.tired, b.energy = None, 0.0, 30.0
+            b.hurt_since, b.tired, b.energy = None, 0.0, 39.0
 
     def test_the_rota_does_its_shares(self):
         w = World(Params(**CALM), 7, "rota", shares={"feed": 1, "rest": 3})
@@ -279,8 +333,8 @@ class Ancestors(unittest.TestCase):
     """docs/evolve_ancestors.py: instincts that lived, not typed in."""
 
     def run_it(self, out, *args):
-        script = Path(__file__).resolve().parent.parent / "docs" / "evolve_ancestors.py"
-        done = subprocess.run([sys.executable, str(script), "--seeds", "1", "2", "3", "--days", "40", "--jobs", "1",
+        path = Path(__file__).resolve().parent.parent / "docs" / "evolve_ancestors.py"
+        done = subprocess.run([sys.executable, str(path), "--rounds", "2", "--colonies", "3", "--days", "25", "--jobs", "2",
                                "--out", str(out), "--upkeep", "0.8", *args], capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         return json.loads(Path(out).read_text(encoding="utf-8"))
@@ -288,18 +342,27 @@ class Ancestors(unittest.TestCase):
     def test_ancestors_are_drawn_from_the_living(self):
         with tempfile.TemporaryDirectory() as tmp:
             a = self.run_it(Path(tmp) / "a.json")
-            b = self.run_it(Path(tmp) / "b.json")
-            self.assertEqual(a, b)
-            self.assertEqual(len(a["genes"]), 12)
-            living = [json.dumps(g, sort_keys=True) for g in a["living"]]
-            self.assertTrue(all(json.dumps(g, sort_keys=True) in living for g in a["genes"]))
-            self.assertEqual(a["params"]["upkeep"], 0.8)
-            World(Params(upkeep=0.8), 5, "whole", ancestors=a["genes"]).run(3)         # they can begin a colony
+            self.assertEqual(a, self.run_it(Path(tmp) / "b.json"))
+        self.assertEqual(len(a["genes"]), 12)
+        lived = [(g["w"], g["theta"], g["eff"]) for g in a["living"]]
+        self.assertTrue(all((g["w"], g["theta"], g["eff"]) in lived for g in a["genes"]))
+        for idle in ("trust", "child"):                                            # they do nothing by instinct alone
+            anew = {g[idle] for g in a["genes"]} - {g[idle] for g in a["living"]}
+            self.assertGreater(len(anew), 6)                                       # a few may meet by rounding
+        self.assertEqual(a["params"]["upkeep"], 0.8)
+        self.assertEqual([h["hardness"] for h in a["history"]], [0.33333, 0.46667])
+        World(Params(upkeep=0.8), 5, "whole", ancestors=a["genes"]).run(3)             # they can begin a colony
+
+    def test_the_world_hardens(self):
+        ancestors, p = script("evolve_ancestors"), Params(upkeep=3.0, attack=0.3, breach_cost=9.0, tired_costs=0.6)
+        half = ancestors.eased(p, 0.5)
+        self.assertEqual((half.upkeep, half.attack, half.breach_cost, half.tired_costs), (1.5, 0.15, 4.5, 0.3))
+        self.assertEqual(ancestors.eased(p, 1.0), p)
 
 
-def pilot():
-    path = Path(__file__).resolve().parent.parent / "docs" / "pilot_evolve6.py"
-    spec = importlib.util.spec_from_file_location("pilot_evolve6", path)
+def script(name):
+    path = Path(__file__).resolve().parent.parent / "docs" / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -322,7 +385,7 @@ class Pilot(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.pilot = pilot()
+        cls.pilot = script("pilot_evolve6")
 
     def test_the_second_half_is_counted_in_days_of_life(self):
         days = [a_day(d, alive=10) for d in range(1, 301)]                       # it died out on day 300 of 400
