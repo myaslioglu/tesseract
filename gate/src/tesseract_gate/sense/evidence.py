@@ -278,7 +278,7 @@ def warmed(rules: Rules, seen: Mapping[str, int] | None, old_startup_events: Ite
     two sequences in that order and drops their verdicts. Of the older startup events it keeps the state and not the
     evidence, which is older than a window even where a clock that stepped back makes it look fresh. Fed the later
     events, it returns what one engine fed everything returns; the observer and replay both start here, so replay
-    equals live. No file is read."""
+    equals live. It asks for one event at a time and keeps none. No file is read."""
     engine = Engine(rules, seen)
     for event in old_startup_events:
         engine.apply(event)

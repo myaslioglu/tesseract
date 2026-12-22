@@ -17,6 +17,7 @@ import time
 import types
 
 import pytest
+from sense_helpers import events_held
 
 from tesseract_gate.sense import RETAIN_DAYS, store
 from tesseract_gate.sense.model import Event
@@ -1355,8 +1356,8 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         lambda: record.meta_get(bad_text),
         lambda: record.warmup(bad_int, 10),
         lambda: record.warmup(100, bad_int),
-        lambda: record.tail(bad_int, ["exec_start"]),
-        lambda: record.tail(10, [bad_text]),
+        lambda: tail(record, bad_int, ["exec_start"]),
+        lambda: tail(record, 10, [bad_text]),
         lambda: record.tail_start(bad_int, ["exec_start"]),
         lambda: record.tail_start(10, [bad_text]),
         lambda: record.prune(1, bad_int),
@@ -1381,7 +1382,7 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         lambda: record.first_seen(not_text),
         lambda: record.snapshot_get(not_text),
         lambda: record.meta_get(not_text),
-        lambda: record.tail(10, [not_text]),
+        lambda: tail(record, 10, [not_text]),
     ]
     for number, call in enumerate(calls):
         with pytest.raises(ValueError):
@@ -1833,6 +1834,12 @@ USED = ("exec_start", "connection", "startup_item", "signin", "gate_file")
 HOUR = 3600
 
 
+def tail(record, window, kinds):
+    """All that `Store.tail` hands out one by one, as lists."""
+    with record.tail(window, kinds) as (entities, startup, recent):
+        return entities, list(startup), list(recent)
+
+
 def keep(record, ts, subject, kind="exec_start", **attrs):
     """One event as the observer stores it: with its own subject as the key it shows."""
     return record.record(event(ts, kind=kind, subject=subject, **attrs), [(subject, subject.partition(":")[0])], [])
@@ -1840,7 +1847,7 @@ def keep(record, ts, subject, kind="exec_start", **attrs):
 
 def test_tail_is_cut_in_stored_order_by_the_forward_steps(folder):
     record = Store.open(folder)
-    assert record.tail(DAY, USED) == ({}, [], [])
+    assert tail(record, DAY, USED) == ({}, [], [])
     t = 100 * DAY
     stamps = [t, t + 10 * HOUR, t + 8 * HOUR, t + 20 * HOUR, t + 30 * HOUR]     # a step back of two hours in it
     for number, ts in enumerate(stamps):
@@ -1848,11 +1855,51 @@ def test_tail_is_cut_in_stored_order_by_the_forward_steps(folder):
     # from the newest back: 10 h, 12 h, nothing for the step back, 10 h
     for window, first in ((25 * HOUR, 1), (22 * HOUR + 1, 1), (22 * HOUR, 3), (10 * HOUR + 1, 3), (10 * HOUR, 4),
                           (32 * HOUR, 1), (32 * HOUR + 1, 0)):
-        entities, startup, recent = record.tail(window, USED)
+        entities, startup, recent = tail(record, window, USED)
         assert [e.subject for e in recent] == [f"program:{n}" for n in range(first, 5)], window
         assert entities == {f"program:{n}": stamps[n] for n in range(first)}, window
         assert startup == []
     record.add_event(event(t + 31 * HOUR))         # the read has ended: the store can write again
+    record.close()
+
+
+def test_the_tail_is_read_event_by_event(folder, monkeypatch):
+    """The owner's rules may look back for a month, which on a busy Mac is millions of events: no two are held at once."""
+    record = Store.open(folder)
+    with record.transaction():
+        for n in range(1500):
+            keep(record, 1000 + n, f"startup:/{n % 700}.plist" if n < 800 else f"program:{n}",
+                 "startup_item" if n < 800 else "exec_start")
+    held = events_held(monkeypatch)
+    with record.tail(600, USED) as (entities, startup, recent):
+        assert held.most == 0 and len(entities) == 700 + 100              # nothing is read before it is asked for
+        assert sum(1 for _ in startup) == 700 and sum(1 for _ in recent) == 600
+    assert held.most <= 2 and held.now == 0
+    record.close()
+
+
+def test_the_tail_is_one_state_of_the_record_and_ends_with_its_block(folder):
+    """The observer writes and prunes between two reads elsewhere: here it cannot. Whoever stops half-way, or raises,
+    leaves the record free."""
+    record, other = Store.open(folder), Store.open(folder)
+    ids = [keep(record, 10 + n, f"program:{n}") for n in range(600)]
+    with record.tail(DAY, USED) as (entities, startup, recent):
+        first = next(recent)
+        other.prune(40 * DAY)                      # all of it is deleted
+        keep(other, 40 * DAY, "program:later")
+        assert [first.subject, *(e.subject for e in recent)] == [f"program:{n}" for n in range(600)]
+        assert list(startup) == [] and entities == {}
+    assert [e.subject for e in record.events()] == ["program:later"] and record.last_id() == ids[-1] + 1
+    with record.tail(DAY, USED) as (_, _, recent):
+        next(recent)
+    with pytest.raises(RuntimeError, match="planted"):
+        with record.tail(DAY, USED) as (_, _, recent):
+            next(recent)
+            raise RuntimeError("planted")
+    keep(record, 41 * DAY, "program:last")         # and it can be written again
+    assert record.prune(80 * DAY) == 2             # with a checkpoint that nothing holds back
+    assert not (folder / "sense.db-wal").stat().st_size
+    other.close()
     record.close()
 
 
@@ -1864,7 +1911,7 @@ def test_the_tails_start_is_the_id_of_its_first_event(folder):
     ids.append(record.add_event(event(t + 31 * HOUR, kind="gap", subject="observer")))
     assert ids == sorted(ids) and record.last_id() == ids[-1]
     for window in (HOUR, 22 * HOUR, 22 * HOUR + 1, 32 * HOUR + 1):
-        first = record.tail(window, USED)[2][0]
+        first = tail(record, window, USED)[2][0]
         assert ids[int(first.subject[-1])] == record.tail_start(window, USED), window
     assert [record.tail_start(window, USED) for window in (HOUR, 32 * HOUR + 1)] == [ids[3], ids[0]]
     last = record.add_event(event(t + 32 * HOUR))  # the read has ended: the store can write again
@@ -1879,11 +1926,11 @@ def test_tail_counts_only_the_steps_the_engine_takes(folder):
     record.add_event(event(t + 365 * DAY, kind="gap", subject="observer"))      # one tick a year ahead
     record.add_event(event(t + 365 * DAY, kind="exec_end", subject="program:a"))
     keep(record, t + 10, "program:b")
-    entities, _, recent = record.tail(DAY, USED)
+    entities, _, recent = tail(record, DAY, USED)
     assert entities == {}
     assert [(e.kind, e.ts) for e in recent] == [("exec_start", t), ("gap", t + 365 * DAY), ("exec_end", t + 365 * DAY),
                                                 ("exec_start", t + 10)]
-    entities, _, recent = record.tail(DAY, (*USED, "gap"))                      # counted, the year cuts the start off
+    entities, _, recent = tail(record, DAY, (*USED, "gap"))                      # counted, the year cuts the start off
     assert entities == {"program:a": t} and [e.ts for e in recent] == [t + 365 * DAY, t + 365 * DAY, t + 10]
     record.close()
 
@@ -1897,7 +1944,7 @@ def test_tail_takes_the_keys_and_the_startup_items_by_stored_order(folder):
     keep(record, t - 50, "startup:/a.plist", "startup_item", change="changed")  # stored later, stamped earlier
     keep(record, t, "startup:/b.plist", "startup_item", change="new")
     keep(record, t + 2 * DAY, "startup:/b.plist", "startup_item", change="changed")
-    entities, startup, recent = record.tail(DAY, USED)
+    entities, startup, recent = tail(record, DAY, USED)
     assert set(entities) == {"program:ahead", "startup:/a.plist", "startup:/b.plist", "startup:/c.plist"}
     assert [(e.subject, e.attrs["change"]) for e in startup] == [
         ("startup:/c.plist", "new"), ("startup:/a.plist", "changed"), ("startup:/b.plist", "new")]
@@ -1911,7 +1958,7 @@ def test_tail_knows_every_key_when_no_event_the_engine_uses_is_left(folder):
     record.add_event(event(100 * DAY, kind="gap", subject="observer"))
     record.prune(100 * DAY)                        # the start is gone; the key is kept
     assert [e.kind for e in record.events()] == ["gap"]
-    assert record.tail(DAY, USED) == ({"program:a": 5 * DAY}, [], [])
+    assert tail(record, DAY, USED) == ({"program:a": 5 * DAY}, [], [])
     record.close()
 
 
@@ -1925,7 +1972,7 @@ def test_tail_skips_and_counts_what_cannot_be_read(folder):
     conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES ('soon', 'exec_start', 'program:d', '{}')")
     conn.execute("UPDATE entities SET key = CAST(X'70FF' AS TEXT) WHERE key = 'program:a'")
     conn.close()
-    entities, startup, recent = record.tail(DAY, USED)
+    entities, startup, recent = tail(record, DAY, USED)
     assert entities == {} and startup == []
     assert [e.subject for e in recent] == ["program:b"]
     assert record.bad_rows == 3                    # one key, two events

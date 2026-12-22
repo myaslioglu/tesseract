@@ -604,19 +604,24 @@ class Store:
             recent = list(self._read_events("ts >= ? AND ts < ?", (start, at)))
         return entities, startup, recent
 
-    def tail(self, window: int, kinds: Sequence[str]) -> tuple[dict[str, int], list[Event], list[Event]]:
+    @contextlib.contextmanager
+    def tail(self, window: int, kinds: Sequence[str]) -> Iterator[tuple[dict[str, int], Iterator[Event],
+                                                                        Iterator[Event]]]:
         """What an engine needs to go on where the last one stopped, cut in stored order by that engine's own clock and
         by no other: from the newest event of `kinds` (the kinds the engine uses) back, adding the forward steps
         between neighbours (a step back adds nothing), until one window is covered. Then the three parts of `warmup`:
         the entities first shown before the tail, for every subject its newest startup_item event before it, and the
-        tail's events. Unreadable rows are skipped and counted."""
+        tail's events. Unreadable rows are skipped and counted.
+
+        All of it is one state of the record. The events are read one by one, as they are asked for and no later than
+        the `with` ends: a window can hold a month of a busy Mac, which is more than its memory does."""
         window, kinds = _int(window, "window"), [_text(kind, "kind") for kind in kinds]
         with self._one_state():
             first = self._tail_start(window, kinds)
             entities = self._entities("first_event < ?", (first,))
-            startup = list(self._read_events(f"id IN ({_STATE_BEFORE_ID})", (first,)))
-            recent = list(self._read_events("id >= ?", (first,)))
-        return entities, startup, recent
+            with contextlib.closing(self._read_events(f"id IN ({_STATE_BEFORE_ID})", (first,))) as startup, \
+                    contextlib.closing(self._read_events("id >= ?", (first,))) as recent:
+                yield entities, startup, recent
 
     def tail_start(self, window: int, kinds: Sequence[str]) -> int:
         """The id of the first event that `tail(window, kinds)` gives: what a start needs begins there."""

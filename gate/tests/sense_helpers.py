@@ -5,8 +5,9 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
-from tesseract_gate.sense import rules
+from tesseract_gate.sense import rules, store
 from tesseract_gate.sense.evidence import Verdict
 from tesseract_gate.sense.model import FACTS, Event
 from tesseract_gate.sense.observer import Clock, Observer
@@ -33,6 +34,24 @@ def wait_for(predicate, timeout=5.0):
         if time.monotonic() > deadline:
             raise AssertionError(f"condition not met within {timeout} s")
         time.sleep(0.02)
+
+
+def events_held(monkeypatch) -> SimpleNamespace:
+    """Counts the events that the store makes from now on: how many there have `ever` been, how many live `now`, and the
+    `most` that lived at one time."""
+    held = SimpleNamespace(ever=0, now=0, most=0)
+
+    class Counted(Event):
+        def __post_init__(self):
+            super().__post_init__()
+            held.ever, held.now = held.ever + 1, held.now + 1
+            held.most = max(held.most, held.now)
+
+        def __del__(self):
+            held.now -= 1
+
+    monkeypatch.setattr(store, "Event", Counted)
+    return held
 
 
 # --- records: times and rules ----------------------------------------------------------------------------------------

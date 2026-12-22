@@ -287,9 +287,10 @@ class Observer:
         self._incomplete = False
 
     def _warm(self) -> None:
-        """The engine as one that never stopped would be, from the record's last window."""
-        self._engine = evidence.warmed(self._rules, *self._store.tail(self._rules.window,
-                                                                      tuple(evidence.SUBJECT_KINDS)))
+        """The engine as one that never stopped would be, from the record's last window. It takes each event as it is
+        read: the owner's rules may look back for a month."""
+        with self._store.tail(self._rules.window, tuple(evidence.SUBJECT_KINDS)) as needed:
+            self._engine = evidence.warmed(self._rules, *needed)
 
     def _number(self, key: str) -> int | None:
         return _whole(self._meta[key])

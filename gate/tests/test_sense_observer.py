@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import dataclasses
 import gc
 import json
 import os
@@ -25,7 +26,7 @@ from pathlib import Path
 
 import pytest
 import sense_touch
-from sense_helpers import wait_for
+from sense_helpers import events_held, wait_for
 
 from tesseract_gate.home import Home
 from tesseract_gate.sense import INTERVALS, RETAIN_DAYS, evidence, observer, rules, safety, store
@@ -932,6 +933,20 @@ def test_the_warm_up_covers_the_rules_own_window(folder):
     st, obs = make(folder, {"connections": Scripted([[connection()]])}, fake)
     obs.tick()
     assert [v[1:4] for v in all_verdicts(st)] == [(PROGRAM, 80, "would_alert")]
+
+
+def test_a_start_holds_one_event_of_its_window_at_a_time(folder, monkeypatch):
+    """The README lets the owner choose the window, up to a month: a start must not need the memory for all of it."""
+    long = dataclasses.replace(RULES, window=30 * DAY)
+    fake, tools = FakeClock(), [f"program:code:{n:040x}" for n in range(40)]
+    st, obs = make(folder, {"executions": Scripted([[exec_start(tool) for tool in tools]] * 25)}, fake, long)
+    for _ in range(25):
+        obs.tick()
+        fake.step(DAY)
+    gaps, held = len(stored(st, "gap")), events_held(monkeypatch)
+    again = Observer(folder, st, {}, long, fake.clock())
+    assert held.ever == 1000 + gaps and held.most <= 2
+    assert again._engine._windows.keys() == set(tools)     # and they are its evidence
 
 
 def test_a_startup_target_seen_before_its_item_is_joined(folder):

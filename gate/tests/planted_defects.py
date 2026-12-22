@@ -191,11 +191,15 @@ DEFECTS: list[Defect] = [
            "        with contextlib.nullcontext():\n            ident = self.add_event(event)\n",
            ("test_sense_store.py::test_record_stores_all_of_it_or_nothing",)),
     Defect("a start warms its engine by time instead of by Store.tail", "observer.py",
-           "*self._store.tail(self._rules.window,\n"
-           "                                                                      tuple(evidence.SUBJECT_KINDS)))",
-           "*self._store.warmup(int(self._clock.wall()) + 1, self._rules.window))",
+           "        with self._store.tail(self._rules.window, tuple(evidence.SUBJECT_KINDS)) as needed:\n",
+           "        with contextlib.nullcontext(self._store.warmup(int(self._clock.wall()) + 1, self._rules.window)) as"
+           " needed:\n",
            ("test_sense_observer.py::test_a_restart_changes_no_verdict"
             "[A1 step back of two hours; start before it, connection after it]",)),
+    Defect("a start takes its whole window into memory", "store.py",
+           "                yield entities, startup, recent\n", "                yield entities, list(startup), list(recent)\n",
+           ("test_sense_store.py::test_the_tail_is_read_event_by_event",
+            "test_sense_observer.py::test_a_start_holds_one_event_of_its_window_at_a_time")),
     Defect("a record damaged past its first page is not moved aside at a start", "observer.py",
            "        st.check()\n", "",
            ("test_sense_observer.py::test_a_record_damaged_on_any_kind_of_page_is_put_right_at_the_first_start",),
