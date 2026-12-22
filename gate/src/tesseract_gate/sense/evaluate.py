@@ -33,6 +33,7 @@ WEEK_DAYS = 7
 MAX_ALERTS_A_DAY = 3
 MAX_ACTS_A_WEEK = 1
 _NO_ITEM = tuple(kind for kind in EVENT_KINDS if kind != "startup_item")     # what a prune keeps none of
+_NOTHING_SEEN = ("organ_failure", "gap", "clock_back", "clock_set")          # an organ or the observer about itself
 _YEARS_1_TO_9999 = (-62_135_596_800, 253_402_300_799)
 _WHOLE = re.compile(r"-?[0-9]+", re.ASCII)
 
@@ -170,7 +171,8 @@ def run(store: Store, rules: Rules, since: int | None = None, now: int | None = 
             verdicts.extend(raised)
             if event.ts // DAY not in days:
                 utc(event.ts)                              # a stamp that fits no clock is no day
-                days.add(event.ts // DAY)
+                if event.kind not in _NOTHING_SEEN:
+                    days.add(event.ts // DAY)
     counted = {day for day in days if started is not None and baseline_day(started, day * DAY) is None
                and (now is None or day * DAY <= now)}
     alerted = counted & {verdict.ts // DAY for verdict in verdicts}
@@ -183,9 +185,9 @@ def replay(store: Store, rules: Rules, since: int | None = None, now: int | None
 
 
 def judged(store: Store, rules: Rules, since: int | None = None, now: int | None = None) -> tuple[int, int]:
-    """How many UTC days after the baseline, from `start` on, hold an event, and how many of these a verdict (one that
-    would act alerts too). A day the observer was down holds none: nothing can be said about it. Nor can it about a day
-    that has not come, whatever a clock that ran ahead has stamped with it."""
+    """How many UTC days after the baseline, from `start` on, hold something that an organ saw, and how many of these a
+    verdict (one that would act alerts too). Nothing can be said about a day on which the observer was down or every
+    organ failed, nor about one that has not come, whatever a clock that ran ahead has stamped with it."""
     return run(store, rules, since, now).judged
 
 
@@ -239,7 +241,7 @@ def meets_bar(days: Sequence[DaySummary], judged: tuple[int, int]) -> tuple[bool
     counts: without a judged day nothing is claimed. The text goes on after "the bar"."""
     total, alerted = judged
     if not total:
-        return False, f"cannot be judged yet: the replay holds no event from after the record's first {BASELINE_DAYS} days"
+        return False, f"cannot be judged yet: the replay holds no day to judge after the record's first {BASELINE_DAYS}"
     basis = f"{total} {'day' if total == 1 else 'days'} judged, {alerted} with verdicts"
     counted = sorted(((_utc_day(d.day), d) for d in days if not d.baseline), key=lambda pair: pair[0])
     for number, day in counted:

@@ -563,6 +563,19 @@ def test_nothing_is_judged_in_an_empty_or_a_young_record(folder):
     world.close()
 
 
+def test_a_day_on_which_no_organ_saw_anything_is_not_judged(folder):
+    """Every organ fails for a week, and the Mac sleeps at night: failures and gaps are events, and no sign of quiet."""
+    world = World(folder, at(0, 9))
+    for day in range(8):
+        world.tick(at(day, 9), [failure(at(day, 9), organ) for organ in ("executions", "connections", "startup")])
+    text, met = reports.evaluation(folder, RULES, None, world.wall)
+    assert not met and unfolded(text)[0] == (
+        "the bar cannot be judged yet: the replay holds no day to judge after the record's first 3")
+    world.tick(at(8, 9), [failure(at(8, 9)), Event(at(8, 9), "exec_end", SHELL, {"exec": "7.7.1", "while_down": False})])
+    assert evaluate.judged(world.store, RULES, None, world.wall) == (1, 0)
+    world.close()
+
+
 def day(n, alerts=0, acting=(), baseline=False):
     return evaluate.DaySummary(day_text(at(n)), baseline, {"program": alerts} if alerts else {},
                                {"program": len(acting)} if acting else {}, frozenset(acting))
