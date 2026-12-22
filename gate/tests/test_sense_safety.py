@@ -1636,15 +1636,15 @@ def test_a_walk_takes_at_most_128_names(tmp_path, monkeypatch):
 def test_every_name_counts_wherever_it_comes_from(piece, tmp_path):
     """The last repeat that fits is walked and the next one refused, however little depth it adds."""
     home, root = _home(tmp_path)
-    (root / "x").mkdir()
-    (root / "link").symlink_to("x")
-    (root / "far").symlink_to(root / "x")
-    have = len(root.parts) - 1
-    takes = {"/x/..": 2, "/.": 1, "/link/..": 3, "/far/..": 1 + (have + 1) + 1}[piece]       # the target's names too
-    fits = (safety.MAX_NAMES - have) // takes
+    folder = _down(root, 60)                                 # so deep that the names end before the 40 links do
+    (folder / "x").mkdir()
+    (folder / "link").symlink_to("x")
+    (folder / "far").symlink_to(folder / "x")
+    takes = {"/x/..": 2, "/.": 1, "/link/..": 3, "/far/..": 1 + 61 + 1}[piece]               # the target's names too
+    fits = (safety.MAX_NAMES - 60) // takes
     guard = safety.Guard(home)
-    assert guard.resolve(str(root) + piece * fits) == root
-    _refused("bad_path", guard.resolve, str(root) + piece * (fits + 1))
+    assert guard.resolve(str(folder) + piece * fits) == folder
+    _refused("bad_path", guard.resolve, str(folder) + piece * (fits + 1))
 
 
 def test_names_after_a_missing_one_count_too(monkeypatch):
