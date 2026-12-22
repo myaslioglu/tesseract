@@ -136,7 +136,7 @@ def test_instinct_mode_ignores_the_mind():
 
 **The world's rules, with starting numbers (all in `Params`, tuned in the pilot):**
 - Colony: 12 at the start, at most 40; energy 20 at the start, 40 is full.
-- A day: weather and storm move; the board fades (marks × 0.6, gone below 0.05); then the beings, in an order drawn that day, sense, choose and act; attacks come; evening: each being learns from its memory of its last 60 days, tiredness and upkeep (`1.6 * eff²`, half when it rested) are paid; the dead and the newborn.
+- A day: weather and storm move; the board fades (marks × 0.6, gone below 0.05); then the beings, in an order drawn that day, sense, choose and act; attacks come; evening: each being learns from its memory of its last 60 days (the reward of a day is its wellbeing the next morning less its wellbeing that morning), tiredness and upkeep (`1.6 * eff²`, half when it rested) are paid; the dead and the newborn.
 - **feed:** the craft with the highest `skill_estimate * remembered richness`; 16 questions; income `9 * skill * richness * eff^0.5 * (1 - 0.5 * tired) * share`, with `share = min(1, supply / feeders)` of that food, supply 10 a day; the being remembers the richness and updates its estimate of that skill (moving mean, 0.3).
 - **study:** the craft with the largest recent gain, or the least known one if none is moving; one block; energy −1.
 - **guard:** guarded for 3 days; energy −1. **repair:** only when hurt; seal whole again, poison dropped; energy −2. **help:** only when a need mark of another being stands; gives that being `min(4, energy / 4)`; its need mark is taken down.
@@ -210,10 +210,10 @@ def test_a_colony_that_died_out_is_told():
 
 **Files:** Create `docs/pilot_evolve6.py`; results in `data/evolve6/pilot/` and in `docs/EVOLVE6.md` (a "Pilot" section).
 
-`python3 docs/pilot_evolve6.py --seeds 101..106` runs the six arms (rota after whole), 400 days each, and prints for each arm: days lived in the second half (the candidate for the main number), survival of the colony, mean skill by craft, the shares of the choices overall and in storms, calm, rich and lean days, how strongly a choice depends on the strongest drive (mutual information, bits), the turn of the unharmed to guarding in the three days after a storm's first alarm, and wellbeing early and late in life; and the run times.
+`python3 docs/pilot_evolve6.py --seeds 101..106` runs the six arms (rota after whole, with the shares of *whole*), and a second rota with the shares of *fixed*, 400 days each, and prints for each arm: days lived in the second half (the candidate for the main number), survival of the colony, mean skill by craft, the shares of the choices overall and in storms, calm, rich and lean days, how strongly a choice depends on the strongest drive (mutual information, bits), the turn of the unharmed to guarding in the three days after a storm's first alarm, and wellbeing early and late in life; and the run times.
 
 **What the pilot must show, before any study:**
-1. *fixed* beats *rota* on the main number in at least 5 of 6 seeds: the world rewards reading one's state.
+1. *fixed* beats the rota with its own shares on the main number in at least 5 of 6 seeds: the world rewards reading one's state.
 2. In *whole*, no choice makes up more than 60 % or less than 1 % of the days: no being rests, or breeds, for ever.
 3. *fixed* colonies live to day 400 in at least 5 of 6 seeds, and *lottery* ones do not always.
 4. A run takes under ten minutes.
