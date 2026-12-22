@@ -14,7 +14,7 @@ from tesseract_gate.sense import WINDOW, rules
 from tesseract_gate.sense.model import FACTS
 
 DEFAULT_WEIGHTS = {"new_identity": 10, "new_code": 20, "user_writable_start": 30, "new_destination": 30,
-                   "startup_new": 40, "startup_changed": 40, "started_by_startup": 30,
+                   "startup_new": 40, "startup_changed": 40, "startup_unreadable": 30, "started_by_startup": 30,
                    "new_signin_source": 70, "gate_file_changed": 70}
 
 
@@ -52,6 +52,22 @@ def test_rules_shipped_default():
     assert dict(r.weights) == DEFAULT_WEIGHTS
     assert set(r.weights) == set(FACTS)
     assert rules.parse(encode(default_obj())) == r
+
+
+def test_an_item_that_cannot_be_read_alerts_alone_under_the_shipped_weights():
+    r = rules.load(None)
+    for fact in ("startup_new", "startup_changed"):
+        assert r.weights[fact] < r.alert_at <= r.weights[fact] + r.weights["startup_unreadable"] < r.act_at
+
+
+def test_a_rule_file_without_the_new_weight_is_refused_as_any_that_lacks_one(tmp_path):
+    """Nothing is guessed for it: the observer then says so and runs with the packaged rules."""
+    obj = default_obj()
+    del obj["weights"]["startup_unreadable"]
+    (tmp_path / "rules.json").write_bytes(encode(obj))
+    for load in (lambda: rules.load(tmp_path), lambda: rules.load_path(tmp_path / "rules.json")):
+        with pytest.raises(ValueError, match="weights must name exactly the facts"):
+            load()
 
 
 def test_rules_id_is_the_sha256_of_the_canonical_json():

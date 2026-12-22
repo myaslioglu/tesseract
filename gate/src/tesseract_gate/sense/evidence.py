@@ -197,6 +197,8 @@ class Engine:
             self._unjoin(subject)
         else:
             facts.append((subject, "startup_new" if change == "new" else "startup_changed", self._now))
+            if attrs.get("readable") is not True:          # an item that was not read joins nothing: that must count
+                facts.append((subject, "startup_unreadable", self._now))
             # Each event stands for the item's whole state: nothing is carried over from an earlier one, so a
             # warm-up that hands over only the item's newest event gives what one long-running engine has.
             text = _text(attrs.get("script")) or attrs.get("program")

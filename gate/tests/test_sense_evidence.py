@@ -1,17 +1,21 @@
-"""Evidence on subjects: facts from events, the window, scores and draft verdicts. Pure: no file, no clock."""
+"""Evidence on subjects: facts from events, the window, scores and draft verdicts. Pure: no file, no clock. Only the
+implant's section has files: there the startup organ reads a stand-in folder and its events go into the engine."""
 
 import ast
 import json
+import plistlib
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tesseract_gate.sense import WINDOW, evidence, rules
+from tesseract_gate.sense import WINDOW, evidence, rules, safety
 from tesseract_gate.sense.evidence import Applied, Engine, Verdict, score
 from tesseract_gate.sense.model import CLASSES, FACTS, LOCATIONS, Event
+from tesseract_gate.sense.organs import startup
 from tesseract_gate.sense.safety import join_key
 
 R = rules.load(None)
@@ -552,13 +556,15 @@ def test_a_missing_or_unknown_direction_is_outbound(attrs):
 
 @pytest.mark.parametrize("attrs", [{}, {"change": None}, {"change": "odd"}, {"change": 3}])
 def test_an_unknown_change_counts_as_changed(attrs):
-    assert subjects(Engine(only("startup_changed")).apply(Event(T0, "startup_item", ITEM, attrs))) == [ITEM]
+    for fact in ("startup_changed", "startup_unreadable"):                          # it does not say that it was read
+        assert subjects(Engine(only(fact)).apply(Event(T0, "startup_item", ITEM, attrs))) == [ITEM]
     assert subjects(Engine(only("startup_new")).apply(Event(T0, "startup_item", ITEM, attrs))) == []
 
 
-def test_a_removed_item_gets_no_fact():
-    for fact in ("startup_changed", "startup_new"):
-        assert subjects(Engine(only(fact)).apply(item("removed"))) == []
+@pytest.mark.parametrize("readable", [True, False, None])
+def test_a_removed_item_gets_no_fact(readable):
+    for fact in ("startup_changed", "startup_new", "startup_unreadable"):
+        assert subjects(Engine(only(fact)).apply(item("removed", readable=readable))) == []
 
 
 @pytest.mark.parametrize("remote", ["absent", None, 7, ["203.0.113.9:443"]])
@@ -748,6 +754,36 @@ def test_an_unreadable_item_still_counts_as_changed():
     assert subjects(Engine(only("startup_changed")).apply(item("changed", program=None, readable=False))) == [ITEM]
 
 
+@pytest.mark.parametrize("change,fact", [("new", "startup_new"), ("changed", "startup_changed")])
+@pytest.mark.parametrize("readable", [False, "absent", None, 0, 1, "yes"])
+def test_an_item_not_known_to_be_readable_alerts_alone(change, fact, readable):
+    """Whatever the reason, and whatever else the event says."""
+    for why in (None, "not_a_plist", "guarded", "io"):
+        attrs = {"change": change, "why": why, "program": None}
+        if readable != "absent":
+            attrs["readable"] = readable
+        a = Engine(R).apply(Event(T0, "startup_item", ITEM, attrs))
+        assert a == Applied((Verdict(T0, ITEM, 70, "would_alert", (fact, "startup_unreadable")),), ((ITEM, "startup"),))
+
+
+@pytest.mark.parametrize("change,fact", [("new", "startup_new"), ("changed", "startup_changed")])
+def test_an_item_that_was_read_is_no_more_than_new_or_changed(change, fact):
+    for more in ({}, {"program": None}, {"inline": True}, {"program": "relative"}):         # read, and it names nothing
+        assert Engine(R).apply(item(change, **more)).verdicts == ()
+        assert Engine(only("startup_unreadable")).apply(item(change, **more)).verdicts == ()
+        (v,) = Engine(only(fact)).apply(item(change, **more)).verdicts
+        assert v.facts == (fact,)
+
+
+def test_an_item_that_becomes_readable_keeps_its_evidence_for_one_window():
+    eng = Engine(make_rules(alert_at=70, act_at=1000, **dict(R.weights)))
+    assert verdicts(eng.apply(item("new", program=None, readable=False))) == [(ITEM, "would_alert", 70)]
+    assert eng.apply(item("changed", ts=T0 + 60)).verdicts == ()                           # 110, and already reported
+    assert eng.apply(item("changed", ts=T0 + WINDOW + 60)).verdicts == ()                  # 40: the rest has left
+    assert verdicts(eng.apply(item("changed", program=None, readable=False, ts=T0 + WINDOW + 120))) == [
+        (ITEM, "would_alert", 70)]
+
+
 def test_a_readable_item_without_a_program_drops_the_join():
     eng = Engine(only("started_by_startup"))
     eng.apply(item("new"))
@@ -861,6 +897,59 @@ def test_one_item_event_costs_no_square_of_the_remembered_starts():
     assert len(a.verdicts) == 20_000 and time.perf_counter() - began < 2.0
 
 
+# --- the implant, through the startup organ --------------------------------------------------------------------------
+
+@pytest.fixture
+def agent(tmp_path, monkeypatch):
+    """A new local program that launchd starts from a user-writable folder, and its agent file. `write(data, ts)` writes
+    the file, polls the organ and gives the item's event and all verdicts so far."""
+    home = tmp_path / "home"
+    folder, program = home / "Library" / "LaunchAgents", home / "bin" / "tool"
+    path = folder / "a.plist"
+    folder.mkdir(parents=True)
+    program.parent.mkdir()
+    program.write_bytes(b"")
+    monkeypatch.setattr(startup, "FOLDERS", lambda home_dir: [(folder, "user-agent")])
+    guard = safety.Guard(home)
+    organ, eng, seen = startup.StartupOrgan(guard, {}), Engine(R), []
+
+    def write(data, ts):
+        path.write_bytes(data)
+        (event,) = organ.poll(ts)
+        seen.extend(eng.apply(event).verdicts)
+        return event, [(v.subject, v.verdict, v.score, v.facts) for v in seen]
+
+    seen.extend(eng.apply(start(location=guard.location_class(str(program)), path=str(program), launchd_child=True,
+                                ts=T0)).verdicts)
+    plain = plistlib.dumps({"Label": "local.tool", "Program": str(program), "RunAtLoad": True})
+    return SimpleNamespace(write=write, plain=plain, subject=f"startup:{path}")
+
+
+def test_the_implant_alerts_when_its_file_holds_a_comment_the_organ_reads(agent):
+    event, seen = agent.write(agent.plain.replace(b"<dict>", b"<dict>\n\t<!-- a note -->", 1), T0 + 50)
+    assert event.attrs["readable"] is True
+    assert seen == [(PROG, "would_alert", 80, ("new_code", "started_by_startup", "user_writable_start"))]
+
+
+@pytest.mark.parametrize("data", [
+    lambda plain: plain.replace(b"<dict>", b"<dict>\n\t<!-- <key>a</key> -->", 1),         # a comment around an element
+    lambda plain: plain.replace(b"\n", b"\r\n"),
+    lambda plain: b"\0" + plain,
+], ids=["a comment it does not read", "line ends of Windows", "not a plist"])
+def test_the_implant_alerts_when_its_file_cannot_be_read(agent, data):
+    event, seen = agent.write(data(agent.plain), T0 + 50)
+    assert event.attrs["readable"] is False
+    assert seen == [(agent.subject, "would_alert", 70, ("startup_new", "startup_unreadable"))]
+
+
+def test_an_ordinary_change_of_an_item_the_organ_reads_is_no_more_than_that(agent):
+    quiet = plistlib.dumps({"Label": "local.other", "Program": "/Applications/Other.app/Contents/MacOS/other"})
+    event, seen = agent.write(quiet, T0 + 50)
+    assert event.attrs["change"] == "new" and seen == []
+    event, seen = agent.write(quiet.replace(b"local.other", b"local.renamed"), T0 + 50 + W)
+    assert event.attrs["change"] == "changed" and event.attrs["readable"] is True and seen == []
+
+
 # --- the property: the engine equals a naive reference ---------------------------------------------------------------
 
 LOUD = ("downloads", "temporary", "user_writable", "volume", "unknown")
@@ -965,6 +1054,8 @@ class Reference:
                 self.items.pop(subject, None)
             else:
                 facts.append((subject, "startup_new" if a.get("change") == "new" else "startup_changed", now))
+                if a.get("readable") is not True:
+                    facts.append((subject, "startup_unreadable", now))
                 text = a.get("script") if isinstance(a.get("script"), str) and a.get("script") else a.get("program")
                 if a.get("readable") is True and a.get("inline") is not True and isinstance(text, str) \
                         and text.startswith("/"):
@@ -1067,16 +1158,11 @@ def test_engine_equals_a_naive_reference(stream, rule_set, seen):
         assert applied.keys == expected_keys, ev
 
 
-@settings(max_examples=200, deadline=None)
-@given(streams(backward=False, max_size=60), st.sampled_from(RULE_SETS), st.data())
-def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
-    """A start at `at`, fed what the record's `warmup(at, window)` gives: the keys first seen before `at - window`,
-    for each startup subject its newest event before `at - window`, and every event in `[at - window, at)`.
-    Then fed the rest, it returns exactly what one engine fed everything returns."""
-    starts = [k for k in range(len(stream)) if k == 0 or stream[k - 1].ts < stream[k].ts]
-    if not starts:
-        return
-    k = data.draw(st.sampled_from(starts))
+def restarted(stream, rule_set, k):
+    """A start at `at`, the time of the k-th event, fed what the record's `warmup(at, window)` gives: the keys first
+    seen before `at - window`, for each startup subject its newest event before `at - window`, and every event in
+    `[at - window, at)`. Then fed the rest, it returns exactly what one engine fed everything returns. That is the
+    result."""
     at = stream[k].ts
     cut = at - rule_set.window
     one = Engine(rule_set)
@@ -1091,6 +1177,29 @@ def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
                            [stream[i] for i in range(k) if cut <= stream[i].ts < at])
     for ev, expected in zip(stream[k:], applied[k:]):
         assert warm.apply(ev) == expected, ev
+    return applied
+
+
+@settings(max_examples=200, deadline=None)
+@given(streams(backward=False, max_size=60), st.sampled_from(RULE_SETS), st.data())
+def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
+    starts = [k for k in range(len(stream)) if k == 0 or stream[k - 1].ts < stream[k].ts]
+    if starts:
+        restarted(stream, rule_set, data.draw(st.sampled_from(starts)))
+
+
+def test_replay_equals_live_for_an_item_that_cannot_be_read():
+    """Each level comes once, wherever the engine was started anew, and again when its evidence has left the window. An
+    item that is new, could not be read and then changes in any way stands at 110 for as long."""
+    hour, lost = 3600, {"program": None, "readable": False}
+    stream = [item("new", ts=T0, **lost), item("changed", ts=T0 + hour), item("changed", ts=T0 + 2 * hour, **lost),
+              item("removed", ts=T0 + 20 * hour, **lost), item("new", ts=T0 + 24 * hour, **lost),
+              item("changed", ts=T0 + 26 * hour, **lost), item("changed", ts=T0 + 60 * hour, **lost),
+              item("changed", ts=T0 + 90 * hour)]
+    for k in range(len(stream)):
+        applied = restarted(stream, R, k)
+    assert [(n, v.verdict, v.score) for n, a in enumerate(applied) for v in a.verdicts] == [
+        (0, "would_alert", 70), (1, "would_act", 110), (6, "would_alert", 70)]
 
 
 @settings(max_examples=200, deadline=None)
