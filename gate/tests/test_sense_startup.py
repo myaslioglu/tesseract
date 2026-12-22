@@ -8,6 +8,7 @@ import plistlib
 import random
 import re
 import signal
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -706,8 +707,10 @@ COUNTED = bplist([bytes([0xD1, 1, 2]), ascii_obj(b"Program"), ascii_obj(b"/usr/b
 BENIGN = pair(b"/usr/bin/true")
 ARGUMENTS = b"<key>ProgramArguments</key><array><string>" + IMPLANT.encode() + b"</string></array>"
 KINDS = {"Label": "local.kinds", "Program": IMPLANT, "ProgramArguments": ["implant", "-v", "a > b & c", ""],
-         "KeepAlive": {"SuccessfulExit": False, "Crashed": True}, "StartInterval": 300, "Nice": -5, "Ratio": 1.5,
-         "Since": datetime.datetime(2026, 12, 22, 9, 30), "Token": bytes(80), "NoToken": b"", "None": {}, "Nothing": []}
+         "KeepAlive": {"SuccessfulExit": False, "Crashed": True}, "RunAtLoad": True, "StartInterval": 300, "Nice": -5,
+         "Big": 2**63, "Ratio": 1.5, "Since": datetime.datetime(2026, 12, 22, 9, 30), "Token": bytes(80),
+         "NoToken": b"", "None": {}, "Nothing": [], "WatchPaths": [], "QueueDirectories": []}
+BOTH_TRUE = {"Label": "local.agent", "ProgramArguments": [IMPLANT], "RunAtLoad": True, "KeepAlive": True}
 # what `plutil -convert xml1` wrote on macOS 26 for a stand-in item
 PLUTIL = b"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -739,6 +742,13 @@ PLUTIL = b"""<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 """
+# what `plutil -convert binary1` wrote on macOS 26 for BOTH_TRUE: its table holds `true` twice, and nobody names the
+# second one
+PLUTIL_BINARY = bytes.fromhex(
+    "62706c6973743030d401020304050708075f101050726f6772616d417267756d656e7473594b656570416c697665554c6162"
+    "656c5952756e41744c6f6164a1065f10172f707269766174652f746d702f2e682f696d706c616e74095b6c6f63616c2e6167"
+    "656e74090811242e343e405a5b670000000000000101000000000000000a00000000000000000000000000000068")
+STARTS = [bytes([0xD1, 1, 2]), ascii_obj(b"Program"), ascii_obj(IMPLANT.encode())]     # other objects are put beside it
 
 
 UNDERSTOOD = {
@@ -767,6 +777,23 @@ UNDERSTOOD = {
     "a text named twice in a binary file": binary(ProgramArguments=[IMPLANT, "-v", "x", "-v"], Program=IMPLANT),
     "long texts and many keys in a binary file":
         binary(Program=IMPLANT, A="x" * 300, B="é" * 70_000, C=bytes(300), D={f"k{n}": n for n in range(300)}),
+    "comments where vendors write them":
+        HEAD + b"<!-- a licence -->\n" + DOCTYPE + b"<!--\n\thow to install it\n-->\n"
+        + plain(IMPLANT.encode()).replace(b"<dict>", b"<dict>\n\t<!-- what it starts -->\n\t")
+        + b"\n<!-- vim: ft=xml -->\n",
+    "a comment first, and no declaration": b"<!-- a note -->\n" + DOCTYPE + plain(IMPLANT.encode()),
+    "<true /> and <false />": item_of(pair(IMPLANT.encode()) + b"<key>RunAtLoad</key><true /><key>KeepAlive</key><dict>"
+                                      b"<key>Crashed</key><false /></dict>"),
+    "what plutil writes in binary, a second `true` named by nobody": PLUTIL_BINARY,
+    "a real of 4 bytes in a binary file": bplist([bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"),
+                                                  ascii_obj(IMPLANT.encode()), b"\x22" + struct.pack(">f", 1.5)]),
+    "an empty list and an empty dictionary in two places each": bplist(
+        [bytes([0xD5, 1, 2, 3, 4, 5, 6, 7, 7, 8, 8]), ascii_obj(b"Program"), *map(ascii_obj, (b"a", b"b", b"c", b"d")),
+         ascii_obj(IMPLANT.encode()), b"\xa0", b"\xd0"]),
+    "a binary file whose top object is not the first":
+        bplist([ascii_obj(b"Program"), ascii_obj(IMPLANT.encode()), bytes([0xD1, 0, 1])], top=2),
+    "binary objects that hold nothing and that nobody names":
+        bplist([*STARTS, ascii_obj(b"spare"), wide_obj("é"), b"\x09", b"\x10\x07", b"\x41x", b"\xa0", b"\xd0"]),
 }
 
 NOT_UNDERSTOOD = {
@@ -789,7 +816,6 @@ NOT_UNDERSTOOD = {
     "a DOCTYPE with an inline subset": b'<?xml version="1.0"?><!DOCTYPE plist [ ]>' + plain(b"/x"),
     "a DOCTYPE in lower case": b'<?xml version="1.0"?><!doctype plist>' + plain(b"/x"),
     "a comment before the declaration": b"<!-- c -->\n" + ORDINARY,
-    "a comment inside the document": HEAD + b"<plist><dict><!-- c -->" + pair(b"/x") + b"</dict></plist>",
     "a comment holding '--'": HEAD + b"<!-- a -- b -->" + plain(b"/x"),
     "a CDATA section": HEAD + b"<plist><dict><key>Program</key><string><![CDATA[/x]]></string></dict></plist>",
     "a processing instruction inside": HEAD + b"<plist><?pi x?><dict>" + pair(b"/x") + b"</dict></plist>",
@@ -838,7 +864,9 @@ NOT_UNDERSTOOD = {
     # every other tag is spelled as the tools spell it, and stands where they put it
     "blank space in <key >": item_of(b"<key >Program</key><string>/x</string>"),
     "blank space in </key >": item_of(b"<key>Program</key ><string>/x</string>"),
-    "blank space in <true />": item_of(BENIGN + b"<key>RunAtLoad</key><true />"),
+    **{f"the tag {tag.decode()!r}": item_of(BENIGN + b"<key>x</key>" + tag) for tag in (
+        b"<true  />", b"<true\t/>", b"<true\n/>", b"<true/ >", b"< true/>", b"<true ></true>", b"<false  />",
+        b"<string />", b"<array />", b"<dict />")},
     "names in another letter case": item_of(BENIGN + b"<Key>Program</Key><String>/x</String>"),
     "an element that is no plist's": item_of(BENIGN + b"<x/>"),
     "an element with a dot in its name": item_of(BENIGN + b"<a.b>x</a.b>"),
@@ -894,8 +922,21 @@ NOT_UNDERSTOOD = {
                                                ascii_obj(b"/usr/bin/true"), bytes([0xA1, 4])]),
     "a binary dictionary that holds itself": bplist([bytes([0xD2, 1, 2, 3, 0]), ascii_obj(b"Program"),
                                                      ascii_obj(b"x"), ascii_obj(b"/usr/bin/true")]),
-    "a binary list held twice": bplist([bytes([0xD3, 1, 2, 3, 4, 5, 5]), ascii_obj(b"Program"), ascii_obj(b"x"),
-                                        ascii_obj(b"y"), ascii_obj(b"/usr/bin/true"), bytes([0xA0])]),
+    "a full binary list held twice": bplist([bytes([0xD3, 1, 2, 3, 4, 5, 5]), ascii_obj(b"Program"), ascii_obj(b"x"),
+                                             ascii_obj(b"y"), ascii_obj(b"/usr/bin/true"), bytes([0xA1, 4])]),
+    "a full binary dictionary held twice": bplist([bytes([0xD3, 1, 2, 3, 4, 5, 5]), ascii_obj(b"Program"),
+                                                   ascii_obj(b"x"), ascii_obj(b"y"), ascii_obj(b"/usr/bin/true"),
+                                                   bytes([0xD1, 2, 4])]),
+    # and none that holds something is left unnamed: plistlib never looks there, and the loader cannot be asked safely
+    "a binary list nobody names, that holds itself": bplist([*STARTS, bytes([0xA1, 3])]),
+    "two binary lists nobody names, each in the other": bplist([*STARTS, bytes([0xA1, 4]), bytes([0xA1, 3])]),
+    "a binary list nobody names, that names an object beyond the table": bplist([*STARTS, bytes([0xA1, 9])]),
+    "a binary dictionary nobody names": bplist([*STARTS, bytes([0xD1, 1, 2])]),
+    "a binary list that names the top object": bplist(
+        [bytes([0xA1, 1]), bytes([0xD1, 2, 3]), ascii_obj(b"Program"), ascii_obj(b"/usr/bin/true")], top=1),
+    "a binary list that names an object beyond the table": bplist(
+        [bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"), ascii_obj(b"/usr/bin/true"),
+         bytes([0xA1, 9])]),
     "a binary file with one text in two objects": bplist([bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"),
                                                           ascii_obj(b"Label"), ascii_obj(b"/usr/bin/true"), 3]),
     "a binary key that is no text, in a nested dictionary":
@@ -1071,6 +1112,116 @@ def test_a_removed_item_known_from_the_record_is_not_inline(guard, agents):
     assert ev.attrs["change"] == "removed" and ev.attrs["inline"] is False
 
 
+# --- closing round: where a comment may stand, and which binary files are one tree ------------------------------------
+
+# a document that holds every element, without blank space, cut at its tags
+WHOLE = re.findall(rb"<[^>]*>|[^<]+", item_of(
+    pair(b"local.whole", b"Label") + pair(IMPLANT.encode())
+    + b"<key>ProgramArguments</key><array><string>implant</string><string></string><string/></array>"
+      b"<key>a</key><dict><key>b</key><true/><key>c</key><false/></dict><key>d</key><integer>5</integer>"
+      b"<key>e</key><real>1.5</real><key>f</key><date>2026-12-22T09:30:00Z</date><key>g</key><data>QUJD</data>"
+      b"<key>h</key><array></array><key>i</key><dict></dict><key>j</key><array/><key>k</key><dict/>")
+    .replace(b"\n", b""))
+BEGINNINGS = (WHOLE, WHOLE[1:], WHOLE[:1] + WHOLE[2:], WHOLE[2:])   # whole; no declaration; no DOCTYPE; neither
+COMMENTS = {"empty": b"", "a note": b" a note ", "lines": b"\n\ta\n\tb\n", "single dashes": b" a-b - c ",
+            "a dash first": b"-a", "text like an element": b" key Program /key string /usr/bin/true /string ",
+            "quotes and wide letters": " it's \"é日本😀".encode(), "a long one": b"x-" * 2000 + b"x"}
+OTHER_COMMENTS = [b"<!-- a -- b -->", b"<!-- a --->", b"<!-->", b"<!--->", b"<!----->", b"<!-- a -- >", b"<!-- a --",
+                  b"<!-- a", b"<!- a -->", b"<! a >", b"<!-- a > b -->", b"<!-- a < b -->", b"<!-- <key>a</key> -->",
+                  b"<!-- a & b -->", b"<!-- a &amp; b -->"]
+
+
+def put_everywhere(comment: bytes, parts: list[bytes]) -> dict[str, tuple[bytes, bool]]:
+    """The document with the comment at each of its boundaries, and whether a tag may stand there too: not in an element
+    that holds text, and not before the declaration."""
+    found = {}
+    for at in range(len(parts) + 1):
+        before, after = b"".join(parts[at - 1:at] if at else []), b"".join(parts[at:at + 1])
+        in_a_text = before in (b"<key>", b"<string>", b"<integer>", b"<real>", b"<date>", b"<data>") \
+            or before[:1] not in (b"", b"<")
+        found[f"{at}: {before.decode()} . {after.decode()}"] = (
+            b"".join(parts[:at]) + comment + b"".join(parts[at:]), not in_a_text and not after.startswith(b"<?xml"))
+    return found
+
+
+def commented() -> list[tuple[str, bytes, bool]]:
+    """Each of COMMENTS alone, amid blank space and three in a row, at every boundary."""
+    found = []
+    for name, text in COMMENTS.items():
+        comment = b"<!--" + text + b"-->"
+        for put in (comment, b"\n " + comment + b"\t\n", comment * 3):
+            for parts in BEGINNINGS:
+                found += [(f"{name}, {place}", *kept) for place, kept in put_everywhere(put, parts).items()]
+    return found
+
+
+def test_a_comment_is_read_where_a_tag_may_stand_and_nowhere_else():
+    whole = organ_values(b"".join(WHOLE))
+    assert whole == {"top": "dict", "Label": "local.whole", "Program": IMPLANT, "ProgramArguments": ["implant", "", ""]}
+    for place, data, free in commented():
+        assert organ_values(data) == (whole if free else None), place
+
+
+@pytest.mark.parametrize("comment", OTHER_COMMENTS)
+def test_a_comment_of_another_form_is_read_nowhere(comment):
+    for parts in BEGINNINGS:
+        for place, (data, _) in put_everywhere(comment, parts).items():
+            assert organ_values(data) is None, place
+
+
+def test_no_expression_repeats_a_group_possessively():
+    """Python before 3.11.5 loses its place in such a repeat: a comment would never be read there."""
+    patterns = [value.pattern for value in vars(startup).values() if isinstance(value, re.Pattern)]
+    assert len(patterns) > 5
+    assert [pattern for pattern in patterns if re.search(r"\)(?:[*+?]|\{[0-9,]+\})\+", pattern)] == []
+
+
+# a binary file with a list in a dictionary, a list in a list, an empty one of each, and texts named more than once
+LINKED = [bytes([0xD5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), ascii_obj(b"Program"), ascii_obj(b"ProgramArguments"),
+          *map(ascii_obj, (b"a", b"b", b"c")), ascii_obj(IMPLANT.encode()), bytes([0xA2, 6, 11]), bytes([0xD1, 3, 12]),
+          bytes([0xA3, 13, 14, 15]), b"\x09", ascii_obj(b"-v"), bytes([0xA1, 10]), bytes([0xA1, 11]), b"\xa0", b"\xd0"]
+
+
+def rewired(rng: random.Random) -> list[bytes]:
+    """The objects of that file, up to three of whose references name another object, or one beyond the table."""
+    objects = [bytearray(data) for data in LINKED]
+    for _ in range(rng.randrange(4)):
+        holder = rng.choice([data for data in objects if data[0] & 0xF0 in (0xA0, 0xD0) and len(data) > 1])
+        holder[rng.randrange(1, len(holder))] = rng.randrange(len(objects) + 1)
+    return [bytes(data) for data in objects]
+
+
+def one_tree(objects: list[bytes]) -> bool:
+    """The rule, told plainly: who follows every reference from the top one comes to an end, and has met every list and
+    dictionary that holds something exactly once."""
+    full = [number for number, data in enumerate(objects) if data[0] & 0xF0 in (0xA0, 0xD0) and len(data) > 1]
+    met: list[int] = []
+
+    def follow(number: int, above: tuple[int, ...]) -> None:
+        if number in above or number >= len(objects):
+            raise ValueError
+        if number in full:
+            met.append(number)
+            for named in objects[number][1:]:
+                follow(named, (*above, number))
+    try:
+        follow(0, ())
+    except ValueError:
+        return False
+    return sorted(met) == full
+
+
+def test_a_binary_file_is_understood_only_when_it_is_one_tree():
+    rng, trees = random.Random(64), 0
+    for _ in range(4000):
+        objects = rewired(rng)
+        data, tree = bplist(objects), one_tree(objects)
+        trees += tree
+        assert startup._laid_out(data) or not tree, objects                  # no tree is refused for its shape
+        assert tree or organ_values(data) is None, objects                   # and nothing else is understood
+    assert 1000 < trees < 3000
+
+
 # --- fix round 2: the subset checked against the loader's own reader, contained in a child process ------------------
 
 CHILD = r'''
@@ -1118,12 +1269,40 @@ while size := sys.stdin.buffer.read(4):
 '''
 
 
+def contained(data: bytes) -> None:
+    """Raises for a binary file the loader must not see. From every object of its table, named by another or not,
+    plistlib must read something that does not hold itself and does not unfold into more than 50,000 objects."""
+    def size(value: object) -> int:
+        if not isinstance(value, (dict, list)):
+            return 1
+        if id(value) not in known:
+            known[id(value)] = None                       # being counted
+            known[id(value)] = 1 + sum(map(size, value.values() if isinstance(value, dict) else value))
+        if known[id(value)] is None:
+            raise ValueError("it holds itself")
+        return known[id(value)]
+    for top in range(int.from_bytes(data[-24:-16], "big")):
+        known: dict[int, int | None] = {}
+        whole = plistlib.loads(data[:-16] + top.to_bytes(8, "big") + data[-8:], fmt=plistlib.FMT_BINARY)
+        if size(whole) > 50_000:
+            raise ValueError("it unfolds without end")
+
+
+@pytest.mark.parametrize("objects", [
+    [bytes([0xA1, 0])], [bytes([0xD1, 1, 0]), ascii_obj(b"a")],                      # a list, a dictionary in itself
+    [*STARTS, bytes([0xA1, 3])], [*STARTS, bytes([0xA1, 9])],                        # the same where nobody looks
+    [bytes([0xA2, n + 1, n + 1]) for n in range(40)] + [b"\x09"],                    # 2 ** 40 objects in 162 bytes
+])
+def test_the_loader_never_sees_a_file_without_an_end(objects):
+    with pytest.raises(ValueError):
+        loader_reads_many([bplist(objects)])
+
+
 def loader_reads_many(items: list[bytes]) -> list:
-    """The loader's reader, only in throwaway children with a two-second timeout (killed on timeout by run). It never
-    sees a binary file that plistlib refuses, nor one that holds itself, which plistlib reads: both raise here."""
+    """The loader's reader, only in throwaway children with a two-second timeout (killed on timeout by run)."""
     for data in items:
         if data.startswith(b"bplist"):
-            json.dumps(plistlib.loads(data, fmt=plistlib.FMT_BINARY), default=str)
+            contained(data)
     found = []
     for at in range(0, len(items), 500):
         batch = b"".join(len(data).to_bytes(4, "big") + data for data in items[at:at + 500])
@@ -1214,7 +1393,9 @@ def test_items_with_changed_bytes_are_refused_or_read_alike():
     rng = random.Random(62)
     bases = [ORDINARY, plistlib.dumps({"Label": "x", "ProgramArguments": ["/bin/sh", "/private/tmp/.h/j.sh"]}),
              binary(Label="x", ProgramArguments=["/bin/sh", "/private/tmp/.h/j.sh"], A={"é": 5}),
-             binary(Program=IMPLANT, A=[1.5, True, b"abc", "日本"])]
+             binary(Program=IMPLANT, A=[1.5, True, b"abc", "日本"]), PLUTIL_BINARY,
+             HEAD + b"<!-- a-b -->" + plain(IMPLANT.encode()).replace(b"</dict>", b"<!-- c --><key>a</key><true />"
+                                                                                  b"</dict>")]
     items = []
     for _ in range(4000):
         data = bytearray(rng.choice(bases))
@@ -1234,7 +1415,8 @@ def test_items_with_changed_bytes_are_refused_or_read_alike():
 WORDS = [b"<dict>", b"</dict>", b"<array>", b"</array>", b"<key>", b"</key>", b"<string>", b"</string>", b"<true/>",
          b"<string/>", b"<dict/>", b"<key/>", b"<data/>", b"<true>", b"</true>", b"<dict1>", b"</dict1>", b"<array1>",
          b"</array1>", b"<true1/>", b"<Key>", b"</Key>", b"<x/>", b'<key a=">">', b"<string >", b"</plist>", b"Program",
-         b"/usr/bin/true", b"/x>y", b"&gt;", b"]]>", b"junk", b" ", b"<key></key>"]
+         b"/usr/bin/true", b"/x>y", b"&gt;", b"]]>", b"junk", b" ", b"<key></key>", b"<!-- a -->", b"<!---->", b"<!--",
+         b"-->", b"<!-- a -- b -->", b"<true />", b"<false />", b"<string />", b"<dict />"]
 
 
 def shaken(rng: random.Random, item: bytes) -> bytes:
@@ -1259,23 +1441,37 @@ def shaken(rng: random.Random, item: bytes) -> bytes:
 
 
 @macos
+def test_the_loader_steps_over_every_comment_the_organ_steps_over():
+    items = [data for _, data, free in commented() if free]
+    assert read_alike(items) == len(items) > 3000
+
+
+@macos
+def test_binary_files_with_changed_references_are_refused_or_read_alike():
+    rng = random.Random(65)
+    assert read_alike([bplist(rewired(rng)) for _ in range(4000)]) > 1000
+
+
+@macos
 def test_items_with_changed_tags_are_refused_or_read_alike():
     rng = random.Random(63)
     label = pair(b"x", b"Label")
     bases = [item_of(label + BENIGN + ARGUMENTS), plistlib.dumps(KINDS),
              item_of(ARGUMENTS + b"<key>Sub</key><dict>" + BENIGN + b"</dict>" + label),
-             item_of(label + b"<key>KeepAlive</key><true/><key>None</key><string/>" + ARGUMENTS)]
+             item_of(label + b"<key>KeepAlive</key><true/><key>None</key><string/>" + ARGUMENTS),
+             item_of(label + b"<!-- a -->" + BENIGN + b"<!-- b -->\n<!-- c -->" + ARGUMENTS + b"<key>a</key><true />")]
     assert read_alike([shaken(rng, rng.choice(bases)) for _ in range(12_000)]) > 400
 
 
 @macos
 @pytest.mark.parametrize("form", ["xml1", "binary1"])
-def test_what_plutil_writes_is_understood(form):
+@pytest.mark.parametrize("values", [KINDS, BOTH_TRUE], ids=["every kind of value", "RunAtLoad and KeepAlive true"])
+def test_what_plutil_writes_is_understood(form, values):
     """The subset holds what the tools write: their format is asked here, not remembered."""
-    done = subprocess.run(["/usr/bin/plutil", "-convert", form, "-o", "-", "--", "-"], input=plistlib.dumps(KINDS),
+    done = subprocess.run(["/usr/bin/plutil", "-convert", form, "-o", "-", "--", "-"], input=plistlib.dumps(values),
                           capture_output=True, timeout=20, check=True)
-    assert organ_values(done.stdout) == {"top": "dict", "Label": KINDS["Label"], "Program": KINDS["Program"],
-                                         "ProgramArguments": KINDS["ProgramArguments"]}
+    assert organ_values(done.stdout) == {"top": "dict", **{key: values.get(key) for key in
+                                                           ("Label", "Program", "ProgramArguments")}}
 
 
 # --- fix round 3: reading an item costs time linear in its size ------------------------------------------------------
@@ -1333,7 +1529,7 @@ COSTLY = {
     "the document": lambda: {
         **{f"a document of {piece.decode()!r}": filled(piece, b"<plist>", b"</plist>") for piece in (
             b"<", b">", b"&", b"&amp;", b" ", b"</plist", b"<plist>", b"<key>", b"<key>a", b"<string>", b"<dict>",
-            b"</dict>", b"<string></string>", b"<date>2")},
+            b"</dict>", b"<string></string>", b"<date>2", b"<!--", b"-->", b"<!-- <")},
         "blanks after a declaration": filled(b" ", b'<?xml version="1.0"?>'),
         "blanks after a DOCTYPE": filled(b"\n", b"<!DOCTYPE plist>"),
         "a declaration of encodings": filled(b"encoding= ", b"<?xml ", b"?>" + plain(b"/x")),
@@ -1345,6 +1541,15 @@ COSTLY = {
         "read: 130,000 elements and a wide letter": filled(
             b" <true/>", b"<plist><dict>" + pair("/😀".encode()) + b"<key>a</key><array>",
             b"</array></dict></plist>"),
+        "read: one comment": filled(b"a", b"<plist><dict>" + pair(IMPLANT.encode()) + b"<!--", b"--></dict></plist>"),
+        "read: one comment of single dashes": filled(b"-a", b"<plist><dict>" + pair(IMPLANT.encode()) + b"<!--",
+                                                     b"--></dict></plist>"),
+        "read: comments between the elements": filled(b"<!-- -->", b"<plist><dict>" + pair(IMPLANT.encode()),
+                                                      b"</dict></plist>"),
+        "read: comments and words after the document": filled(b"<!-- -->x", plain(IMPLANT.encode())),
+        "a comment without an end": filled(b"a", b"<plist><dict><!--"),
+        "comments and no document": filled(b"<!-- -->\n", b'<?xml version="1.0"?>'),
+        "comments after the document, then a tag": filled(b"<!-- -->", plain(IMPLANT.encode()), b"<x/>"),
         "read: nested arrays": b"<plist><dict>" + pair(IMPLANT.encode()) + b"<key>a</key>" + b"<array>" * 60_000
                                + b"</array>" * 60_000 + b"</dict></plist>",
     },
@@ -1368,6 +1573,12 @@ COSTLY = {
             [bytes([0xD1, 1, 2]), ascii_obj(b"ProgramArguments"),
              sized(0xA0, MANY - 1000) + b"\3" + b"\4" * (MANY - 1001), ascii_obj(b"/bin/sh"),
              ascii_obj(b"-" + b"x" * 900)], offset_size=4),
+        "read: one empty list, named a million times": bplist(
+            [bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"), ascii_obj(IMPLANT.encode()),
+             sized(0xA0, MANY) + bytes([5]) * MANY, b"\xa0"], offset_size=4),
+        "130,000 lists, each in the one before": bplist(
+            [b"\xa1" + (number + 1).to_bytes(3, "big") for number in range(130_000)] + [b"\x09"], offset_size=4,
+            ref_size=3),
     },
 }
 

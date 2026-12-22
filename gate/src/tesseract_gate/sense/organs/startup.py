@@ -31,24 +31,31 @@ ORGAN = "organ:startup"
 SUFFIX = ".plist"       # compared through safety.norm: Apple's last published launchctl matched it without case
 NOT_A_PLIST = "not_a_plist"
 _MAX_NAME = 255         # characters in a file's name: macOS takes no more
-_END = "</plist>"
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")       # control characters and surrogates
-# In the expressions below every run is possessive and ends at a character it cannot hold: it is never given up piece by
-# piece, so matching takes each character once.
-# Before the document: an optional byte-order mark, blank space, the declaration, one DOCTYPE without < > [ inside. The
-# loader takes only a space after <?xml and only the name plist after <!DOCTYPE. Then the opening tag, the only tag that
-# may carry an attribute, and only this one.
-_PROLOG = re.compile(r"(?P<lead>\ufeff?[ \t\n]*+)(?:(?P<decl><\?xml [^<>]*+(?<=\?)>)[ \t\n]*+)?"
-                     r'(?:<!DOCTYPE plist[^<>\[]*+>[ \t\n]*+)?<plist(?: version="1\.0")?>')
+# In the expressions below nothing is given up piece by piece, so matching takes each character once: a run of one kind
+# of character is possessive, any other run stands in an atomic group. (Python before 3.11.5 loses its place in a
+# possessive repeat of a group.)
+# A comment holds no -- < > or &: what follows <!-- runs to the first --, and that must be its end. Both readers step
+# over one wherever a tag may stand. Inside an element's text plistlib joins what is around it, and the loader refuses.
+_COMMENT = r"<!--(?>[^<>&]*?--)>"
+_GAP = rf"(?>(?:[ \t\n]++|{_COMMENT})*)"
+# Before the document: an optional byte-order mark, blank space, the declaration, one DOCTYPE without < > [ inside, and
+# comments, but none before the declaration. The loader takes only a space after <?xml and only the name plist after
+# <!DOCTYPE. Then the opening tag, the only tag that may carry an attribute, and only this one.
+_PROLOG = re.compile(rf"(?P<lead>\ufeff?[ \t\n]*+)(?P<decl><\?xml [^<>]*+(?<=\?)>)?{_GAP}"
+                     rf'(?:<!DOCTYPE plist[^<>\[]*+>{_GAP})?<plist(?: version="1\.0")?>')
 _ENCODING = re.compile(r"""encoding[ \t\n]*+=[ \t\n]*+(["'])([^"'<>]*+)\1""")
 _ENTITY = re.compile(r"&(?!(?:amp|lt|gt|quot|apos);)")
-# Between the opening and the closing tag: blank space and these elements, spelled as the tools that write plists spell
-# them. The names are exact, because the loader takes <dict1> for a <dict> and plistlib steps over it. An empty key is
-# left out, because plistlib accepts one without a value.
+# Between the opening and the closing tag: blank space, comments and these elements, spelled as the tools that write
+# plists spell them, and two as people do: <true /> and <false />. The names are exact, because the loader takes <dict1>
+# for a <dict> and plistlib steps over it. An empty key is left out, because plistlib accepts one without a value.
 _PIECE = re.compile(r"[ \t\n]++|<key>[^<]++</key>|<(string|integer|real)>[^<]*+</\1>"
                     r"|<data>[A-Za-z0-9+/= \t\n]*+</data>"
                     r"|<date>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z</date>"
-                    r"|<(?:true|false|string|dict|array)/>|</?(?:dict|array)>")
+                    rf"|<(?:true|false) ?/>|<(?:string|dict|array)/>|</?(?:dict|array)>|{_COMMENT}")
+# The closing tag and what may follow it: text without another tag, and comments. The loader ignores that, and plistlib
+# is not given it.
+_TAIL = re.compile(rf"(?P<end></plist>)(?>(?:[^<]++|{_COMMENT})*)")
 # Objects of a binary file whose first byte alone says how many bytes follow: false, true, numbers, dates.
 _FIXED = {0x08: 0, 0x09: 0, 0x10: 1, 0x11: 2, 0x12: 4, 0x13: 8, 0x14: 16, 0x22: 4, 0x23: 8, 0x33: 8}
 
@@ -127,7 +134,7 @@ class _Unique(dict):
 
 
 def _xml(data: bytes) -> object:
-    """An XML plist inside the subset, or None. The closing tag is the last tag; text after it is ignored."""
+    """An XML plist inside the subset, or None."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -142,29 +149,29 @@ def _xml(data: bytes) -> object:
         named = _ENCODING.search(declaration)
         if named is None or named[2].lower() != "utf-8":
             return None
-    at, end = prolog.end(), text.rfind("<")
-    if not text.startswith(_END, end) or _ENTITY.search(text, at, end):
-        return None
-    while at < end:                              # each piece starts where the last one ended
-        piece = _PIECE.match(text, at, end)
-        if piece is None:
-            return None
+    at = prolog.end()
+    while piece := _PIECE.match(text, at):       # each piece starts where the last one ended
         at = piece.end()
-    body = text[prolog.end("lead"):end + len(_END)].encode("utf-8")
+    tail = _TAIL.fullmatch(text, at)
+    if tail is None or _ENTITY.search(text, prolog.end(), at):
+        return None
+    body = text[prolog.end("lead"):tail.end("end")].encode("utf-8")
     return plistlib.loads(body, fmt=plistlib.FMT_XML, dict_type=_Unique)
 
 
 def _laid_out(data: bytes) -> bool:
     """Whether a binary file is laid out as the tools lay it out: its objects one after another in the table's order,
-    each of a kind they write, then the table, then the trailer. On other files the two readers differ: the loader takes
-    a length of 16 bytes, which plistlib reads as 0, and drops a text's byte-order mark. Here no byte has two owners, so
-    plistlib's work is linear: a loose table could name one long text a hundred thousand times, and it copies each."""
-    head, offset_size, ref_size, count, _, table = struct.unpack(">6sBBQQQ", data[-32:])
+    each of a kind they write, then the table, then the trailer; and one tree (`_one_tree`). On other files the two
+    readers differ: the loader takes a length of 16 bytes, which plistlib reads as 0, and drops a text's byte-order
+    mark. Here no byte has two owners, so plistlib's work is linear: a loose table could name one long text a hundred
+    thousand times, and it copies each."""
+    head, offset_size, ref_size, count, top, table = struct.unpack(">6sBBQQQ", data[-32:])
     if any(head) or table + count * offset_size + 32 != len(data):
         return False
     widths = {0x40: 1, 0x50: 1, 0x60: 2, 0xA0: ref_size, 0xD0: 2 * ref_size}     # data, texts, lists, dictionaries
     at = 8
-    for entry in range(table, len(data) - 32, offset_size):
+    holders: dict[int, range] = {}               # a list or dictionary that holds something: where its references lie
+    for number, entry in enumerate(range(table, len(data) - 32, offset_size)):
         if at >= table or int.from_bytes(data[entry:entry + offset_size], "big") != at:
             return False
         first = data[at]
@@ -181,34 +188,38 @@ def _laid_out(data: bytes) -> bool:
             length, at = int.from_bytes(data[at + 1:at + 1 + size], "big"), at + 1 + size
         if kind == 0x60 and data[at:at + 2] in (b"\xfe\xff", b"\xff\xfe"):
             return False
-        at += length * widths[kind]
-    return at == table
+        start, at = at, at + length * widths[kind]
+        if length and kind in (0xA0, 0xD0):
+            holders[number] = range(start, at, ref_size)
+    return at == table and _one_tree(data, top, holders, ref_size)
+
+
+def _one_tree(data: bytes, top: int, holders: Mapping[int, range], ref_size: int) -> bool:
+    """Whether the top object leads to every list and dictionary that holds something, to each by exactly one way.
+    plistlib reads a file that holds itself; the loader's reader never comes back from it, and whether it looks at a
+    list that nobody names cannot be tried safely. An object that holds nothing may be named many times or by nobody:
+    plutil writes a boolean or an empty list once for each use, and names only the first."""
+    reached, waiting = {top}, [top]
+    while waiting:                               # each is opened once
+        for at in holders.get(waiting.pop(), ()):
+            named = int.from_bytes(data[at:at + ref_size], "big")
+            if named in holders:
+                if named in reached:
+                    return False
+                reached.add(named)
+                waiting.append(named)
+    return holders.keys() <= reached
 
 
 def _binary(data: bytes) -> object:
-    """A binary plist inside the subset, or None: laid out as the tools lay it out, no list or dictionary in two places,
-    and no control character in the top level's keys."""
+    """A binary plist inside the subset, or None: laid out as the tools lay it out, and no control character in the top
+    level's keys."""
     if not _laid_out(data):
         return None
     top = plistlib.loads(data, fmt=plistlib.FMT_BINARY, dict_type=_Unique)
-    if not isinstance(top, dict) or not _held_once(top) or any(_CONTROL.search(key) for key in top):
+    if not isinstance(top, dict) or any(_CONTROL.search(key) for key in top):
         return None
     return top
-
-
-def _held_once(top: dict) -> bool:
-    """Whether each list and dictionary has one place in the file. plistlib reads a file that holds itself; the loader's
-    reader never comes back from it."""
-    seen: set[int] = set()
-    waiting: list = [top]
-    while waiting:                               # each holder is opened once
-        holder = waiting.pop()
-        if id(holder) in seen:
-            return False
-        seen.add(id(holder))
-        waiting += [value for value in (holder.values() if isinstance(holder, dict) else holder)
-                    if isinstance(value, (dict, list))]
-    return True
 
 
 def _clean(value: object) -> bool:
