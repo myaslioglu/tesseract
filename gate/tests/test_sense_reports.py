@@ -771,8 +771,8 @@ def test_status_shows_tick_count_gaps_reset_and_stretch(folder, monkeypatch):
     assert (f"record: {events} events and 5 verdicts kept, {size:,} bytes; it began"
             f" {day_text(at(0))} 01:00 UTC") in lines
     assert "processes at the last look: 380 (the system lists 412 now)" in lines
-    assert (f"gaps: 3 in the record; the latest from {day_text(at(4))} 01:00 to {day_text(at(5))} 01:00 UTC"
-            " (24 h 0 min)") in lines
+    assert (f"gaps: 1 in the record; the latest from {day_text(at(0))} 01:00 to {day_text(at(5))} 01:00 UTC (5 days),"
+            " with 2 short looks between") in lines
     assert "the clock stepped back: 1 time, by 60 min at most" in lines
     assert "cost: polling slowed ×4; last measured 10.2%, budget 2% of one core (measured at 00:55 UTC)" in lines
     assert not any("prun" in line or "deleted" in line or "clock was set" in line for line in lines)
@@ -1236,18 +1236,42 @@ def test_a_report_of_a_record_that_never_ticked_says_so(folder):
     assert head(report(folder, 0))[1] == "not watched that day; the observer has not ticked yet"
 
 
-def test_every_gap_has_a_line_of_its_own(folder):
-    """A laptop that wakes for a moment every twenty minutes through the night: 24 gaps, no cap, no wide line."""
-    world = World(folder, at(1))
-    world.tick(at(1), [signin(at(1))])
-    for n in range(1, 25):
-        world.tick(at(1) + n * 1200)
-        world.tick(at(1) + n * 1200 + 60)
+def test_a_night_of_short_looks_is_one_line(folder):
+    """A laptop that wakes for a moment every twenty minutes, from ten in the evening until eight: thirty gaps. Each
+    page tells its part of the night, and `status` all of it."""
+    world = World(folder, at(1, 22))
+    world.tick(at(1, 22), [signin(at(1, 22))])
+    for n in range(1, 31):
+        world.tick(at(1, 22) + n * 1200)
+        world.tick(at(1, 22) + n * 1200 + 60)
     world.close()
+    for day, words in ((1, "from 22:00 to 24:00, with 5 short looks between"),
+                       (2, "from 00:01 to 08:00, with 23 short looks between")):
+        top = head(report(folder, day))
+        start = top.index("gaps: 1")
+        assert top[start + 1] == f"  not watched {words}" and sum("watched from" in line for line in top) == 1
+    assert (f"gaps: 1 in the record; the latest from {day_text(at(1))} 22:00 to {day_text(at(2))} 08:00 UTC"
+            " (10 h 0 min), with 29 short looks between") in unfolded(reports.status(folder, at(2, 9)))
+
+
+def test_ten_minutes_of_watched_time_part_two_gaps(folder):
+    """What is less is a short look, also none at all, as when the cell looked once. A gap that began by another clock,
+    or nobody knows when, is no neighbour."""
+    gaps = [(at(1, 1), at(1, 2)), (at(1, 2) + 599, at(1, 3)), (at(1, 3), at(1, 4)), (at(1, 4) + 600, at(1, 5)),
+            ("then", at(1, 5) + 60), (at(1, 5) + 120, at(1, 6))]
+    with opened(folder) as st:
+        st.add_event(signin(at(1)))
+        for start, end in gaps:
+            st.add_event(Event(end, "gap", "observer", {"from": start, "to": end}))
+        st.meta_set("last_tick", str(at(3)))
     top = head(report(folder, 1))
-    start = top.index("gaps: 24")
-    assert top[start + 1] == "  not watched from 00:00 to 00:20"
-    assert top[start + 24] == "  not watched from 07:41 to 08:00"
+    start = top.index("gaps: 4")
+    assert top[start + 1:start + 5] == [
+        "  not watched from 01:00 to 04:00, with 2 short looks between", "  not watched from 04:10 to 05:00",
+        "  not watched until 05:01; since when cannot be read", "  not watched from 05:02 to 06:00"]
+    status, = [line for line in unfolded(reports.status(folder, at(2))) if line.startswith("gaps")]
+    assert status == (f"gaps: 4 in the record; the latest from {day_text(at(1))} 05:02 to {day_text(at(1))} 06:00 UTC"
+                      " (58 min)")
 
 
 def test_a_short_piece_of_a_gap_and_one_without_its_beginning_are_said(folder):
@@ -1323,16 +1347,16 @@ def test_a_step_back_takes_back_only_what_was_lived_again(folder):
 
     before, old = gaps(), 978_307_800                                  # 2001-01-01 00:10
     assert before == [["gaps: 1", "  not watched from 09:00 to 24:00"],
-                      ["gaps: 2", "  not watched from 00:00 to 09:00", "  not watched from 09:00 to 24:00"]]
+                      ["gaps: 1", "  not watched from 00:00 to 24:00, with 1 short look between"]]
     world.tick(old, set_by=old - world.wall - 10)
     world.tick(old + 60)
     world.tick(at(5, 9, 5), set_by=at(5, 9, 5) - old - 120)
     world.close()
     assert gaps() == before
     # That minute began two minutes before the clock was put right, and three after the last look by the right one.
-    assert "  not watched from 09:00 to 09:03" in head(report(folder, 5, at(9)))
-    status = unfolded(reports.status(folder, at(5, 9, 6)))
-    assert any(line.startswith("gaps: 3 in the record") for line in status)
+    assert "  not watched from 00:00 to 09:03, with 1 short look between" in head(report(folder, 5, at(9)))
+    assert (f"gaps: 1 in the record; the latest from {day_text(at(3))} 09:00 to {day_text(at(5))} 09:03 UTC (2 days),"
+            " with 2 short looks between") in unfolded(reports.status(folder, at(5, 9, 6)))
 
 
 # --- a Mac that starts with a clock that is behind --------------------------------------------------------------------

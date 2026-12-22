@@ -36,6 +36,7 @@ from .safety import MAX_PATH
 from .store import Store, StoreBroken
 
 HOUR, DAY = 3600, 86_400
+SHORT_LOOK = 600                                               # seconds: two gaps with less between them are told as one
 UNREADABLE = "unreadable:"
 FIRST_EVENT = "the record's first event"
 _EVER = 2 ** 62                                                # later than any stamp
@@ -45,6 +46,7 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
 _SIGNED_IN = re.compile(rf"(?:{'|'.join(_WEEKDAYS)}) ({'|'.join(_MONTHS)}) ([ 0-9][0-9]) ([0-9][0-9]):([0-9][0-9])",
                         re.ASCII)
 _Paths = dict[str, list[tuple[int, str]]]                     # subject -> where it was, from when on
+_Gap = tuple[int | None, int]                                  # start and end; no start where it cannot be read
 _FILES = ("program:", "script:sha256:")                       # subjects that stand for a file and do not name it
 _NAMELESS = ("program:code:", EXEC_PREFIX, "script:sha256:")  # and those whose words tell nobody which one it is
 _ORGAN_OF = {"exec_start": "executions", "exec_end": "executions", "connection": "connections",
@@ -258,7 +260,7 @@ class _Behind:
     surely: bool
 
 
-def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
+def _unwatched(own: Iterable[Event]) -> list[_Gap]:
     """The time that nobody watched, as (start, end), from what the observer says of itself in stored order. The start
     is None where it cannot be read.
 
@@ -272,8 +274,8 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     from the last look by the right clock to there nobody watched, and what nobody watched in that run is put right with
     it. When the clock was put right while nobody watched, the gap that ends then would reach back to 2001. It begins at
     that last look instead."""
-    past: list[tuple[int | None, int]] = []                # from before the clock was set the last time
-    now: list[tuple[int | None, int]] = []                 # and from since then
+    past: list[_Gap] = []                                  # from before the clock was set the last time
+    now: list[_Gap] = []                                   # and from since then
     begun: int | None = None                               # what it was set to
     behind: _Behind | None = None
     jumped = 0                                             # by gaps and steps of more than a day: it may be ahead by it
@@ -313,16 +315,30 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     return (past if begun is None else _without(past, begun, _EVER)) + now
 
 
-def _without(gaps: Iterable[tuple[int | None, int]], begun: int, ended: int) -> list[tuple[int | None, int]]:
+def _without(gaps: Iterable[_Gap], begun: int, ended: int) -> list[_Gap]:
     """The gaps without the time from `begun` to `ended`. What is left of one is a gap where the observer would call it
     one."""
-    left: list[tuple[int | None, int]] = []
+    left: list[_Gap] = []
     for start, end in gaps:
         if start is None or end <= begun or ended <= start:
             left.append((start, end))
         else:
             left += [(a, b) for a, b in ((start, begun), (ended, end)) if b - a > GAP]
     return left
+
+
+def _joined(gaps: Iterable[_Gap]) -> list[tuple[int | None, int, str]]:
+    """The gaps as a page tells them, each with what it says of the looks inside it. A Mac that sleeps wakes for some
+    seconds again and again: a gap that begins less than SHORT_LOOK after the one before it goes on with that one."""
+    found: list[tuple[int | None, int, int]] = []
+    for start, end in gaps:
+        since, until, looks = found[-1] if found else (None, 0, 0)
+        if start is not None and since is not None and 0 <= start - until < SHORT_LOOK:
+            found[-1] = since, end, looks + 1
+        else:
+            found.append((start, end, 0))
+    return [(start, end, f", with {page.counted(looks, 'short look')} between" if looks else "")
+            for start, end, looks in found]
 
 
 def _set_from(event: Event) -> int:
@@ -376,7 +392,7 @@ def _status(st: Store, now: int) -> list[str]:
     lines += _left_out_of_the_prune(st, own)
     lines += _record(st, now, events, verdicts)
     lines += _processes(st)
-    lines.append(_latest_gap(_unwatched(own)))
+    lines.append(_latest_gap(own))
     lines += _steps_back([event for event in own if event.kind == "clock_back"])
     lines.append(_cost(st, now))
     if unreadable:
@@ -460,13 +476,14 @@ def _processes(st: Store) -> list[str]:
     return [f"processes at the last look: {seen}" + (f" (the system lists {system} now)" if system is not None else "")]
 
 
-def _latest_gap(gaps: Sequence[tuple[int | None, int]]) -> str:
+def _latest_gap(own: Iterable[Event]) -> str:
     """The latest as it was stored: a clock that ran ahead can have stamped an older one later."""
+    gaps = _joined(_unwatched(own))
     if not gaps:
         return "gaps: none in the record"
-    start, end = gaps[-1]
+    start, end, looks = gaps[-1]
     since = f"to {page.when(end)}; since when cannot be read" if start is None else \
-        f"from {page.date(start)} to {page.when(end)} ({page.span(end - start)})"
+        f"from {page.date(start)} to {page.when(end)} ({page.span(end - start)}){looks}"
     return f"gaps: {len(gaps)} in the record; the latest {since}"
 
 
@@ -633,16 +650,22 @@ def _ran_ahead(own: Iterable[Event], event: Event) -> bool:
 
 def _gaps(day: _Day) -> list[str]:
     """All that nobody watched of the day, clipped to it. No cap: this is what a page of zeros could hide."""
-    found = []
+    found: list[_Gap] = []
     for start, end in _unwatched(day.own):
         if start is None and day.start <= end < day.end:
-            found.append((day.start, end, f"  not watched until {page.clock(end)}; since when cannot be read"))
+            found.append((start, end))
         elif start is not None and start < day.end and end > day.start:
-            start, end = max(start, day.start), min(end, day.end)
-            since, until = page.clock(start), "24:00" if end == day.end else page.clock(end)
-            found.append((start, end, f"  not watched from {since} to {until}" if since != until else
-                          f"  not watched for {end - start} s at {until}"))
-    return [f"gaps: {len(found)}", *(text for _, _, text in sorted(found))] if found else []
+            found.append((max(start, day.start), min(end, day.end)))
+    lines = []
+    for start, end, looks in _joined(sorted(found, key=lambda gap: (gap[1], gap[0] or day.start))):
+        until = "24:00" if end == day.end else page.clock(end)
+        if start is None:
+            lines.append(f"  not watched until {until}; since when cannot be read")
+        elif page.clock(start) == until:
+            lines.append(f"  not watched for {end - start} s at {until}")
+        else:
+            lines.append(f"  not watched from {page.clock(start)} to {until}{looks}")
+    return [f"gaps: {len(lines)}", *lines] if lines else []
 
 
 def _clock_changes(day: _Day) -> list[str]:
