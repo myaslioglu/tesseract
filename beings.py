@@ -87,14 +87,14 @@ class Params:
     breach_guarded: float = 0.1
     breach_cost: float = 9.0
     poison: float = 0.03            # noise in every brain, each evening a being is hurt
-    # the rule of the fixed arm
-    rule_alarm: float = 0.3
-    rule_starving: float = 8.0       # below this it feeds, however tired
+    # the rule of the fixed arm: the best of 96 settings drawn at random, on seeds no study uses (docs/EVOLVE6.md)
+    rule_alarm: float = 0.1
+    rule_starving: float = 4.0       # below this it feeds, however tired
+    rule_weary: float = 0.45
+    rule_learned: float = 0.8        # below this (the mean of its two best crafts) it studies before it feeds
+    rule_studies: float = 12.0       # with at least this much energy
     rule_hungry: float = 27.0        # above breed_from: a rule that fed only when starving never bred, and died out
-    rule_learned: float = 0.4        # below this (the mean of its two best crafts) it studies before it feeds
-    rule_studies: float = 16.0       # with at least this much energy
-    rule_gives: float = 24.0
-    rule_weary: float = 0.7
+    rule_gives: float = 30.0
 
 
 # ------------------------------------------------------------------ the world outside

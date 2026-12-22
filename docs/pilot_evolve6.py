@@ -121,6 +121,11 @@ def verdict(runs, days):
         ("a run takes less than ten minutes", slowest < 600, "%.0f s at most" % slowest)]
 
 
+def other_world(theirs, ours):
+    """The numbers in which two worlds differ, but for the fixed rule's, which no instinct follows."""
+    return sorted(k for k in ours if not k.startswith("rule_") and theirs.get(k) != ours[k])
+
+
 # ------------------------------------------------------------------ the runs
 def measure(folder, first):
     days = [json.loads(line) for line in (folder / "days.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -209,7 +214,7 @@ def main():
     ancestors = None
     if opt.ancestors:
         told = json.loads(opt.ancestors.read_text(encoding="utf-8"))
-        other = sorted(k for k in params if told["params"].get(k) != params[k])
+        other = other_world(told["params"], params)
         if other:
             p.error("these ancestors lived in another world: %s" % ", ".join(other))
         ancestors = told["genes"]

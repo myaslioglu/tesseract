@@ -444,6 +444,12 @@ class Pilot(unittest.TestCase):
         self.assertEqual(self.verdict(lottery_ended=400), [True, True, False, True])
         self.assertEqual(self.verdict(seconds=601), [True, True, True, False])
 
+    def test_ancestors_of_another_world_are_known(self):
+        here = {"upkeep": 2.0, "attack": 0.3, "rule_hungry": 27.0}
+        self.assertEqual(self.pilot.other_world(dict(here), here), [])
+        self.assertEqual(self.pilot.other_world(dict(here, rule_hungry=9.0), here), [])        # no instinct follows the rule
+        self.assertEqual(self.pilot.other_world({"upkeep": 1.0, "rule_hungry": 27.0}, here), ["attack", "upkeep"])
+
     def test_a_small_pilot_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "p.json"
