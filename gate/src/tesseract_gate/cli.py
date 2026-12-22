@@ -714,47 +714,57 @@ def cmd_sense_run(args, home: Home) -> int:
     return observer.run(home, once=args.once, agent=args.agent)
 
 
-def _sense_report(make) -> int:
+def _sense_page(make) -> int:
+    """Print a page of the reports. `make(reports)` gives its text and the exit code; a record that cannot be read
+    gives one line and 23. A letter that the terminal cannot show is printed as an escape."""
+    import contextlib
+    import sys
+
     from .sense import reports
     try:
-        text = make(reports)
+        text, exit_code = make(reports)
     except reports.Unreadable as exc:
         prompts.say(f"gate: {exc}")
         return EXIT_UNHEALTHY
-    print(text)
-    return EXIT_OK
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    with contextlib.suppress(BrokenPipeError):           # the reader has seen enough, as `| head` does
+        print(text.encode(encoding, "backslashreplace").decode(encoding), flush=True)
+    return exit_code
 
 
 def cmd_sense_status(args, home: Home) -> int:
-    return _sense_report(lambda reports: reports.status(reports.folder_of(home), clock.now()))
+    return _sense_page(lambda reports: (reports.status(reports.folder_of(home), clock.now()), EXIT_OK))
 
 
 def cmd_sense_report(args, home: Home) -> int:
     from .sense import reports
-    day = args.day if args.day is not None else _date(clock.now())
+    now = clock.now()
+    day = args.day if args.day is not None else _date(now)
     try:
         reports.day_bounds(day)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
-    return _sense_report(lambda reports: reports.report(reports.folder_of(home), day))
+    return _sense_page(lambda reports: (reports.report(reports.folder_of(home), day, now, every=args.all), EXIT_OK))
 
 
 def cmd_sense_eval(args, home: Home) -> int:
-    from .sense import reports, rules
-    if args.days is not None and args.days < 1:
-        raise UsageError("--days counts whole days, at least 1")
+    import textwrap
+
+    from .sense import rules
+    if args.days is not None and not 1 <= args.days <= 1_000_000:
+        raise UsageError("--days counts whole days, from 1 to 1000000")
     try:
         rule_set = rules.load_path(Path(args.rules))
     except ValueError as exc:
-        raise UsageError(f"the rules file cannot be used: {prompts.visible(exc)}") from None
+        raise UsageError(textwrap.fill(f"the rules file cannot be used: {prompts.visible(exc)}", 90,
+                                       subsequent_indent="  ")) from None
     since = clock.now() - args.days * 86_400 if args.days is not None else None
-    try:
+
+    def page(reports) -> tuple[str, int]:
         text, met = reports.evaluation(reports.folder_of(home), rule_set, since)
-    except reports.Unreadable as exc:
-        prompts.say(f"gate: {exc}")
-        return EXIT_UNHEALTHY
-    print(text)
-    return EXIT_OK if met else 1
+        return text, EXIT_OK if met else 1
+
+    return _sense_page(page)
 
 
 def cmd_sense_install(args, home: Home) -> int:
@@ -917,17 +927,20 @@ def build_parser() -> argparse.ArgumentParser:
     sense = sub.add_parser("sense", help="the watching cell: observes this Mac and changes nothing")
     sense_sub = sense.add_subparsers(dest="sense_command", required=True)
     p = sense_sub.add_parser("run", help="run the observer (macOS only)")
-    p.add_argument("--once", action="store_true", help="one tick, then stop")
+    p.add_argument("--once", action="store_true",
+                   help="one look, then stop; one look can miss a program that is just starting")
     p.add_argument("--agent", action="store_true", help="started by launchd")
-    p.set_defaults(handler=cmd_sense_run)
+    p.set_defaults(handler=cmd_sense_run, errands=False)
     p = sense_sub.add_parser("status", help="is the observer alive, and what has it seen")
     p.set_defaults(handler=cmd_sense_status)
     p = sense_sub.add_parser("report", help="what was new on one day, and what would have alerted")
-    p.add_argument("--day", metavar="YYYY-MM-DD", help="a UTC day (default: today)")
+    p.add_argument("--day", metavar="YYYY-MM-DD", help="a UTC day (default: today, UTC)")
+    p.add_argument("--all", action="store_true", help="list every item, not the first 20 of a list")
     p.set_defaults(handler=cmd_sense_report)
-    p = sense_sub.add_parser("eval", help="replay the record under a rule file: 0 bar met, 1 not met")
+    p = sense_sub.add_parser("eval", help="replay the record under a rule file: 0 bar met, 1 not met or not judged yet")
     p.add_argument("--rules", required=True, metavar="FILE")
-    p.add_argument("--days", type=int, metavar="N", help="replay from N days ago (default: the whole record)")
+    p.add_argument("--days", type=int, metavar="N",
+                   help="replay from N days ago (default: from the first moment that can be judged)")
     p.set_defaults(handler=cmd_sense_eval)
     p = sense_sub.add_parser("install", help="start the cell at every login (macOS; the owner, at a terminal)")
     p.set_defaults(handler=cmd_sense_install)
@@ -996,7 +1009,8 @@ def main(argv: list[str] | None = None) -> int:
                     "stopping is in the log (gate status)")
         return EXIT_DENIED
     finally:
-        _after_command(home)
+        if getattr(args, "errands", True):               # `sense run` ends at once: launchd waits for it
+            _after_command(home)
 
 
 if __name__ == "__main__":  # pragma: no cover

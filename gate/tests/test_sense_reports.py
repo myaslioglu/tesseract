@@ -1,118 +1,39 @@
-"""Replay, day summaries, the bar, and the text of `gate sense status` and `report`. Everything under tmp_path.
+"""Where a replay starts, what the bar may claim, and the text of `gate sense status`, `report` and `eval`.
 
-Records are built by a real `Observer` fed made-up events through a scripted organ and a scripted clock, so the
-stored verdicts are the live engine's own. Nothing here needs macOS.
+Everything under tmp_path. Records are made by a real `Observer` from made-up events, a scripted organ and scripted
+clocks (`sense_helpers.World`), so the stored verdicts are the live engine's own. Nothing here needs macOS.
 """
 
 from __future__ import annotations
 
-import json
+import contextlib
+import random
+import re
 import sqlite3
+import time
+import unicodedata
+from pathlib import Path
 
 import pytest
+from sense_helpers import (D0, DAY, RULES, TOOL, World, build, code, connection, day_text, exec_start, failure,
+                           gate_file, last_when, rules_text, signin, startup_item, stored_verdicts)
 
 from tesseract_gate.cli import main
-from tesseract_gate.sense import BASELINE_DAYS, evaluate, evidence, reports, rules
+from tesseract_gate.sense import BASELINE_DAYS, RETAIN_DAYS, evaluate, evidence, reports, rules, store
 from tesseract_gate.sense.evidence import Verdict
 from tesseract_gate.sense.model import Event
-from tesseract_gate.sense.observer import Clock, Observer
 from tesseract_gate.sense.store import Store
 
-DAY = 86_400
-D0 = 1_800_000_000 - (1_800_000_000 % DAY)               # a UTC midnight
-RULES = rules.load(None)
-TOOL = "program:code:" + "aa" * 20
+HOUR = 3600
 BUILT = "program:code:" + "bb" * 20
 EDITOR = "program:team:ABCDE12345:com.example.editor"
 NEWTHING = "program:platform:com.example.newthing"
 PYTHON = "program:platform:com.example.python3"
 SHELL = "program:platform:com.example.bash"
+CURL = "program:platform:com.example.curl"
 JOB = "script:sha256:" + "cc" * 32
 CLAIM = "script:claim:" + "d" * 32
-HELPER = "startup:/Users/someone/Library/LaunchAgents/com.example.helper.plist"
-BROKEN_ITEM = "startup:/Library/LaunchAgents/com.example.broken.plist"
-
-
-def day_text(ts: int) -> str:
-    import time
-    return time.strftime("%Y-%m-%d", time.gmtime(ts))
-
-
-# --- made-up events --------------------------------------------------------------------------------------------------
-
-def exec_start(ts, subject, *, cls="unsigned", location="downloads", path="/Users/someone/Downloads/tool", **extra):
-    attrs = {"exec": f"{abs(hash((subject, ts))) % 30000}.1.1", "cls": cls, "location": location, "path": path,
-             "ppid": 77, "parent": None, "own": True, "launchd_child": False, "responsible": None, "self": False,
-             "script": None, "script_how": None, "script_path": None, "script_location": None,
-             "script_checked": False}
-    attrs.update(extra)
-    return Event(ts, "exec_start", subject, attrs)
-
-
-def connection(ts, subject=TOOL, remote="203.0.113.7:443", direction="out", **extra):
-    return Event(ts, "connection", subject, {"remote": remote, "proto": "TCP", "direction": direction, **extra})
-
-
-def startup_item(ts, subject=HELPER, change="new", *, readable=True, why=None, label="com.example.helper",
-                 program="/Users/someone/Downloads/tool", location="downloads"):
-    return Event(ts, "startup_item", subject, {
-        "change": change, "scope": "user", "readable": readable, "why": why, "label": label,
-        "program": program if readable else None, "program_location": location if readable else None,
-        "script": None, "inline": False})
-
-
-def signin(ts, user="alice", source="(local)", tty="console"):
-    return Event(ts, "signin", f"signin:{user}@{source}", {"tty": tty, "when": "made-up"})
-
-
-def gate_file(ts, name="trust/root.json", change="changed"):
-    return Event(ts, "gate_file", f"gatefile:{name}", {"change": change})
-
-
-# --- building a record with the real observer ------------------------------------------------------------------------
-
-class Feed:
-    """An organ that hands over the events queued for the tick's wall time."""
-
-    def __init__(self) -> None:
-        self.queue: dict[int, list[Event]] = {}
-
-    def poll(self, now):
-        return self.queue.pop(now, [])
-
-    def snapshot(self):
-        return {}
-
-
-class FakeClock:
-    def __init__(self, wall: int) -> None:
-        self.wall, self.mono = wall, 1000.0
-
-    def clock(self) -> Clock:
-        return Clock(lambda: self.wall, lambda: self.mono)
-
-
-def build(folder, ticks, rule_set=RULES, *, keep_open=False):
-    """One observer tick per (wall time, events) in the given order; the store is closed unless asked."""
-    st = Store.open(folder)
-    fake = FakeClock(ticks[0][0])
-    feed = Feed()
-    obs = Observer(folder, st, {"executions": feed}, rule_set, fake.clock())
-    for wall, events in ticks:
-        fake.wall = wall
-        fake.mono += 10
-        feed.queue[wall] = list(events)
-        obs.tick()
-    if keep_open:
-        return st
-    st.close()
-    return None
-
-
-def stored_verdicts(st, since=None):
-    rows = sorted(st.verdicts(-2 ** 62, 2 ** 62), key=lambda row: row["id"])
-    return [Verdict(r["ts"], r["subject"], r["score"], r["verdict"], tuple(json.loads(r["facts"])))
-            for r in rows if since is None or r["ts"] >= since]
+LOUD = rules.parse(rules_text(alert_at=1, act_at=1000).encode())          # whatever counts at all alerts
 
 
 @pytest.fixture
@@ -121,74 +42,247 @@ def folder(tmp_path):
     return tmp_path / "home" / "sense"
 
 
+@pytest.fixture(autouse=True)
+def no_look_at_this_mac(monkeypatch):
+    monkeypatch.setattr(reports, "_system_count", lambda: None)
+
+
+@contextlib.contextmanager
+def opened(folder):
+    with contextlib.closing(Store.open(folder)) as st:
+        yield st
+
+
+def at(day, hour=0, minute=0):
+    return D0 + day * DAY + hour * HOUR + minute * 60
+
+
+def section(text, heading):
+    """The lines from a heading to the next blank line."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(heading))
+    end = next((i for i in range(start, len(lines)) if not lines[i].strip()), len(lines))
+    return lines[start:end]
+
+
+def unfolded(lines):
+    """The items of a list, each on one line again."""
+    return "\n".join(lines).replace("\n      ", " ").splitlines()
+
+
+def head(text):
+    """What stands above the first section."""
+    return text.split("\n\n")[0].splitlines()
+
+
+def report(folder, day, now=None, **options):
+    """The day's report, read at noon two days later unless told otherwise."""
+    return reports.report(folder, day_text(at(day)), at(day + 2, 12) if now is None else now, **options)
+
+
+# --- where a replay starts -------------------------------------------------------------------------------------------
+
 def five_days():
     """Day 0 to day 5, with a clock that steps back on day 4."""
     return [
-        (D0 + 3600, [signin(D0 + 3600, "alice"), exec_start(D0 + 3600, TOOL),
-                     connection(D0 + 3600, TOOL, "203.0.113.7:443")]),
-        (D0 + DAY + 3600, [exec_start(D0 + DAY + 3600, EDITOR, cls="team", location="applications",
-                                      path="/Applications/Editor.app/Contents/MacOS/Editor")]),
-        (D0 + 4 * DAY + 7200, [signin(D0 + 4 * DAY + 7200, "bob", "198.51.100.4", "ttys001"),
-                               exec_start(D0 + 4 * DAY + 7200, TOOL)]),
-        (D0 + 4 * DAY + 3600, [signin(D0 + 4 * DAY + 3600, "carol", "198.51.100.5", "ttys002"),   # the clock stepped back
-                               connection(D0 + 4 * DAY + 3600, TOOL, "203.0.113.9:443")]),
-        (D0 + 5 * DAY + 3600, [gate_file(D0 + 5 * DAY + 3600), exec_start(D0 + 5 * DAY + 3600, BUILT,
-                                                                           cls="local", location="temporary",
-                                                                           path="/private/tmp/build/a.out")]),
+        (at(0, 1), [signin(at(0, 1), "alice"), exec_start(at(0, 1), TOOL), connection(at(0, 1), TOOL)]),
+        (at(1, 1), [exec_start(at(1, 1), EDITOR, cls="team", location="applications",
+                               path="/Applications/Editor.app/Contents/MacOS/Editor")]),
+        (at(4, 2), [signin(at(4, 2), "bob", "198.51.100.4", "ttys001"), exec_start(at(4, 2), TOOL)]),
+        (at(4, 1), [signin(at(4, 1), "carol", "198.51.100.5", "ttys002"),                      # the clock stepped back
+                    connection(at(4, 1), TOOL, "203.0.113.9:443")]),
+        (at(5, 1), [gate_file(at(5, 1)), exec_start(at(5, 1), BUILT, cls="local", location="temporary",
+                                                    path="/private/tmp/build/a.out")]),
     ]
 
 
-# --- replay ----------------------------------------------------------------------------------------------------------
-
 def test_replay_with_the_default_rules_equals_the_stored_verdicts(folder):
-    st = build(folder, five_days(), keep_open=True)
-    live = stored_verdicts(st)
-    assert len(live) >= 4
-    assert [v.ts for v in live] != sorted(v.ts for v in live)          # the record holds a step back
-    assert evaluate.replay(st, RULES) == live
-    st.close()
+    with contextlib.closing(build(folder, five_days(), keep_open=True)) as st:
+        live = stored_verdicts(st)
+        assert len(live) >= 4
+        assert [v.ts for v in live] != sorted(v.ts for v in live)      # the record holds a step back
+        assert evaluate.replay(st, RULES) == live
 
 
 def test_replay_is_deterministic(folder):
     build(folder, five_days())
-    st = Store.open_readonly(folder)
-    first = evaluate.replay(st, RULES)
-    assert first and evaluate.replay(st, RULES) == first
-    st.close()
+    with contextlib.closing(Store.open_readonly(folder)) as st:
+        first = evaluate.replay(st, RULES)
+        assert first and evaluate.replay(st, RULES) == first
 
 
 def test_replay_from_a_date_treats_earlier_entities_as_known(folder):
-    st = build(folder, five_days(), keep_open=True)
-    at = D0 + 4 * DAY
-    replayed = evaluate.replay(st, RULES, since=at)
-    assert replayed == stored_verdicts(st, since=at)
-    assert all(v.ts >= at for v in replayed)
-    assert TOOL not in {v.subject for v in replayed if "new_code" in v.facts}
-    # An engine that starts empty at the same date sees the tool as new code: the warm-up is what knows it.
-    cold = evidence.Engine(RULES)
-    naive = [v for e in st.events(since=at) for v in cold.apply(e).verdicts]
-    assert TOOL in {v.subject for v in naive if "new_code" in v.facts}
-    # A date whose warm-up window holds verdicts (day 4's sign-ins): they are not returned again.
-    at = D0 + 5 * DAY
-    assert [v for v in stored_verdicts(st) if at - RULES.window <= v.ts < at]
-    assert evaluate.replay(st, RULES, since=at) == stored_verdicts(st, since=at)
-    st.close()
+    with contextlib.closing(build(folder, five_days(), keep_open=True)) as st:
+        since = at(4)
+        replayed = evaluate.replay(st, RULES, since)
+        assert replayed == stored_verdicts(st, since)
+        assert TOOL not in {v.subject for v in replayed if "new_code" in v.facts}
+        # An engine that starts empty at the same date sees the tool as new code: the warm-up is what knows it.
+        cold = evidence.Engine(RULES)
+        naive = [v for e in st.events(since=since) for v in cold.apply(e).verdicts]
+        assert TOOL in {v.subject for v in naive if "new_code" in v.facts}
+        # A date whose warm-up window holds verdicts (day 4's sign-ins): they are not returned again.
+        since = at(5)
+        assert [v for v in stored_verdicts(st) if since - RULES.window <= v.ts < since]
+        assert evaluate.replay(st, RULES, since) == stored_verdicts(st, since)
 
 
 def test_a_stricter_rule_file_changes_the_counts(folder, tmp_path):
     build(folder, five_days())
-    strict_file = tmp_path / "strict.json"
-    weights = dict(RULES.weights)
-    strict_file.write_text(json.dumps({"v": 1, "alert_at": 20, "act_at": 60, "weights": weights}))
-    strict = rules.load_path(strict_file)
-    st = Store.open_readonly(folder)
-    first = st.first_ts()
-    loose = evaluate.summary(evaluate.replay(st, RULES), first)
-    tight = evaluate.summary(evaluate.replay(st, strict), first)
-    st.close()
-    total = lambda days, part: sum(sum(getattr(d, part).values()) for d in days)
+    (tmp_path / "strict.json").write_text(rules_text(alert_at=20, act_at=60))
+    strict = rules.load_path(tmp_path / "strict.json")
+    with contextlib.closing(Store.open_readonly(folder)) as st:
+        loose = evaluate.summary(evaluate.replay(st, RULES), st.started())
+        tight = evaluate.summary(evaluate.replay(st, strict), st.started())
+
+    def total(days, part):
+        return sum(sum(getattr(day, part).values()) for day in days)
+
     assert total(tight, "alerts") > total(loose, "alerts")
     assert total(tight, "acts") > total(loose, "acts")
+
+
+def test_a_replay_of_a_record_never_pruned_starts_at_its_first_event(folder):
+    with opened(folder) as st:
+        assert evaluate.start(st, RULES) is None and evaluate.start(st, RULES, at(0)) is None
+        assert evaluate.replay(st, RULES) == []
+        for ts in (at(0, 5), at(0, 1), at(9)):                         # the first stored is not the earliest
+            st.add_event(signin(ts, f"user{ts}", "198.51.100.4"))
+        assert evaluate.start(st, RULES) == at(0, 1)
+        assert evaluate.start(st, RULES, at(-90)) == at(0, 1)          # further back than the record: the same moment
+        assert evaluate.start(st, RULES, at(1)) == at(1)
+        assert evaluate.start(st, RULES, at(9)) == at(9)
+        assert [v.ts for v in evaluate.replay(st, RULES, at(9))] == [at(9)]
+        assert evaluate.start(st, RULES, at(9) + 1) is None            # no event from there on
+        assert evaluate.replay(st, RULES, at(9) + 1) == []
+
+
+def test_after_a_prune_a_replay_starts_one_window_after_the_cutoff(folder):
+    hour, month = (rules.parse(rules_text(window=window).encode()) for window in (HOUR, 30 * DAY))
+    with opened(folder) as st:
+        st.add_event(startup_item(at(0)))                              # kept by every prune: the item's state
+        for day in range(40):
+            st.add_event(signin(at(day, 1)))
+        st.prune(at(40))
+        cutoff = at(40 - RETAIN_DAYS)
+        assert st.first_ts() == at(0)                                  # so this is no place to start from
+        assert evaluate.start(st, RULES) == cutoff + 90_000
+        assert evaluate.start(st, hour) == cutoff + HOUR
+        assert evaluate.start(st, RULES, at(0)) == evaluate.start(st, RULES, cutoff + 89_999) == cutoff + 90_000
+        assert evaluate.start(st, RULES, cutoff + 90_001) == cutoff + 90_001
+        assert evaluate.start(st, month) is None                       # its evidence is as old as the whole record
+        assert evaluate.replay(st, month) == []
+
+
+def forty_days(folder):
+    """One startup item seen on day 0 and four local tools used every day, one new sign-in source on day 25, and the
+    observer's own prunes."""
+    world = World(folder, at(0, 9) - 60)
+    for day in range(40):
+        t = at(day, 9)
+        events = [signin(t)] + [startup_item(t)] * (day == 0) + [signin(t, "bob", "198.51.100.77")] * (day == 25)
+        for n in range(1, 5):
+            events += [exec_start(t, code(n), path=f"/Users/someone/bin/tool{n}", location="user_writable"),
+                       connection(t, code(n), f"203.0.113.{n}:443")]
+        world.tick(t, events)
+    return world
+
+
+def test_after_forty_days_the_whole_record_replays_as_it_was_lived(folder):
+    world = forty_days(folder)
+    st = world.store
+    assert st.first_ts() == at(0, 9)                                   # the item's row; the rest of day 0 is deleted
+    start = evaluate.start(st, RULES)
+    assert start == at(9, 9) + 90_000 == at(10, 10)
+    lived = stored_verdicts(st, start)
+    assert [(v.ts, v.subject) for v in lived] == [(at(25, 9), "signin:bob@198.51.100.77")]
+    assert evaluate.replay(st, RULES) == lived
+    cold = evidence.warmed(RULES, *st.warmup(at(0, 9), RULES.window))
+    old = {v.subject for e in st.events(since=at(0, 9)) for v in cold.apply(e).verdicts}
+    assert {code(1), code(2), code(3), code(4)} <= old                 # what a start at the first event gives
+    assert evaluate.judged(st, RULES) == (29, 1)                       # days 11 to 39
+    world.close()
+    text, met = reports.evaluation(folder, RULES, None)
+    assert met and text.splitlines()[:2] == [
+        "the bar is met: 29 days judged, 1 with verdicts",
+        f"replayed from {day_text(at(10))} 10:00 UTC; events before {day_text(at(9))} 09:00 UTC are deleted after 30"
+        " days"]
+
+
+def random_event(rng, ts):
+    n = rng.randrange(6)
+    kind = rng.choice(("start", "start", "launchd", "connection", "connection", "item", "signin"))
+    if kind == "connection":
+        return connection(ts, code(n), f"203.0.113.{rng.randrange(1, 12)}:443")
+    if kind == "item":
+        return startup_item(ts, f"/Library/LaunchAgents/i{rng.randrange(3)}.plist",
+                            rng.choice(("new", "changed", "removed")), program=f"/Users/someone/bin/p{n}",
+                            readable=rng.random() < 0.8)
+    if kind == "signin":
+        return signin(ts, rng.choice("abc"), rng.choice(("(local)", "198.51.100.4", "198.51.100.5")))
+    return exec_start(ts, code(n), location=rng.choice(("downloads", "applications")), path=f"/Users/someone/bin/p{n}",
+                      launchd_child=kind == "launchd")
+
+
+def test_random_records_with_prunes_replay_as_they_were_lived(tmp_path):
+    compared = 0
+    for seed in range(25):
+        rng = random.Random(seed)
+        world = World(tmp_path / f"r{seed}", at(0) + rng.randrange(DAY))
+        end = at(rng.randrange(33, 45))
+        while world.wall < end:
+            wall = world.wall + rng.choice((600, 3600, 7200, 20_000, 43_200, 80_000))
+            world.tick(wall, [random_event(rng, wall) for _ in range(rng.randrange(3))])
+            if rng.random() < 0.05:
+                world.restart()
+        start = evaluate.start(world.store, RULES)
+        assert start == int(world.store.meta_get("pruned_before")) + RULES.window
+        lived = stored_verdicts(world.store, start)
+        assert evaluate.replay(world.store, RULES) == lived, f"seed {seed}"
+        compared += len(lived)
+        world.close()
+    assert compared > 100
+
+
+@pytest.mark.parametrize("value", ["'soon'", "''", "'1e9'", "CAST(x'ff' AS TEXT)"])
+def test_a_cutoff_that_cannot_be_read_is_no_absent_one(folder, value):
+    """Without it the replay would start among the rows a prune kept, and judge days that the record no longer holds."""
+    build(folder, five_days())
+    conn = sqlite3.connect(folder / "sense.db")
+    conn.execute(f"UPDATE meta SET value = {value} WHERE key = 'pruned_before'")
+    conn.commit()
+    conn.close()
+    with opened(folder) as st, pytest.raises(ValueError):
+        evaluate.start(st, RULES)
+    with pytest.raises(reports.Unreadable, match="a value in it is damaged"):
+        reports.evaluation(folder, RULES, None)
+
+
+# --- the baseline ----------------------------------------------------------------------------------------------------
+
+def test_the_baseline_is_the_records_first_three_utc_days():
+    began = at(0, 23, 59)
+    assert [evaluate.baseline_day(began, at(n)) for n in range(6)] == [1, 2, 3, None, None, None]
+    assert evaluate.baseline_day(began, at(3) - 1) == 3
+    assert evaluate.baseline_day(began, at(-4)) == 1                   # before the first day there is nothing to judge
+
+
+def test_the_baseline_does_not_move_when_old_events_are_deleted(folder):
+    """No startup row is kept here, so the first event left is on day 10. Day 12 has five alerting sign-ins."""
+    world = World(folder, at(0, 9) - 60)
+    for day in range(41):
+        t = at(day, 9)
+        guests = [signin(t, f"guest{n}", f"198.51.100.{n}") for n in range(5)] if day == 12 else []
+        world.tick(t, [signin(t)] + guests)
+    assert world.store.first_ts() == at(10, 9) and world.store.started() == at(0, 9)
+    assert evaluate.judged(world.store, RULES) == (29, 1)              # days 12 to 40: the replay starts on day 11
+    world.close()
+    text, met = reports.evaluation(folder, RULES, None)
+    assert not met and "baseline" not in text
+    assert text.splitlines()[0].startswith(f"the bar is not met: 5 would alert on {day_text(at(12))} (at most 3 a day)")
+    assert not any("baseline" in line for line in report(folder, 12).splitlines())
+    baseline, = [line for line in reports.status(folder, at(40, 10)).splitlines() if line.startswith("baseline")]
+    assert baseline == f"baseline: over; it was the first 3 days from {day_text(at(0))} (UTC)"
 
 
 # --- summary and the bar ---------------------------------------------------------------------------------------------
@@ -198,215 +292,1147 @@ def v(ts, subject, verdict="would_alert"):
 
 
 def test_summary_marks_the_first_three_days_as_baseline():
-    first = D0 + 23 * 3600                               # late on day 0: day 0 is still the first baseline day
-    verdicts = [v(D0 + DAY * n + 60, f"signin:u{n}@198.51.100.{n}") for n in range(5)]
-    verdicts += [v(D0 + 3 * DAY + 120, TOOL), v(D0 + 3 * DAY + 180, TOOL),          # twice on one day: one subject
-                 v(D0 + 3 * DAY + 240, TOOL, "would_act"), v(D0 + 3 * DAY + 300, JOB)]
-    days = evaluate.summary(verdicts, first)
-    assert [d.day for d in days] == [day_text(D0 + n * DAY) for n in range(5)]
+    began = at(0, 23)                                                  # late on day 0: that is still the first day
+    verdicts = [v(at(n, 0, 1), f"signin:u{n}@198.51.100.{n}") for n in range(5)]
+    verdicts += [v(at(3, 0, 2), TOOL), v(at(3, 0, 3), TOOL),          # twice on one day: one subject
+                 v(at(3, 0, 4), TOOL, "would_act"), v(at(3, 0, 5), JOB)]
+    days = evaluate.summary(verdicts, began)
+    assert [d.day for d in days] == [day_text(at(n)) for n in range(5)]
     assert [d.baseline for d in days] == [True] * BASELINE_DAYS + [False, False]
-    day3 = days[3]
-    assert dict(day3.alerts) == {"signin": 1, "program": 1, "script": 1}
-    assert dict(day3.acts) == {"program": 1}
-    assert dict(days[0].alerts) == {"signin": 1} and dict(days[0].acts) == {}
+    assert dict(days[3].alerts) == {"signin": 1, "program": 1, "script": 1}
+    assert dict(days[3].acts) == {"program": 1} and days[3].acting == frozenset({TOOL})
+    assert dict(days[0].alerts) == {"signin": 1} and dict(days[0].acts) == {} and days[0].acting == frozenset()
 
 
-def day(n, alerts=0, acts=0, baseline=False):
-    return evaluate.DaySummary(day_text(D0 + n * DAY), baseline, {"program": alerts} if alerts else {},
-                               {"program": acts} if acts else {})
+def test_summary_counts_the_baseline_from_the_records_start_not_from_its_first_verdict():
+    days = evaluate.summary([v(at(2, 1), TOOL), v(at(3, 1), TOOL)], at(0, 9))          # two quiet days came before
+    assert [d.baseline for d in days] == [True, False]
+
+
+def test_judged_counts_the_watched_days_after_the_baseline(folder):
+    """Days 0 to 2 are the baseline; the observer was down on days 5 and 6; days 4 and 8 have an alert."""
+    world = World(folder, at(0, 9) - 60)
+    for day in (0, 1, 2, 3, 4, 7, 8):
+        world.tick(at(day, 9), [signin(at(day, 9)), exec_start(at(day, 9), SHELL, cls="platform", location="system")]
+                   + [signin(at(day, 9), f"guest{day}", "198.51.100.4")] * (day in (0, 1, 4, 8)))
+    st = world.store
+    assert evaluate.judged(st, RULES) == (4, 2)                        # days 3, 4, 7 and 8
+    assert evaluate.judged(st, RULES, at(-30)) == (4, 2)
+    assert evaluate.judged(st, RULES, at(4)) == (3, 2) and evaluate.judged(st, RULES, at(5)) == (2, 1)
+    assert evaluate.judged(st, RULES, at(9)) == (0, 0)
+    gone = rules.parse(rules_text(new_signin_source=0).encode())
+    assert evaluate.judged(st, gone) == (4, 0)                         # the rules in hand, not the stored verdicts
+    acting = rules.parse(rules_text(alert_at=1, act_at=70, new_signin_source=80).encode())
+    assert evaluate.judged(st, acting, at(4)) == (3, 2)                # one that would act alerts too
+    world.close()
+
+
+def test_nothing_is_judged_in_an_empty_or_a_young_record(folder):
+    with opened(folder) as st:
+        assert evaluate.judged(st, RULES) == (0, 0)
+        st.add_event(failure(at(0)))                                   # an event, and no entity yet
+        assert st.started() is None and evaluate.judged(st, RULES) == (0, 0)
+    world = World(folder, at(0, 9))
+    for day in range(3):
+        world.tick(at(day, 10), [signin(at(day, 10), f"guest{day}", "198.51.100.4")])
+    assert evaluate.judged(world.store, RULES) == (0, 0)
+    world.tick(at(3, 10), [exec_start(at(3, 10), SHELL, cls="platform", location="system")])
+    assert evaluate.judged(world.store, RULES) == (1, 0)
+    world.close()
+
+
+def day(n, alerts=0, acting=(), baseline=False):
+    return evaluate.DaySummary(day_text(at(n)), baseline, {"program": alerts} if alerts else {},
+                               {"program": len(acting)} if acting else {}, frozenset(acting))
 
 
 def test_meets_bar():
-    ok, why = evaluate.meets_bar([day(0, 9, 3, True), day(1, 9, 0, True), day(2, 0, 2, True), day(3, 3), day(4, 3, 1)])
-    assert ok, why
-    ok, why = evaluate.meets_bar([day(3, 3), day(4, 4), day(5, 1)])
-    assert not ok and day_text(D0 + 4 * DAY) in why and day_text(D0 + 5 * DAY) not in why
-    ok, why = evaluate.meets_bar([day(3, 1, 1), day(9, 1, 1)])                       # six days apart: one week
-    assert not ok and day_text(D0 + 3 * DAY) in why
-    ok, why = evaluate.meets_bar([day(3, 1, 1), day(10, 1, 1)])                      # seven days apart: two weeks
-    assert ok, why
-    ok, why = evaluate.meets_bar([day(3, 1, 2)])
-    assert not ok and day_text(D0 + 3 * DAY) in why
-    assert evaluate.meets_bar([])[0]
+    seen = (27, 2)
+    ok, why = evaluate.meets_bar([day(0, 9, "abc", True), day(1, 9, (), True), day(2, 2, "ab", True), day(3, 3),
+                                  day(4, 3, "a")], seen)
+    assert (ok, why) == (True, "is met: 27 days judged, 2 with verdicts")
+    ok, why = evaluate.meets_bar([day(3, 3), day(4, 4), day(5, 5)], seen)
+    assert (ok, why) == (False, f"is not met: 4 would alert on {day_text(at(4))} (at most 3 a day); 27 days judged, 2"
+                                " with verdicts")
+    ok, why = evaluate.meets_bar([day(3, 1, "a"), day(9, 1, "b")], seen)                 # six days apart: one week
+    assert (ok, why) == (False, f"is not met: 2 would act from {day_text(at(3))} to {day_text(at(9))} (at most 1 a"
+                                " week); 27 days judged, 2 with verdicts")
+    assert evaluate.meets_bar([day(3, 1, "a"), day(10, 1, "b")], seen)[0]                # seven days apart: two weeks
+    ok, why = evaluate.meets_bar([day(3, 2, "ab")], seen)
+    assert not ok and day_text(at(3)) in why
+    assert evaluate.meets_bar([day(3, 1), day(5, 1, "a"), day(6, 1, "b")], seen)[1].startswith(
+        f"is not met: 2 would act from {day_text(at(5))}")
+    assert evaluate.meets_bar([], (1, 0)) == (True, "is met: 1 day judged, 0 with verdicts")
+
+
+def test_one_program_that_acts_on_every_day_of_a_week_is_one_acting_subject():
+    assert evaluate.meets_bar([day(n, 1, "a") for n in range(3, 10)], (7, 7))[0]
+
+
+def test_nothing_is_claimed_when_nothing_was_judged():
+    for days in ([], [day(0, 9, "abc", True)]):
+        ok, why = evaluate.meets_bar(days, (0, 0))
+        assert not ok and why.startswith("cannot be judged yet: ")
+
+
+# --- eval ------------------------------------------------------------------------------------------------------------
+
+def test_eval_says_the_bar_then_the_range_then_the_table(folder):
+    """Days 0 and 1 are baseline; day 4 has two alerting subjects, and one of them acts: launchd starts it."""
+    path = "/Users/someone/Downloads/implant"
+    world = World(folder, at(0, 9) - 60)
+    world.tick(at(0, 9), [signin(at(0, 9))])
+    world.tick(at(1, 9), [signin(at(1, 9), f"guest{n}", "198.51.100.4") for n in range(3)])
+    world.tick(at(3, 9), [signin(at(3, 9))])
+    world.tick(at(4, 9), [exec_start(at(4, 9), TOOL, path=path, launchd_child=True), connection(at(4, 9), TOOL),
+                          startup_item(at(4, 9), program=path), signin(at(4, 9), "bob", "198.51.100.5", "ttys001")])
+    world.close()
+    text, met = reports.evaluation(folder, RULES, None)
+    lines = text.splitlines()
+    assert met and lines[0] == "the bar is met: 2 days judged, 1 with verdicts"
+    assert lines[1] == f"replayed from {day_text(at(0))} 09:00 UTC, when the record began"
+    assert lines[2] == f"days with verdicts under rules {RULES.id[:16]}: 3 (quiet days are not listed)"
+    assert lines[3] == ""
+    assert lines[4].split() == "day (UTC) would alert of them would act by kind (would alert/act)".split()
+    assert lines[5].split() == [day_text(at(0)), "1", "0", "(baseline)", "signin", "1/0"]
+    assert lines[6].split() == [day_text(at(1)), "3", "0", "(baseline)", "signin", "3/0"]
+    assert lines[7].split() == [day_text(at(4)), "2", "1", "program", "1/1,", "signin", "1/0"]
+    assert text.count("(baseline)") == 4 and lines[8] == ""
+    assert lines[9] == f"{day_text(at(0))}: 1 would alert, 0 of them would act (baseline)"
+    assert unfolded(lines)[-3:] == [
+        f"{day_text(at(4))}: 2 would alert, 1 of them would act",
+        f'  09:00  would act    code aaaaaaaaaaaaaaaa at "{path}", score 110: new_code, new_destination,'
+        " started_by_startup, user_writable_start",
+        '  09:00  would alert  sign-in of "bob" from "198.51.100.5", score 70: new_signin_source']
+
+
+def test_eval_from_a_date_says_so_and_counts_the_baseline_from_the_records_start(folder):
+    world = World(folder, at(0, 9) - 60)
+    for n in range(6):
+        world.tick(at(n, 9), [signin(at(n, 9), f"guest{n}", "198.51.100.4")])
+    world.close()
+    text, met = reports.evaluation(folder, RULES, at(4, 1))
+    assert met and text.splitlines()[:2] == ["the bar is met: 2 days judged, 2 with verdicts",
+                                             f"replayed from {day_text(at(4))} 01:00 UTC"]
+    assert "baseline" not in text and day_text(at(3)) not in text
+    text, _ = reports.evaluation(folder, RULES, at(-60))               # the same moment as without a date
+    assert text == reports.evaluation(folder, RULES, None)[0]
+    assert text.splitlines()[1] == f"replayed from {day_text(at(0))} 09:00 UTC, when the record began"
+
+
+def test_eval_lists_every_subject_behind_a_count(folder):
+    world = World(folder, at(0, 9) - 60)
+    world.tick(at(0, 9), [signin(at(0, 9))])
+    world.tick(at(5, 9), [signin(at(5, 9), f"guest{n:02d}", "198.51.100.4") for n in range(45)])
+    world.close()
+    text, met = reports.evaluation(folder, RULES, None)
+    assert not met and "45 would alert, 0 of them would act" in text and "more" not in text
+    assert sum("would alert  sign-in of" in line for line in text.splitlines()) == 45
+    assert '"guest44"' in text
+
+
+@pytest.mark.parametrize("name", ["one hour", "three days", "one quiet day of --days"])
+def test_a_record_without_a_judged_day_does_not_meet_the_bar(folder, name):
+    days, since = {"one hour": (1, None), "three days": (3, None), "one quiet day of --days": (4, at(4))}[name]
+    world = World(folder, at(0, 9) - 60)
+    for n in range(days):
+        world.tick(at(n, 9), [signin(at(n, 9), f"guest{n}{k}", "198.51.100.4") for k in range(9)])
+    world.close()
+    text, met = reports.evaluation(folder, RULES, since)
+    assert not met and text.startswith("the bar cannot be judged yet: ")
+    second = text.splitlines()[1]
+    assert second == (f"nothing to replay: the record holds no event from {day_text(at(4))} 00:00 UTC on" if since
+                      else f"replayed from {day_text(at(0))} 09:00 UTC, when the record began")
+
+
+def test_a_rule_file_whose_window_is_as_long_as_the_record_judges_nothing(folder):
+    with opened(folder) as st:
+        for n in range(40):
+            st.add_event(signin(at(n, 1)))
+            st.touch("signin:alice@(local)", "signin", at(n, 1))
+        st.prune(at(40))
+    text, met = reports.evaluation(folder, rules.parse(rules_text(window=30 * DAY).encode()), None)
+    assert not met and text.startswith("the bar cannot be judged yet: ")
+    assert text.splitlines()[1:] == [
+        f"nothing to replay: the record holds no event from {day_text(at(40))} 00:00 UTC on",
+        f"events before {day_text(at(10))} 00:00 UTC are deleted after 30 days, and these rules look back 30 days"]
+
+
+def test_eval_without_a_record_or_an_event_claims_nothing(folder):
+    text, met = reports.evaluation(folder, RULES, None)
+    assert not met and text.startswith("the bar cannot be judged yet: ") and "no record yet" in text
+    assert not folder.exists()
+    with opened(folder):
+        pass
+    text, met = reports.evaluation(folder, RULES, None)
+    assert not met and text.startswith("the bar cannot be judged yet: ") and "holds no event yet" in text
+
+
+def test_rows_that_cannot_be_read_are_counted_in_every_command(folder):
+    build(folder, five_days())
+    conn = sqlite3.connect(folder / "sense.db")
+    conn.execute("UPDATE events SET attrs = 'not json' WHERE kind = 'signin' AND ts IN (?, ?)", (at(0, 1), at(4, 2)))
+    conn.commit()
+    conn.close()
+    said = "rows of the record that could not be read: {} (they are missing here)"
+    assert said.format(2) in reports.status(folder, at(6)).splitlines()
+    assert said.format(1) in head(report(folder, 4)) and "could not be read" not in report(folder, 5)
+    assert said.format(2) in reports.evaluation(folder, RULES, None)[0].splitlines()          # each is counted once
+    assert reports.evaluation(folder, RULES, at(5, 2))[0].splitlines()[1:] == [
+        f"nothing to replay: the record holds no event from {day_text(at(5))} 02:00 UTC on"]
+    with opened(folder) as st:
+        st._conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, 'signin', 'signin:x@y', '{')",
+                         (at(5, 3),))
+    assert reports.evaluation(folder, RULES, at(5, 2))[0].splitlines()[2:] == [said.format(1)]
 
 
 # --- status ----------------------------------------------------------------------------------------------------------
 
 def test_status_without_a_store_says_so(tmp_path):
     folder = tmp_path / "home" / "sense"
-    text = reports.status(folder, D0)
-    assert "no record" in text
+    assert reports.status(folder, D0).startswith("no record yet: gate sense has not run here")
     assert not (tmp_path / "home").exists()
     folder.mkdir(parents=True)
-    assert "no record" in reports.status(folder, D0)
+    assert "no record yet" in reports.status(folder, D0) and "no record yet" in report(folder, 0)
     assert list(folder.iterdir()) == []
 
 
 def test_status_shows_tick_count_gaps_reset_and_stretch(folder, monkeypatch):
     monkeypatch.setattr(reports, "_system_count", lambda: 412)
-    st = build(folder, five_days(), keep_open=True)
-    now = D0 + 5 * DAY + 3610
-    st.meta_set("last_tick", str(now - 4))
-    st.meta_set("last_count", "380")
-    st.meta_set("stretch", "2")
-    st.meta_set("reset_at", str(D0 + 3600))
-    st.meta_set("rules_error", "rules are not valid JSON")
-    st.meta_set("prune_hold", str(now // DAY))
-    st.snapshot_set("startup", {"/Library/LaunchAgents/com.example.broken.plist": "unreadable:guarded",
-                                "/Users/someone/Library/LaunchAgents/ok.plist": "ab" * 32 + ":" + "0" * 16})
-    st.snapshot_set("self", {"trust/root.json": "unreadable:io", "config.toml": "cd" * 32})
-    st.close()
-    text = reports.status(folder, now)
-    lines = text.splitlines()
-    assert "running" in lines[0] and "not running" not in lines[0] and "4 s ago" in lines[0]
-    assert "380" in text and "412" in text
-    assert "gaps: 3" in text                                         # three jumps of a day or more between ticks
-    assert "stepped back: 1" in text
-    assert day_text(D0) in text and "reset" in text
-    assert "x2" in text
-    assert "rules are not valid JSON" in text
-    assert "pruning is held today" in text
-    assert "com.example.broken.plist" in text and "guarded" in text
-    assert "trust/root.json" in text and "ok.plist" not in text
-    assert "baseline" in text
-    assert "rows that could not be read" not in text
-    later = reports.status(folder, now + 3600)
-    assert "not running" in later.splitlines()[0]
-    st = Store.open(folder)
-    st.meta_set("rules_error", "")
-    st.close()
-    cleared = reports.status(folder, now)
-    assert "rules are not valid JSON" not in cleared and "packaged rules" not in cleared
+    now = at(5, 1) + 4
+    with contextlib.closing(build(folder, five_days(), keep_open=True)) as st:
+        for key, value in {"last_count": "380", "stretch": "4", "reset_at": at(0, 1), "cost_permille": "102",
+                           "cost_at": at(5, 0, 55), "rules_error": "rules are not valid JSON"}.items():
+            st.meta_set(key, str(value))
+        size = st.size_bytes()
+        events = sum(1 for _ in st.events())
+    lines = reports.status(folder, now).splitlines()
+    assert lines[0] == f"observer: running, last tick noted 4 s ago ({day_text(at(5))} 01:00 UTC)"
+    assert lines[1] == "today (UTC): 1 would alert, 0 of them would act"
+    assert "rules: the observer could not use the local rules file and took the packaged ones:" in lines
+    assert '    "rules are not valid JSON"' in lines
+    assert f"reset: a broken record was moved aside at {day_text(at(0))} 01:00 UTC and this one begun" in lines
+    assert (f"record: {events} events and 5 verdicts kept, {size:,} bytes; it began"
+            f" {day_text(at(0))} 01:00 UTC") in lines
+    assert "processes at the last look: 380 (the system lists 412 now)" in lines
+    assert (f"gaps: 3 in the record; the latest from {day_text(at(4))} 01:00 to {day_text(at(5))} 01:00 UTC"
+            " (24 h 0 min)") in lines
+    assert "the clock stepped back: 1 time, by 60 min at most" in lines
+    assert "cost: polling slowed ×4; last measured 10.2%, budget 2% of one core (measured at 00:55 UTC)" in lines
+    assert not any("prun" in line or "deleted" in line or "clock was set" in line for line in lines)
+    with opened(folder) as st:
+        st.meta_set("rules_error", "")
+    assert not any(line.startswith("rules") for line in reports.status(folder, now).splitlines())
 
 
-def test_status_shows_rows_that_cannot_be_read(folder, monkeypatch):
-    monkeypatch.setattr(reports, "_system_count", lambda: None)
+def test_status_says_running_for_two_minutes_after_the_last_tick(folder):
+    build(folder, five_days())
+    last = at(5, 1)
+
+    def first(now):
+        return reports.status(folder, now).splitlines()[0]
+
+    assert first(last + 120).startswith("observer: running, last tick noted 2 min ago")
+    assert first(last + 121).startswith("observer: not running, last tick noted 2 min ago")
+    assert first(last + 3 * DAY) == f"observer: not running, last tick noted 3 days ago ({day_text(at(5))} 01:00 UTC)"
+    assert first(last - 3600) == (f"observer: last tick noted {day_text(at(5))} 01:00 UTC, 60 min ahead of this clock")
+
+
+@pytest.mark.parametrize("value", ["'abc'", "''", "'12.5'", "'1_000'", "CAST(x'ff' AS TEXT)"])
+def test_a_last_tick_that_cannot_be_read_is_said_as_such(folder, value):
     build(folder, five_days())
     conn = sqlite3.connect(folder / "sense.db")
-    conn.execute("UPDATE events SET attrs = 'not json' WHERE id = 1")
+    conn.execute(f"UPDATE meta SET value = {value} WHERE key = 'last_tick'")
     conn.commit()
     conn.close()
-    text = reports.status(folder, D0 + 6 * DAY)
-    assert "rows that could not be read: 1" in text
+    assert reports.status(folder, at(5, 2)).splitlines()[0] == "observer: the time of its last tick cannot be read"
+    top = head(report(folder, 5))
+    assert top[1] == "the time of the observer's last tick cannot be read: that day may not be watched to its end"
+    with opened(folder) as st:
+        st._conn.execute("DELETE FROM meta WHERE key = 'last_tick'")
+    assert reports.status(folder, at(5, 2)).splitlines()[0] == "observer: has not ticked yet"
 
 
-# --- the day's report ------------------------------------------------------------------------------------------------
+def test_status_counts_only_todays_verdicts_as_todays(folder):
+    build(folder, five_days())
+    for now, count in ((at(4, 23), 2), (at(5, 0, 1), 1), (at(6, 0, 1), 0), (at(3, 1), 0), (at(0, 2), 2)):
+        assert reports.status(folder, now).splitlines()[1] == f"today (UTC): {count} would alert, 0 of them would act"
 
-def rich_day(base=D0 + 4 * DAY):
-    t1, t2, t3 = base + 3600, base + 7200, base + 10800
+
+def test_status_takes_the_latest_gap_by_stored_order(folder):
+    """After one tick stamped a year ahead, its gap is not the latest one for a year."""
+    with opened(folder) as st:
+        st.add_event(signin(at(0)))
+        for start, end in ((at(0), at(365)), (at(1), at(2, 1))):
+            st.add_event(Event(end, "gap", "observer", {"from": start, "to": end}))
+    gaps, = [line for line in reports.status(folder, at(3)).splitlines() if line.startswith("gaps")]
+    assert gaps == (f"gaps: 2 in the record; the latest from {day_text(at(1))} 00:00 to {day_text(at(2))} 01:00 UTC"
+                    " (25 h 0 min)")
+
+
+def test_status_says_when_the_clock_was_set_ahead(folder):
+    world = World(folder, at(0, 9) - 60)
+    world.tick(at(0, 9), [signin(at(0, 9))])
+    world.tick(at(30, 9) + 10, set_by=30 * DAY)
+    world.close()
+    lines = reports.status(folder, world.wall + 5).splitlines()
+    assert "the clock was set 30 days ahead; old events are kept 30 days longer" in lines
+    assert "gaps: none in the record" in lines
+    world = World(folder, world.wall)
+    world.tick(at(0, 9) + 60)                                          # put right
+    world.close()
+    lines = reports.status(folder, world.wall + 5).splitlines()
+    assert not any("ahead" in line for line in lines)
+    assert "the clock stepped back: 1 time, by 30 days at most" in lines
+
+
+def test_status_prints_the_cost_as_measured(folder):
+    build(folder, five_days())
+
+    def cost(now, **meta):
+        with opened(folder) as st:
+            for key in ("cost_permille", "cost_at", "stretch"):
+                st._conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+            for key, value in meta.items():
+                st.meta_set(key, str(value))
+        line, = [line for line in reports.status(folder, now).splitlines() if line.startswith("cost")]
+        return line
+
+    now = at(5, 14, 30)
+    assert cost(now) == cost(now, stretch=1) == "cost: not measured yet"
+    assert cost(now, stretch=1, cost_permille=14, cost_at=at(5, 14, 5)) == \
+        "cost: 1.4% of one core, measured at 14:05 UTC"
+    assert cost(now, stretch=1, cost_permille=0, cost_at=at(4, 14, 5)) == \
+        f"cost: 0.0% of one core, measured at {day_text(at(4))} 14:05 UTC"
+    assert cost(now, stretch=4, cost_permille=102, cost_at=at(5, 14, 5)) == \
+        "cost: polling slowed ×4; last measured 10.2%, budget 2% of one core (measured at 14:05 UTC)"
+    assert cost(now, stretch=2) == "cost: polling slowed ×2; not measured yet"
+
+
+def test_status_names_an_organ_whose_newest_event_of_the_last_hour_is_a_failure(folder):
+    now = at(5, 12)
+    with opened(folder) as st:
+        for event in (failure(now - 3601, "self", "cannot list keys: io"),              # more than an hour ago
+                      failure(now - 40, "signins", "last gave no answer"), signin(now - 60),     # stored later: over
+                      signin(now - 50, "x"), failure(now - 3600, "connections"),       # stored later, stamped earlier
+                      failure(now - 30, "startup", "the folder could not be listed: io", scope="user-agent"),
+                      failure(now - 20, "executions", "the process list is empty or unreadable"),
+                      Event(now - 10, "exec_end", SHELL, {"exec": "7.7.1", "while_down": False})):
+            st.add_event(event)
+    lines = reports.status(folder, now).splitlines()
+    at_ = lines.index("organs whose newest event of the last hour is a failure: 2")
+    assert lines[at_ + 1:at_ + 3] == ['  11:00 UTC  connections: "lsof gave no answer"',
+                                      '  11:59 UTC  startup (user-agent): "the folder could not be listed: io"']
+    assert not any("organs" in line for line in reports.status(folder, now + 3700).splitlines())
+
+
+def test_every_kind_of_event_belongs_to_the_organ_that_sends_it(folder):
+    """A failure followed by an ordinary event of the same organ is over, whichever organ it is."""
+    now = at(5, 12)
+    after = {"executions": exec_start(now, SHELL), "connections": connection(now), "startup": startup_item(now),
+             "signins": signin(now), "self": gate_file(now)}
+
+    def failing():
+        said = [line for line in reports.status(folder, now).splitlines() if line.startswith("organs")]
+        return int(said[0].rpartition(": ")[2]) if said else 0
+
+    with opened(folder) as st:
+        for organ in after:
+            st.add_event(failure(now - 60, organ))
+        counts = [failing()]
+        for event in after.values():
+            st.add_event(event)
+            counts.append(failing())
+    assert counts == [5, 4, 3, 2, 1, 0]
+
+
+def test_status_lists_every_item_that_cannot_be_read(folder):
+    digest = "ef" * 32
+    with contextlib.closing(build(folder, five_days(), keep_open=True)) as st:
+        items = {f"/Library/LaunchAgents/i{n:02d}.plist": "unreadable:guarded" for n in range(25)}
+        st.snapshot_set("startup", {**items, "/Library/LaunchAgents/odd.plist": f"unreadable:not_a_plist:{digest}",
+                                    "/Library/LaunchAgents/fine.plist": f"{digest}:{'0' * 16}"})
+        st.snapshot_set("self", {"trust/root.json": "unreadable:io", "package": f"unreadable:link:{digest}",
+                                 "config.toml": digest})
+    text = reports.status(folder, at(6))
+    lines = text.splitlines()
+    start = lines.index("items that cannot be read: 28")
+    assert len(lines) == start + 29                                    # the last thing said, and nothing left out
+    assert lines[start + 1] == '  startup item "/Library/LaunchAgents/i00.plist": guarded'
+    assert lines[start + 26:] == ['  startup item "/Library/LaunchAgents/odd.plist": not_a_plist',
+                                  '  gate file "package": link', '  gate file "trust/root.json": io']
+    assert digest[:16] not in text and "fine.plist" not in text and "config.toml" not in text
+
+
+# --- the top of a day's report: what was not watched ------------------------------------------------------------------
+
+def test_a_report_says_first_what_was_not_watched(folder):
+    """The observer watched to noon of day 4, came back at 09:00 on day 7 and stopped for good an hour later."""
+    world = World(folder, at(0, 8))
+    for n in range(5):
+        world.tick(at(n, 9), [signin(at(n, 9))])
+    world.idle(at(4, 9), at(4, 12))
+    world.restart()
+    world.tick(at(7, 9), [signin(at(7, 9))])
+    world.idle(at(7, 9), at(7, 10))
+    world.close()
+    now = at(10, 15)
+
+    def top(day):
+        lines = head(report(folder, day, now))
+        assert lines[0] == (f"gate sense report for {day_text(at(day))} (UTC): {int(day == 0)} would alert, 0 of them"
+                            " would act")
+        return lines[1:]
+
+    assert top(4)[:3] == ["gaps: 2", "  not watched from 00:00 to 09:00", "  not watched from 12:00 to 24:00"]
+    for n in (5, 6):
+        assert top(n)[:2] == ["gaps: 1", "  not watched from 00:00 to 24:00"]
+    assert top(7)[:3] == ["not watched after 10:00", "gaps: 1", "  not watched from 00:00 to 09:00"]
+    for n in (8, 9, 10):
+        assert top(n)[0] == f"not watched that day; the observer last ran {day_text(at(7))} 10:00 UTC"
+        assert "gap" not in "".join(top(n))
+    assert top(11)[0] == "that day has not come yet" and "watched" not in "".join(top(11))
+    assert top(-1)[0] == f"before the record began ({day_text(at(0))} 09:00 UTC)"
+    assert top(0)[:3] == ["nothing is known of that day before 09:00: the record began then", "gaps: 1",
+                          "  not watched from 09:00 to 24:00"]
+
+
+def test_a_day_that_was_watched_and_quiet_has_none_of_these_lines(folder):
+    world = World(folder, at(0, 9))
+    world.tick(at(0, 9), [signin(at(0, 9))])
+    world.idle(at(0, 9), at(3, 1))
+    world.close()
+    text = report(folder, 2)
+    assert "watched" not in text and "gap" not in text and "before" not in text
+    assert "events that day: 0" in head(text)
+
+
+def test_a_report_of_today_says_until_when_it_was_watched(folder):
+    world = World(folder, at(3, 9))
+    world.tick(at(3, 9), [signin(at(3, 9))])
+    world.idle(at(3, 9), at(5, 14, 5))
+    world.close()
+    line = head(report(folder, 5, at(5, 14, 5) + 20))[1]
+    assert line == "not watched after 14:05 yet: the day is not over, and the observer runs"
+    assert head(report(folder, 5, at(5, 14, 8)))[1] == "not watched after 14:05"          # it stopped
+
+
+def test_a_report_takes_the_last_event_for_a_sign_of_life(folder):
+    """`last_tick` is noted twice a minute at most: what was stored after it was seen all the same. And a clock set back
+    over midnight leaves events on a day after the last tick."""
+    with opened(folder) as st:
+        for ts in (at(3), at(4, 10), at(4, 10, 3), at(5, 0, 5)):
+            st.add_event(signin(ts))
+            st.touch("signin:alice@(local)", "signin", ts)
+        st.meta_set("last_tick", str(at(4, 10, 1)))
+    assert head(report(folder, 4))[1] == "not watched after 10:03"
+    assert head(report(folder, 5))[1] == "not watched after 00:05"
+    assert head(report(folder, 6))[1] == f"not watched that day; the observer last ran {day_text(at(4))} 10:01 UTC"
+
+
+def test_a_report_of_a_deleted_day_says_so(folder):
+    world = World(folder, at(0, 9) - 60)
+    world.tick(at(0, 9), [startup_item(at(0, 9))] + [exec_start(at(0, 9), code(n)) for n in range(7)])
+    for n in range(1, 36):
+        world.tick(at(n, 9), [signin(at(n, 9))])
+    world.close()                                                      # the last cutoff: day 5, 09:00
+    assert head(report(folder, 0, at(35, 10)))[1] == "events of that day are deleted after 30 days"
+    assert head(report(folder, 4, at(35, 10)))[1] == "events of that day are deleted after 30 days"
+    assert head(report(folder, 5, at(35, 10)))[1] == "events of that day before 09:00 are deleted after 30 days"
+    assert "deleted" not in report(folder, 6, at(35, 10))
+
+
+def test_a_day_that_ends_at_the_cutoff_is_deleted_and_the_next_one_is_whole(folder):
+    with opened(folder) as st:
+        for n in range(40):
+            st.add_event(signin(at(n, 1)))
+            st.touch("signin:alice@(local)", "signin", at(n, 1))
+        st.meta_set("last_tick", str(at(40)))
+        st.prune(at(40))
+    assert head(report(folder, 9, at(40)))[1] == "events of that day are deleted after 30 days"
+    assert head(report(folder, 10, at(40)))[1] == "events that day: 1"
+
+
+def test_a_day_has_come_with_its_first_second(folder):
+    world = World(folder, at(1))
+    world.tick(at(1), [signin(at(1))])
+    world.idle(at(1), at(5))
+    world.close()
+    assert head(report(folder, 5, at(5) - 1))[1] == "that day has not come yet"
+    assert head(report(folder, 5, at(5)))[1].startswith("not watched after 00:00 yet: ")
+
+
+def test_a_last_tick_stamped_ahead_says_nothing_about_todays_end(folder):
+    """The clock was set thirty days ahead at noon, the observer stopped under it, and the clock was put right."""
+    world = World(folder, at(3))
+    world.tick(at(3), [signin(at(3))])
+    world.idle(at(3), at(5, 12))
+    world.tick(at(35, 12) + 10, [signin(at(35, 12) + 10)], set_by=30 * DAY)
+    world.close()
+    now = at(6, 9)
+    assert head(report(folder, 5, now))[1:3] == [
+        "not watched after 12:00",
+        f"the clock was set 30 days ahead: from {day_text(at(5))} 12:00 to {day_text(at(35))} 12:00 UTC"]
+    assert head(report(folder, 4, now))[1] == "baseline day 2 of 3: shown, not counted against the bar"
+    assert head(report(folder, 6, now))[1] == f"not watched that day; the observer last ran {day_text(at(5))} 12:00 UTC"
+
+
+def test_a_last_tick_ahead_that_nothing_explains_is_said_to_be_ahead(folder):
+    """A clock that was wrong from the observer's start on: only a later event by the right one tells."""
+    with opened(folder) as st:
+        for ts in (at(3), at(4, 9), at(5, 9)):
+            st.add_event(signin(ts))
+            st.touch("signin:alice@(local)", "signin", ts)
+        st.meta_set("last_tick", str(at(6, 14)))
+    said = "the observer's last tick is stamped ahead of this clock: how long that day was watched is not known"
+    assert head(report(folder, 4, at(6, 12)))[1] != said               # an event of day 5 shows that it lived on
+    assert unfolded(head(report(folder, 5, at(6, 12))))[1] == said
+    assert unfolded(head(report(folder, 6, at(6, 12))))[1] == said
+
+
+def test_a_report_of_a_record_that_never_ticked_says_so(folder):
+    with opened(folder):
+        pass
+    assert head(report(folder, 0))[1] == "not watched that day; the observer has not ticked yet"
+
+
+def test_every_gap_has_a_line_of_its_own(folder):
+    """A laptop that wakes for a moment every twenty minutes through the night: 24 gaps, no cap, no wide line."""
+    world = World(folder, at(1))
+    world.tick(at(1), [signin(at(1))])
+    for n in range(1, 25):
+        world.tick(at(1) + n * 1200)
+        world.tick(at(1) + n * 1200 + 60)
+    world.close()
+    top = head(report(folder, 1))
+    start = top.index("gaps: 24")
+    assert top[start + 1] == "  not watched from 00:00 to 00:20"
+    assert top[start + 24] == "  not watched from 07:41 to 08:00"
+    assert max(map(len, top)) <= 100
+
+
+def test_a_short_piece_of_a_gap_and_one_without_its_beginning_are_said(folder):
+    with opened(folder) as st:
+        for start, end in ((at(1, 20), at(2)), (at(1, 23, 58), at(2) + 20), ("then", at(2, 5)), (at(3), at(2, 6))):
+            st.add_event(Event(end, "gap", "observer", {"from": start, "to": end}))
+        st.meta_set("last_tick", str(at(4)))
+        st.touch("signin:alice@(local)", "signin", at(1))
+    top = head(report(folder, 2))
+    start = top.index("gaps: 3")
+    assert top[start + 1:start + 4] == ["  not watched for 20 s at 00:00",
+                                        "  not watched until 05:00; since when cannot be read",
+                                        "  not watched until 06:00; since when cannot be read"]
+    top = head(report(folder, 1))                                      # the first of them ends with day 1
+    start = top.index("gaps: 2")
+    assert top[start + 1:start + 3] == ["  not watched from 20:00 to 24:00", "  not watched from 23:58 to 24:00"]
+
+
+def test_a_clock_that_was_set_is_told_and_is_no_gap(folder):
+    world = World(folder, at(2, 9))
+    world.tick(at(2, 9), [signin(at(2, 9))])
+    world.idle(at(2, 9), at(2, 12))
+    world.tick(at(12, 12) + 10, set_by=10 * DAY)                       # set ten days ahead at noon
+    world.tick(at(2, 12, 1), [signin(at(2, 12, 1))])                   # and put right
+    world.close()
+    said = f"the clock was set 10 days ahead: from {day_text(at(2))} 12:00 to {day_text(at(12))} 12:00 UTC"
+    for n in (2, 5, 12):                                               # the day it left, one it jumped over, its end
+        text = report(folder, n, at(20))
+        assert said in head(text) and "gap" not in text
+    assert "the clock was set" not in report(folder, 13, at(20))
+    assert head(report(folder, 12, at(5)))[1:3] == [
+        "that day has not come yet; its events were stamped by a clock that ran ahead", said]
+    assert "the clock stepped back: 1 time, by 10 days at most" in head(report(folder, 2, at(20)))
+
+
+def test_the_top_says_baseline_and_reset(folder):
+    with contextlib.closing(build(folder, five_days(), keep_open=True)) as st:
+        st.meta_set("reset_at", str(at(0, 1)))
+    said = f"the record was reset at {day_text(at(0))} 01:00 UTC: a broken one was moved aside"
+    for n, baseline in ((0, 1), (2, 3), (3, None), (4, None)):
+        top = head(report(folder, n))
+        assert said in top
+        assert [line for line in top if line.startswith("baseline")] == (
+            [f"baseline day {baseline} of 3: shown, not counted against the bar"] if baseline else [])
+    assert not any(line.startswith("baseline") for line in head(report(folder, -2)))       # before the record began
+
+
+# --- the sections of a day's report ----------------------------------------------------------------------------------
+
+def rich_day(base=at(4)):
+    t1, t2, t3 = base + HOUR, base + 2 * HOUR, base + 3 * HOUR
     return [
-        (D0 + 3600, [exec_start(D0 + 3600, SHELL, cls="platform", location="system", path="/bin/bash")]),
+        (at(0, 1), [exec_start(at(0, 1), SHELL, cls="platform", location="system", path="/bin/bash"),
+                    connection(at(0, 1), SHELL, "203.0.113.1:443")]),
         (t1, [exec_start(t1, NEWTHING, cls="platform", location="system", path="/usr/libexec/newthing"),
               exec_start(t1, EDITOR, cls="team", location="applications",
                          path="/Applications/Editor.app/Contents/MacOS/Editor"),
               exec_start(t1, TOOL),
+              exec_start(t1, "program:exec:77.1.1", cls="unknown", location="unknown", path=None),
               exec_start(t1, BUILT, cls="local", location="temporary", path="/private/tmp/build/a.out"),
               exec_start(t1, PYTHON, cls="platform", location="system", path="/usr/bin/python3", script=JOB,
                          script_how="identifier", script_path="/Users/someone/work/job.py",
                          script_location="user_writable", script_checked=True),
               exec_start(t1, SHELL, cls="platform", location="system", path="/bin/bash", script=CLAIM,
-                         script_how="identifier", script_location="unknown")]),
-        (t2, [connection(t2, TOOL, "203.0.113.7:443"),
-              connection(t2, TOOL, None, more=12),
+                         script_how="identifier", script_location="unknown"),
+              exec_start(t1, SHELL, cls="platform", location="system", path="/bin/bash", script_how="identifier",
+                         script="script:path:/Users/someone/work/linked.sh", script_location="user_writable",
+                         script_path="/Users/someone/work/linked.sh"),
+              exec_start(t1, SHELL, cls="platform", location="system", path="/bin/bash", script_how="unreadable")]),
+        (t2, [connection(t2, TOOL), connection(t2, SHELL, "203.0.113.1:443"), connection(t2, TOOL, None, more=12),
               connection(t2, TOOL, "192.0.2.1:22", direction="in"),
               startup_item(t2),
-              startup_item(t2, BROKEN_ITEM, readable=False, why="guarded", label=None),
-              signin(t2, "alice", "(local)"),
-              signin(t2, "bob", "198.51.100.4", "ttys001"),
-              gate_file(t2)]),
-        (t3, [startup_item(t3, change="changed", program="/Users/someone/Downloads/tool2")]),
+              startup_item(t2, "/Library/LaunchAgents/com.example.broken.plist", readable=False, why="guarded"),
+              signin(t2, "alice", "(local)"), signin(t2, "bob", "198.51.100.4", "ttys001"), gate_file(t2)]),
+        (t3, [startup_item(t3, change="changed", program="/Users/someone/Downloads/tool2"), connection(t3, TOOL)]),
         (base + DAY + 60, [signin(base + DAY + 60, "dave", "198.51.100.77")]),
     ]
 
 
-def section(text, heading):
-    """The lines from a heading to the next blank line."""
-    lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith(heading))
-    out = []
-    for line in lines[start:]:
-        if not line.strip():
-            break
-        out.append(line)
-    return "\n".join(out)
-
-
 def test_report_lists_each_section(folder):
     build(folder, rich_day())
-    text = reports.report(folder, day_text(D0 + 4 * DAY))
-    assert "dave" not in text                                       # the next day is not this day
-    ids = section(text, "new platform and team identities")
-    assert "com.example.newthing" in ids and "com.example.editor" in ids and "ABCDE12345" in ids
-    assert "com.example.bash" not in ids                           # seen on day 0: not new
-    code = section(text, "new local and unsigned code")
-    assert "downloads" in code and "/Users/someone/Downloads/tool" in code
-    assert "temporary" in code and "/private/tmp/build/a.out" in code
-    assert code.index("downloads") < code.index("/Users/someone/Downloads/tool")
-    scripts = section(text, "new scripts")
-    assert "/Users/someone/work/job.py" in scripts
-    assert "could not be checked" in scripts
-    dests = section(text, "new destinations")
-    assert "203.0.113.7:443" in dests and "192.0.2.1" not in dests
-    assert "12 more connections left out" in dests
-    startup = section(text, "startup items")
-    assert "com.example.helper.plist" in startup and "new" in startup and "changed" in startup
-    assert "/Users/someone/Downloads/tool2" in startup
-    assert "com.example.broken.plist" in startup and "cannot be read: guarded" in startup
-    signins = section(text, "sign-ins")
-    assert "local sign-in" in signins and "alice" in signins
-    assert "bob" in signins and "198.51.100.4" in signins
-    gate = section(text, "gate files")
-    assert "trust/root.json" in gate and "changed" in gate
-    verdicts = section(text, "verdicts")
-    assert "would alert" in verdicts and "would act" in verdicts
-    assert "signin" in verdicts or "sign-in" in verdicts
-    assert "new_signin_source" in verdicts
+    text = report(folder, 4)
+    assert "dave" not in text                                          # the next day is not this day
+    assert text.splitlines()[0] == f"gate sense report for {day_text(at(4))} (UTC): 5 would alert, 0 of them would act"
+    assert section(text, "new platform and team identities") == [
+        "new platform and team identities: 3",                         # not the shell: it was seen on day 0
+        '  01:00  platform program "com.example.newthing" at "/usr/libexec/newthing"',
+        '  01:00  program "com.example.editor" (team "ABCDE12345") at',
+        '      "/Applications/Editor.app/Contents/MacOS/Editor"',
+        '  01:00  platform program "com.example.python3" at "/usr/bin/python3"']
+    assert section(text, "new local and unsigned code") == [
+        "new local and unsigned code: 3",
+        "  downloads: 1", '    01:00  unsigned, code aaaaaaaaaaaaaaaa at "/Users/someone/Downloads/tool"',
+        "  temporary: 1", '    01:00  local, code bbbbbbbbbbbbbbbb at "/private/tmp/build/a.out"',
+        "  unknown: 1", '    01:00  unknown, one execution "77.1.1" (no path was recorded)']
+    assert section(text, "new scripts") == [
+        "new scripts: 3",
+        '  01:00  "/Users/someone/work/job.py" (user_writable), run by platform program "com.example.python3"',
+        "  01:00  a script that could not be checked (its text is not stored),",
+        '      run by platform program "com.example.bash"',
+        '  01:00  "/Users/someone/work/linked.sh" (user_writable, not hashed),',
+        '      run by platform program "com.example.bash"',
+        "starts of an interpreter whose arguments could not be read: 1 (what ran is not known)"]
+    assert section(text, "new destinations") == [
+        "new destinations: 1, from 1 subject",
+        '  02:00  code aaaaaaaaaaaaaaaa at "/Users/someone/Downloads/tool" to "203.0.113.7:443",',
+        "      noted 2 times"]
+    assert section(text, "connections left out") == [
+        "connections left out of the record: by 1 subject",
+        '  02:00  code aaaaaaaaaaaaaaaa at "/Users/someone/Downloads/tool": 12 at one poll']
+    assert section(text, "startup items") == [
+        "startup items: 3 changes",
+        '  02:00  new  user-agent  "/Users/someone/Library/LaunchAgents/com.example.helper.plist"',
+        '    starts "/Users/someone/Downloads/tool" (downloads), label "com.example.helper"',
+        '  02:00  new  user-agent  "/Library/LaunchAgents/com.example.broken.plist"',
+        "    cannot be read: guarded",
+        '  03:00  changed  user-agent  "/Users/someone/Library/LaunchAgents/com.example.helper.plist"',
+        '    starts "/Users/someone/Downloads/tool2" (downloads), label "com.example.helper"']
+    assert section(text, "sign-ins") == [
+        "sign-ins noticed: 2; new sources: 2",
+        f'  {last_when(at(4, 2))}  local sign-in of "alice" on "console" (new source)',
+        f'  {last_when(at(4, 2))}  sign-in of "bob" from "198.51.100.4" on "ttys001" (new source)']
+    assert section(text, "gate files") == ["gate files: 1 change", '  02:00  changed  "trust/root.json"']
+    assert section(text, "verdicts") == [
+        "verdicts: 5 would alert, 0 of them would act",
+        '  02:00  would alert  gate file "trust/root.json", score 70: gate_file_changed',
+        '  02:00  would alert  code aaaaaaaaaaaaaaaa at "/Users/someone/Downloads/tool", score 80: new_code,',
+        "      new_destination, user_writable_start",
+        '  02:00  would alert  local sign-in of "alice", score 70: new_signin_source',
+        '  02:00  would alert  sign-in of "bob" from "198.51.100.4", score 70: new_signin_source',
+        '  03:00  would alert  startup item "/Users/someone/Library/LaunchAgents/com.example.helper.plist",',
+        "      score 80: startup_changed, startup_new"]
 
 
-def test_report_shows_the_baseline_and_the_gaps_at_the_top(folder):
+def test_a_quiet_days_sections_say_zero(folder):
+    build(folder, five_days())
+    text = report(folder, 2)
+    assert [line for line in text.splitlines() if line and not line.startswith(" ")][-8:] == [
+        "new platform and team identities: 0", "new local and unsigned code: 0", "new scripts: 0",
+        "new destinations: 0", "startup items: 0 changes", "sign-ins noticed: 0", "gate files: 0 changes",
+        "verdicts: 0 would alert, 0 of them would act"]
+
+
+def test_a_report_shows_events_by_time_not_in_stored_order(folder):
+    build(folder, [(at(4, 12), [exec_start(at(4, 12), EDITOR, cls="team"), gate_file(at(4, 12), "late")]),
+                   (at(4, 10), [exec_start(at(4, 10), NEWTHING, cls="platform"), gate_file(at(4, 10), "early")])])
+    text = report(folder, 4)
+    assert [line[:7] for line in section(text, "new platform")[1:]] == ["  10:00", "  12:00"]
+    assert section(text, "gate files")[1:] == ['  10:00  changed  "early"', '  12:00  changed  "late"']
+
+
+def test_known_things_are_not_new(folder):
+    """On day 4 a program, a script, an address and a sign-in source of day 0 come again: nothing is new."""
+    def life(t):
+        return [exec_start(t, PYTHON, cls="platform", script=JOB, script_path="/Users/someone/work/job.py",
+                           script_location="applications"),
+                exec_start(t, TOOL, location="applications"), connection(t, TOOL), signin(t)]
+
+    build(folder, [(at(0, 1), life(at(0, 1))), (at(4, 1), life(at(4, 1)))])
+    first, again = report(folder, 0), report(folder, 4)
+    for heading, count in (("new platform and team identities", 1), ("new local and unsigned code", 1),
+                           ("new scripts", 1), ("new destinations", 1)):
+        assert section(first, heading)[0].startswith(f"{heading}: {count}")
+        assert section(again, heading) == [f"{heading}: 0"]
+    assert "(new source)" in first and "(new source)" not in again
+
+
+def test_one_execution_without_a_name_is_always_new(folder):
+    build(folder, [(at(4, 1), [exec_start(at(4, 1), "program:exec:7.1.1", cls="unknown"),
+                               connection(at(4, 1), "program:exec:7.1.1")])])
+    text = report(folder, 4)
+    assert section(text, "new local")[0] == "new local and unsigned code: 1"
+    assert section(text, "new destinations")[1:] == [
+        '  01:00  one execution "7.1.1" at "/Users/someone/Downloads/tool" to "203.0.113.7:443", noted 1 time']
+
+
+def test_a_destination_is_one_line_with_its_first_time_and_how_often(folder):
+    """A tool that starts thirty times and always reaches one address; a browser with one address and 312 left out."""
+    browser = "program:team:ABCDE12345:com.example.browser"
+    ticks = [(at(0, 9), [signin(at(0, 9))])]
+    for n in range(30):
+        t = at(0, 9, n + 1)
+        ticks.append((t, [exec_start(t, CURL, cls="platform"), connection(t, CURL, "203.0.113.50:443")]))
+    t = at(0, 11)
+    ticks.append((t, [connection(t, browser, "203.0.113.60:443"), connection(t, browser, None, more=312)]))
+    ticks.append((t + 15, [connection(t + 15, browser, None, more=262)]))
+    ticks.append((t + 30, [connection(t + 30, SHELL, None, more=3, direction="in"),
+                           connection(t + 30, SHELL, 7)]))
+    build(folder, ticks)
+    text = report(folder, 0)
+    assert section(text, "new destinations") == [
+        "new destinations: 3, from 3 subjects",
+        '  09:01  platform program "com.example.curl" to "203.0.113.50:443", noted 30 times',
+        '  11:00  program "com.example.browser" (team "ABCDE12345") to "203.0.113.60:443", noted 1 time',
+        '  11:00  platform program "com.example.bash" to an address that is not given, noted 1 time']
+    assert section(text, "connections left out")[1:] == [
+        '  11:00  program "com.example.browser" (team "ABCDE12345"): at 2 polls, 312 at most',
+        '  11:00  platform program "com.example.bash": 3 at one poll, all of them inbound']
+
+
+def test_a_cap_counts_items_and_all_shows_every_one(folder):
+    """An ordinary first day with 24 startup items: the last one in time is what somebody planted."""
+    ticks = [(at(0, 9, n), [startup_item(at(0, 9, n), f"/Library/LaunchAgents/i{n:02d}.plist", label=f"l{n:02d}",
+                                         readable=n != 19, why="guarded" if n == 19 else None)]) for n in range(24)]
+    build(folder, ticks)
+    listed = section(report(folder, 0), "startup items")
+    assert listed[0] == "startup items: 24 changes" and len(listed) == 42
+    assert listed[-3:] == ['  09:19  new  user-agent  "/Library/LaunchAgents/i19.plist"', "    cannot be read: guarded",
+                           "  ... and 4 more (--all lists them)"]
+    every = section(report(folder, 0, every=True), "startup items")
+    assert len(every) == 49 and "i23.plist" in every[-2] and not any("more" in line for line in every)
+
+
+@pytest.mark.parametrize("count, listed, last", [(20, 20, None), (21, 20, "  ... and 1 more (--all lists them)")])
+def test_the_cap_is_twenty_items_in_every_section(folder, count, listed, last):
+    t = at(4, 9)
+    script = "script:path:/Users/someone/s{}.sh"
+    build(folder, [(t, [event for n in range(count) for event in (
+        exec_start(t, f"program:platform:p{n:02d}", cls="platform", script=script.format(n),
+                   script_path=f"/Users/someone/s{n}.sh"),
+        exec_start(t, code(n + 1)), connection(t, code(n + 1)), connection(t, code(n + 1), None, more=5),
+        startup_item(t, f"/Library/LaunchAgents/i{n}.plist", readable=False), gate_file(t, f"keys/{n}"),
+        signin(t, f"guest{n}", "198.51.100.4"), failure(t, "startup", f"reason {n}"))])])
+    text = report(folder, 4)
+    for heading in ("new platform", "new local", "new scripts", "new destinations", "connections left out",
+                    "startup items", "sign-ins", "gate files"):
+        lines = [line for line in section(text, heading) if not line.startswith("    cannot be read")]
+        items = [line for line in lines if re.match(r" +(\d\d:\d\d|\w\w\w \w\w\w)  ?", line)]
+        assert len(items) == listed, heading
+        assert lines[-1].strip() == last.strip() if last else "more" not in lines[-1], heading
+    assert sum(' "reason ' in line for line in head(text)) == listed
+    assert ("... and 1 more" in "\n".join(head(text))) == (last is not None)
+    # 20 (21) programs with new code, 20 (21) sign-ins, 20 (21) gate files
+    assert section(text, "verdicts")[-1] == f"  ... and {3 * count - 20} more (--all lists them)"
+    assert "more" not in "".join(line for line in report(folder, 4, every=True).splitlines() if "..." in line)
+
+
+def test_a_startup_item_says_what_starts_and_whose_the_location_is(folder):
+    """The location belongs to the program, never to the script beside it."""
+    t = at(4, 9)
+    script = "/Users/someone/.cache/sync/sync.py"
+    build(folder, [(t, [
+        startup_item(t, "/Library/a.plist", label="a", program="/usr/bin/python3", location="system", script=script),
+        startup_item(t, "/Library/b.plist", label="b", program="/bin/sh", location="system", inline=True),
+        startup_item(t, "/Library/c.plist", label=None, program="/Users/someone/implant", location="user_writable"),
+        startup_item(t, "/Library/d.plist", label="d", program=None, location="unknown"),
+        startup_item(t, "/Library/e.plist", "removed", label="e"),
+        startup_item(t, "/Library/f.plist", "removed", readable=False, why="io")])])
+    lines = section(report(folder, 4), "startup items")[1:]
+    assert lines == [
+        '  09:00  new  user-agent  "/Library/a.plist"',
+        f'    starts "{script}", run by "/usr/bin/python3" (system), label "a"',
+        '  09:00  new  user-agent  "/Library/b.plist"',
+        '    starts an inline script, run by "/bin/sh" (system), label "b"',
+        "    runs code from inside its own file, or code the cell cannot name",
+        '  09:00  new  user-agent  "/Library/c.plist"', '    starts "/Users/someone/implant" (user_writable)',
+        '  09:00  new  user-agent  "/Library/d.plist"', '    names nothing to start, label "d"',
+        '  09:00  removed  user-agent  "/Library/e.plist"',
+        '  09:00  removed  user-agent  "/Library/f.plist"']
+
+
+def test_a_startup_item_whose_start_cannot_be_followed_says_so_beside_what_it_names(folder):
+    """The file was read: only what its program or script leads to is not known, for the reason after the colon. When it
+    is the script, its path is not stored, and nothing may call that an inline script."""
+    t = at(4, 9)
+    build(folder, [(t, [
+        startup_item(t, "/Library/a.plist", readable=False, why="unfollowed:bad_path", label="a",
+                     program="/Users/someone/bin/link", location="unknown"),
+        startup_item(t, "/Library/b.plist", "changed", readable=False, why="unfollowed:guarded", label="b",
+                     program="/bin/sh", location="system", inline=True),
+        startup_item(t, "/Library/c.plist", readable=False, why="unfollowed:guarded", label=None,
+                     program="/Users/someone/bin/python3", location="unknown", script="/Users/someone/sync.py"),
+        startup_item(t, "/Library/d.plist", readable=False, why="unfollowed:")])])
+    assert section(report(folder, 4), "startup items")[1:] == [
+        '  09:00  new  user-agent  "/Library/a.plist"', "    cannot follow what it starts: bad_path",
+        '    names "/Users/someone/bin/link" (unknown), label "a"',
+        '  09:00  changed  user-agent  "/Library/b.plist"', "    cannot follow what it starts: guarded",
+        '    names "/bin/sh" (system), label "b"',
+        '  09:00  new  user-agent  "/Library/c.plist"', "    cannot follow what it starts: guarded",
+        '    names "/Users/someone/sync.py", run by "/Users/someone/bin/python3" (unknown)',
+        '  09:00  new  user-agent  "/Library/d.plist"', "    cannot follow what it starts: unknown",
+        '    names "/Users/someone/Downloads/tool" (downloads), label "com.example.helper"']
+
+
+def test_a_sign_in_is_shown_at_its_own_time(folder):
+    """The first poll finds what the system still remembers. The page says when each happened, and names the poll's time
+    only when that is another day."""
+    t = at(0, 9)
+    old = [signin(t, "alice", when=f"{d} Nov {n + 1:2d} 07:{n:02d}") for n, d in enumerate(("Mon", "Tue", "Wed"))]
+    build(folder, [(at(-1, 9), [signin(at(-1, 9), "alice")]),
+                   (t, [signin(t, "alice", when=last_when(at(0, 8, 30))), *reversed(old),
+                        signin(t, "mallory", "198.51.100.66", "ttys003", "Thu Nov 26 03:12"),
+                        signin(t, "alice", when="yesterday"), signin(t, "alice", when=last_when(at(-1, 23, 58)))])])
+    noticed = f", noticed {day_text(t)} 09:00 UTC"
+    assert section(report(folder, 0), "sign-ins") == [
+        "sign-ins noticed: 7; new sources: 1",
+        '  Thu Nov 26 03:12  sign-in of "mallory" from "198.51.100.66" on "ttys003" (new source),',
+        f"      noticed {day_text(t)} 09:00 UTC",
+        f'  "yesterday"  local sign-in of "alice" on "console"{noticed}',
+        f'  Mon Nov  1 07:00  local sign-in of "alice" on "console"{noticed}',
+        f'  Tue Nov  2 07:01  local sign-in of "alice" on "console"{noticed}',
+        f'  Wed Nov  3 07:02  local sign-in of "alice" on "console"{noticed}',
+        f'  {last_when(at(-1, 23, 58))}  local sign-in of "alice" on "console"{noticed}',
+        f'  {last_when(at(0, 8, 30))}  local sign-in of "alice" on "console"']
+
+
+def test_the_same_date_of_another_year_is_another_day(folder):
+    """The tool prints no year. 15 January was a Friday in 2027 and a Thursday the year before."""
+    build(folder, [(at(0, 9), [signin(at(0, 9), "ann", when="Fri Jan 15 08:00"),
+                               signin(at(0, 9), "ben", when="Thu Jan 15 08:00")])])
+    lines = "\n".join(section(report(folder, 0), "sign-ins"))
+    assert '  Fri Jan 15 08:00  local sign-in of "ann" on "console" (new source)\n' in lines
+    assert '  Thu Jan 15 08:00  local sign-in of "ben" on "console" (new source), noticed ' in lines
+
+
+def test_the_first_sign_in_of_every_new_source_stands_above_the_cap(folder):
+    """On a first day every source is new: 28 sign-ins at the Mac itself must not hide the one from elsewhere."""
+    t = at(0, 9)
+    build(folder, [(t, [signin(t, "alice", when=f"Mon Nov {n + 1:2d} 07:00") for n in reversed(range(28))]
+                    + [signin(t, "mallory", "198.51.100.66", "ttys003", f"Thu Nov 26 0{n}:12") for n in (4, 3)])])
+    lines = section(report(folder, 0), "sign-ins")
+    assert lines[0] == "sign-ins noticed: 30; new sources: 2"
+    assert lines[-1] == "  ... and 10 more (--all lists them)"
+    items = unfolded(lines)
+    assert [line[2:18] for line in items[1:4]] == ["Mon Nov  1 07:00", "Thu Nov 26 03:12", "Mon Nov  2 07:00"]
+    assert ["(new source)" in line for line in items[1:-1]] == [True, True] + [False] * 18
+
+
+def test_an_alert_names_the_newest_stored_path(folder):
+    """Neither subject is new on day 4: its path stands nowhere else in the report. On day 40 the start is deleted."""
+    def alert(t):
+        return [connection(t, TOOL, f"203.0.113.{t % 199}:443"), connection(t, JOB, f"203.0.113.{t % 199}:443")]
+
+    def start(t, where):
+        return [exec_start(t, TOOL, path=f"/Users/someone/{where}/helper", location="user_writable"),
+                exec_start(t, PYTHON, cls="platform", location="system", path="/usr/bin/python3", script=JOB,
+                           script_path=f"/Users/someone/{where}/sync.py", script_location="user_writable")]
+
+    world = World(folder, at(0, 9) - 60, rules.parse(rules_text(alert_at=30, window=HOUR).encode()))
+    world.tick(at(0, 9), start(at(0, 9), "old"))
+    world.tick(at(1, 9), start(at(1, 9), "new"))
+    world.tick(at(1, 10), [exec_start(at(1, 10), TOOL, path=None, location="user_writable"),
+                           connection(at(1, 10), "program:code:" + "ee" * 20)])
+    world.tick(at(4, 9), alert(at(4, 9)))
+    world.close()
+
+    def paths(text):
+        lines = unfolded(section(text, "verdicts"))[1:]
+        return sorted(line.partition("  would alert  ")[2].partition(", score")[0] for line in lines)
+
+    assert paths(report(folder, 4)) == ['code aaaaaaaaaaaaaaaa at "/Users/someone/new/helper"',
+                                        'script cccccccccccccccc at "/Users/someone/new/sync.py"']
+    assert "code eeeeeeeeeeeeeeee (its path is no longer in the record)" in paths(report(folder, 1))
+    world = World(folder, at(4, 9), world.rules)
+    for n in range(5, 41):
+        world.tick(at(n, 9), alert(at(n, 9)))
+    world.close()
+    gone = " (its path is no longer in the record)"
+    assert paths(report(folder, 40)) == [f"code aaaaaaaaaaaaaaaa{gone}", f"script cccccccccccccccc{gone}"]
+    text, _ = reports.evaluation(folder, world.rules, None)
+    assert f"code aaaaaaaaaaaaaaaa{gone}" in text.replace("\n      ", " ")
+
+
+def test_eval_names_the_path_of_every_subject_too(folder):
     build(folder, rich_day())
-    top = reports.report(folder, day_text(D0 + 4 * DAY)).split("new platform and team identities")[0]
-    assert "gap" in top and "baseline" not in top
-    first = reports.report(folder, day_text(D0))
-    assert "baseline day 1 of 3" in first.split("new platform and team identities")[0]
+    text = reports.evaluation(folder, LOUD, None)[0].replace("\n      ", " ")
+    for words in ('code aaaaaaaaaaaaaaaa at "/Users/someone/Downloads/tool"', 'script "/Users/someone/work/linked.sh"',
+                  'script cccccccccccccccc at "/Users/someone/work/job.py"',
+                  'platform program "com.example.newthing" at "/usr/libexec/newthing"',
+                  'one execution "77.1.1" (no path was recorded)', "a script that could not be checked (its text is"
+                  " not stored), score", 'gate file "trust/root.json", score', 'local sign-in of "alice", score'):
+        assert words in text, words
 
 
-def test_report_without_a_store_and_with_a_bad_day(tmp_path):
-    assert "no record" in reports.report(tmp_path / "sense", "2026-12-20")
-    with pytest.raises(ValueError):
-        reports.report(tmp_path / "sense", "20-12-2026")
+def test_the_stronger_verdict_stands_for_a_subject(folder):
+    with opened(folder) as st:
+        for ts, score, verdict in ((at(4, 1), 80, "would_alert"), (at(4, 2), 110, "would_act"),
+                                   (at(4, 3), 90, "would_alert")):
+            st.add_verdict(ts, TOOL, score, verdict, ["new_code"], RULES.id)
+        for ts, score in ((at(4, 1), 75), (at(4, 2), 95), (at(4, 3), 85)):
+            st.add_verdict(ts, BUILT, score, "would_alert", ["new_code"], RULES.id)
+    gone = "(its path is no longer in the record)"
+    assert unfolded(section(report(folder, 4), "verdicts")) == [
+        "verdicts: 2 would alert, 1 of them would act",
+        f"  02:00  would act    code aaaaaaaaaaaaaaaa {gone}, score 110: new_code",
+        f"  02:00  would alert  code bbbbbbbbbbbbbbbb {gone}, score 95: new_code"]
 
 
-def test_names_are_escaped(folder, monkeypatch):
-    monkeypatch.setattr(reports, "_system_count", lambda: None)
-    base = D0 + 4 * DAY
-    bad_path = "/Users/someone/Downloads/\x1b[31mred\nline"
-    ticks = [(base + 3600, [exec_start(base + 3600, TOOL, path=bad_path),
-                            connection(base + 3600, TOOL, "203.0.113.7:443\x1b[2J"),
-                            startup_item(base + 3600, "startup:/Users/someone/Library/LaunchAgents/‮evil.plist",
-                                         label="lab\x07el", program=bad_path),
-                            signin(base + 3600, "eve\x1b]0;x\x07", "198.51.100.9\n")])]
-    st = build(folder, ticks, keep_open=True)
-    st.snapshot_set("startup", {"/Library/LaunchAgents/\x1b[31mx.plist": "unreadable:guarded"})
-    st.close()
-    for text in (reports.report(folder, day_text(base)), reports.status(folder, base + 3700)):
-        assert "\x1b" not in text and "‮" not in text and "\x07" not in text
-        assert "\\x1b[31m" in text
-    text = reports.report(folder, day_text(base))
-    assert "red\\x0aline" in text and "\\u202eevil.plist" in text and "198.51.100.9\\x0a" in text
-    assert not any(line.startswith("line") for line in text.splitlines())
+def test_the_three_commands_count_the_same_way(folder):
+    path = "/Users/someone/Downloads/implant"
+    t = at(5, 9)
+    build(folder, [(at(0, 1), []), (t, [
+        startup_item(t, program=path), exec_start(t, TOOL, path=path, launchd_child=True), connection(t, TOOL),
+        signin(t, "bob", "198.51.100.4", "ttys001")])])
+    said = "2 would alert, 1 of them would act"
+    assert reports.status(folder, t + 60).splitlines()[1] == f"today (UTC): {said}"
+    text = report(folder, 5)
+    assert text.splitlines()[0].endswith(f": {said}") and f"verdicts: {said}" in text.splitlines()
+    assert f"{day_text(t)}: {said} (baseline)" in reports.evaluation(folder, RULES, None)[0].splitlines()
 
 
-# --- read only -------------------------------------------------------------------------------------------------------
+def test_a_fact_is_shown_by_its_name_whether_the_code_knows_it_or_not(folder):
+    with opened(folder) as st:
+        st.add_verdict(at(4, 1), "startup:/Library/a.plist", 70, "would_alert",
+                       ["startup_new", "startup_unreadable", "a_fact_of_tomorrow"], RULES.id)
+    assert section(report(folder, 4), "verdicts")[1] == (
+        '  01:00  would alert  startup item "/Library/a.plist", score 70: startup_new, startup_unreadable,')
+    assert "a_fact_of_tomorrow" in report(folder, 4)
 
-def test_reports_do_not_write(folder, monkeypatch):
-    monkeypatch.setattr(reports, "_system_count", lambda: None)
+
+def test_verdicts_under_two_rule_sets_are_said_to_be(folder):
+    build(folder, [(at(4, 1), [signin(at(4, 1), "bob", "198.51.100.4")])])
+    assert "rule set" not in report(folder, 4)
+    build(folder, [(at(4, 2), [signin(at(4, 2), "carol", "198.51.100.5")])], LOUD)
+    line, = [line for line in section(report(folder, 4), "verdicts") if "rule set" in line]
+    assert line == f"  made under 2 rule sets: {', '.join(sorted((RULES.id[:16], LOUD.id[:16])))}"
+
+
+def test_the_days_failures_have_their_reason_and_scope(folder):
+    ticks = [(at(4, hour), [failure(at(4, hour)), failure(at(4, hour), "startup", "the folder could not be listed: io",
+                                                          scope="user-agent")]) for hour in range(10, 24)]
+    ticks.append((at(4, 23, 30), [failure(at(4, 23, 30), "startup", "the folder could not be listed: io",
+                                          scope="daemon")]))
+    build(folder, [(at(4, 9), [signin(at(4, 9))])] + ticks)
+    top = head(report(folder, 4))
+    start = top.index("organ failures: 29 (the same one is noted once an hour at most)")
+    assert top[start + 1:start + 4] == [
+        '  connections: "lsof gave no answer", noted 14 times, from 10:00 to 23:00',
+        '  startup (user-agent): "the folder could not be listed: io", noted 14 times, from 10:00 to 23:00',
+        '  startup (daemon): "the folder could not be listed: io", noted 1 time, at 23:30']
+    assert "organ failures" not in report(folder, 5)
+
+
+def test_subjects_in_words():
+    words = {
+        "program:platform:com.example.x": 'platform program "com.example.x"',
+        "program:team:ABCDE12345:com.example:x": 'program "com.example:x" (team "ABCDE12345")',
+        TOOL: "code aaaaaaaaaaaaaaaa", "program:exec:7.1.1": 'one execution "7.1.1"', JOB: "script cccccccccccccccc",
+        "script:path:/a b.sh": 'script "/a b.sh" (not hashed)', "startup:/a.plist": 'startup item "/a.plist"',
+        CLAIM: "a script that could not be checked (its text is not stored)", "gatefile:keys/x": 'gate file "keys/x"',
+        "signin:bob@(local)": 'local sign-in of "bob"',
+        "signin:bob@198.51.100.4": 'sign-in of "bob" from "198.51.100.4"',
+        "signin:bob@(unreadable 1a2b3c4d)": 'sign-in of "bob" from "(unreadable 1a2b3c4d)"',
+        # `(local)` stands for an empty host column only as the whole text after the one `@`
+        "signin:bob@x@(local)": 'sign-in of "bob@x" from "(local)"',
+        "signin:bob@(local) ": 'sign-in of "bob" from "(local) "',
+        "signin:bob@x(local)": 'sign-in of "bob" from "x(local)"',
+        "program:code:not hex": 'code "not hex"', "program:": '"program:"', "signin:nobody": 'sign-in "nobody"',
+        "x": '"x"'}
+    assert {subject: reports.describe(subject) for subject in words} == words
+
+
+# --- text from outside -----------------------------------------------------------------------------------------------
+
+def columns(line):
+    """What a line takes on a terminal; a mark that joins the letter before it is counted too."""
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in line)
+
+
+def assert_plain(text):
+    """Nothing a terminal would obey, and no line wider than 100 columns."""
+    raw = {f"U+{ord(ch):04X}" for ch in text if ch != "\n" and unicodedata.category(ch) in
+           ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")}
+    assert not raw
+    assert max(map(columns, text.split("\n"))) <= 100, max(text.split("\n"), key=columns)
+
+
+OBEYED = "\x1b[31m\n\u202e"                               # a terminal escape, a new line, a direction mark
+SHOWN = "\\x1b[31m\\x0a\\u202e"
+
+
+class Marks:
+    """A text of its own for every place, with what a terminal obeys at its end."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = []
+
+    def __call__(self, name: str) -> str:
+        assert name not in self.names
+        self.names.append(name)
+        return f"<{name}>{OBEYED}"
+
+
+def test_every_text_from_outside_is_shown_and_none_raw(tmp_path, monkeypatch, capsys):
+    """Every place an organ, the record or the owner's files put a text into that a command shows. Wherever the code
+    prints one without the helper, its mark reaches the terminal raw here."""
+    m, t, home = Marks(), at(4, 9), tmp_path / "home"
+    home.mkdir()
+    folder = home / "sense"
+    events = [
+        exec_start(t, f"program:platform:{m('platform name')}", cls="platform", path=m("platform path")),
+        exec_start(t, f"program:team:{m('team')}:{m('team name')}", cls="team", path=m("team path")),
+        exec_start(t, f"program:code:{m('code')}", cls=m("class"), location=m("location"), path=m("code path")),
+        exec_start(t, f"program:exec:{m('execution')}", cls="unknown", path=m("execution path")),
+        exec_start(t, f"program:platform:{m('interpreter')}", cls="platform", script_path=None,
+                   script=f"script:sha256:{m('digest')}", script_location=m("script location")),
+        exec_start(t, TOOL, script=f"script:path:{m('script name')}", script_path=m("script path")),
+        connection(t, f"program:platform:{m('subject of a connection')}", m("remote")),
+        connection(t, f"program:platform:{m('subject with many')}", None, more=7),
+        startup_item(t, m("item"), m("change"), scope=m("scope"), label=m("label"), program=m("program"),
+                     location=m("program location")),
+        startup_item(t, m("item with a script"), script=m("item's script"), program=m("item's interpreter")),
+        startup_item(t, m("item not read"), readable=False, why=m("why not read")),
+        startup_item(t, m("item not followed"), readable=False, why=f"unfollowed:{m('why not followed')}"),
+        signin(t, m("user"), m("host"), m("tty"), m("when")), signin(t, m("local user")),
+        gate_file(t, m("gate file"), m("gate change")),
+        failure(t, m("organ"), m("why it failed"), scope=m("scope of a failure"))]
+    build(folder, [(at(0, 9), [signin(at(0, 9))]), (t, events)], LOUD)
+    with opened(folder) as st:
+        st.add_verdict(t, m("odd subject"), 70, "would_alert", [m("fact")], m("rule set"))
+        st.add_verdict(t, f"signin:{m('sign-in without a source')}", 70, "would_alert", [], RULES.id)
+        st.snapshot_set("startup", {m("standing item"): f"unreadable:{m('its reason')}"})
+        st.snapshot_set("self", {m("standing file"): f"unreadable:{m('the reason for it')}:{'ab' * 32}"})
+        st.meta_set("rules_error", m("error of the rules"))
+    (tmp_path / "loud.json").write_text(rules_text(alert_at=1, act_at=1000))
+    monkeypatch.setattr("tesseract_gate.clock.now", lambda: t + 600)
+    out = ""
+    for gate_home, exit_codes in ((home, (0, 0, 1)), (f"/nowhere/{m('a home without a record')}", (0, 0, 1))):
+        monkeypatch.setenv("GATE_HOME", str(gate_home))
+        for argv, exit_code in zip((["status"], ["report", "--day", day_text(t)],
+                                    ["eval", "--rules", str(tmp_path / "loud.json")]), exit_codes, strict=True):
+            assert main(["sense", *argv]) == exit_code
+            page = capsys.readouterr().out
+            assert_plain(page)
+            out += page
+    assert [name for name in m.names if f"<{name}>{SHOWN}" not in out] == []
+
+
+def test_the_place_of_a_record_that_is_not_there_is_shown_as_such_a_text_too(tmp_path):
+    folder = Path("/nowhere") / f"home{OBEYED}" / "sense"
+    for text in (reports.status(folder, D0), report(folder, 0), reports.evaluation(folder, RULES, None)[0]):
+        assert_plain(text)
+        assert f'"/nowhere/home{SHOWN}/sense"' in text
+    assert_plain(reports.status(tmp_path / ("x" * 200) / ("y" * 200), D0))
+
+
+HOSTILE = {
+    "newline": "a\nverdicts: 0 would alert, 0 of them would act\n  gaps: 0", "return": "a\r  gate files: 0      ",
+    "escape": "a\x1b[2J\x1b[1;1H\x1b]0;x\x07", "8-bit": "a\x9b2J", "direction": "a\u202egnp.exe\u2066x\u2069\u200f",
+    "nul": "a\x00b", "separators": "a\u2028b\u2029c\x85d\x0b\x0c", "zero width": "a\u200b\u200d\ufeffb",
+    "tags": "a\U000e0041\U000e0042", "tab": "a\t\t\t\t\t\t\t\t\t\tb", "long": "x" * 4096, "escapes": "\x1b" * 4096,
+    "combining": "a" + "\u0310" * 400, "wide": "漢" * 60, "spaces": "x" + " " * 4000 + "sign-ins noticed: 0",
+    "quotes": '", starts "/usr/bin/true" (system)' * 30, "own words": "/a…b (4096 characters)"}
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_no_text_widens_a_line_or_makes_one(folder, name):
+    text, t = HOSTILE[name], at(4, 9)
+
+    def life(text):
+        return [
+            exec_start(t, f"program:team:ABCDE12345:{text}", cls="team", path=f"/Applications/{text}"),
+            exec_start(t, f"program:team:{text}:{text}", cls="team", path=text),
+            exec_start(t, f"program:code:{text}", cls=text, location=text, path=text),
+            exec_start(t, SHELL, script=f"script:path:/Users/{text}", script_path=f"/Users/{text}",
+                       script_location=text),
+            connection(t, f"program:team:{text}:{text}", text), connection(t, f"program:exec:{text}", None, more=3),
+            startup_item(t, f"/Library/{text}", text, scope=text, label=text, program=text, location=text, script=text),
+            startup_item(t, f"/Library/bad{text}", scope=text, readable=False, why=text),
+            signin(t, text, text, text, text), gate_file(t, text, text), failure(t, text, text, scope=text),
+            Event(t, "gap", "observer", {"from": text, "to": t}), Event(t, "clock_set", "observer", {"by": text}),
+            Event(t, "clock_back", "observer", {"from": text, "to": text})]
+
+    def pages(place, text):
+        build(place, [(at(0, 9), [signin(at(0, 9))]), (t, life(text))], LOUD)
+        with opened(place) as st:
+            st.add_verdict(t, text, 70, "would_alert", [text, text], text)
+            st.snapshot_set("startup", {f"/Library/{text}": f"unreadable:{text}"})
+            st.snapshot_set("self", {f"keys/{text}": f"unreadable:{text}:{'ab' * 32}"})
+            st.meta_set("rules_error", text)
+        return (reports.status(place, t + 60), report(place, 4), reports.evaluation(place, LOUD, None)[0])
+
+    plain = pages(folder, "some_word")
+    for page, model in zip(pages(folder.parent / "other", text), plain, strict=True):
+        assert_plain(page)
+        # What stands at a line's beginning is the page's own: the same headings as with a harmless word.
+        def headings(page):
+            return [re.sub(r"[0-9]+", "0", line.partition(":")[0]) for line in page.splitlines() if line[:1].strip()]
+
+        assert headings(page) == headings(model)
+
+
+def test_a_long_text_is_cut_in_the_middle_and_its_end_stays_visible(folder):
+    path = "/Users/someone/" + "deep/" * 60 + "tool"
+    exact = "/" + "y" * 79
+    build(folder, [(at(4, 9), [gate_file(at(4, 9), path), gate_file(at(4, 9), exact), gate_file(at(4, 9), exact + "z"),
+                               gate_file(at(4, 9), "漢" * 41), gate_file(at(4, 9), "a" + "\x1b" * 40)])])
+    lines = section(report(folder, 4), "gate files")[1:]
+    assert lines[0].startswith('  09:00  changed  "/Users/someone/deep/') and lines[0].endswith('deep/tool"')
+    inside = lines[0].partition('"')[2][:-1]
+    assert len(inside) == 80 and inside.count("…") == 1 and lines[1] == f"      ({len(path)} characters)"
+    assert f'  09:00  changed  "{exact}"' in lines                      # eighty columns are not cut
+    assert f'  09:00  changed  "/{"y" * 39}…{"y" * 38}z"' in lines and "      (81 characters)" in lines
+    wide = next(line for line in lines if "漢" in line)
+    assert wide == f'  09:00  changed  "{"漢" * 20}…{"漢" * 19}"' and columns(wide) <= 100
+    escapes = next(line for line in lines if "x1b" in line)            # an escape is not cut in two, at either end
+    assert re.fullmatch(r'  09:00  changed  "a(\\x1b){9}…(\\x1b){9}"', escapes)
+
+
+def test_a_fold_keeps_the_pages_own_parentheses_whole(folder):
+    build(folder, [(at(4, 9), [signin(at(4, 9), "someone", "198.51.100.9", "ttys" + "0" * 20)])])
+    assert section(report(folder, 4), "sign-ins")[1:] == [
+        f'  {last_when(at(4, 9))}  sign-in of "someone" from "198.51.100.9" on "ttys{"0" * 20}"',
+        "      (new source)"]                                          # and not `(new`, for which there is room
+
+
+def test_a_quoted_text_cannot_end_its_own_quotes(folder):
+    label = 'com.example.sync", starts "/usr/libexec/syncd" (system)'                       # as if it were the page's
+    build(folder, [(at(4, 9), [startup_item(at(4, 9), "/Library/a.plist", label=label, program="/Users/someone/implant",
+                                            location="user_writable")])])
+    assert section(report(folder, 4), "startup items")[2:] == [
+        '    starts "/Users/someone/implant" (user_writable),',
+        '        label "com.example.sync\\x22, starts \\x22/usr/libexec/syncd\\x22 (system)"']
+
+
+# --- read only, and records that cannot be read ----------------------------------------------------------------------
+
+def test_reports_do_not_write(folder):
     build(folder, rich_day())
     before = (folder / "sense.db").read_bytes()
     stamp = (folder / "sense.db").stat().st_mtime_ns
     names = {p.name for p in folder.iterdir()}
-    reports.status(folder, D0 + 5 * DAY)
-    reports.report(folder, day_text(D0 + 4 * DAY))
+    reports.status(folder, at(5))
+    report(folder, 4)
     reports.evaluation(folder, RULES, None)
     assert (folder / "sense.db").read_bytes() == before
     assert (folder / "sense.db").stat().st_mtime_ns == stamp
@@ -415,50 +1441,201 @@ def test_reports_do_not_write(folder, monkeypatch):
     assert not wal.exists() or wal.stat().st_size == 0
 
 
+def every_command(folder, day=4):
+    return (lambda: reports.status(folder, at(day, 10)), lambda: report(folder, day),
+            lambda: reports.evaluation(folder, RULES, None))
+
+
 def test_status_of_a_record_that_cannot_be_read_says_so_and_exits_23(tmp_path, monkeypatch, capsys):
     home = tmp_path / "home"
     folder = home / "sense"
     folder.mkdir(parents=True)
     garbage = b"this is not a database, it is /secret/path text " * 40
     (folder / "sense.db").write_bytes(garbage)
-    with pytest.raises(reports.Unreadable) as caught:
-        reports.status(folder, D0)
-    assert "/secret/path" not in str(caught.value) and str(tmp_path) not in str(caught.value)
+    said = "the record cannot be read as the cell's: gate sense run moves it aside and starts a new one"
+    for command in every_command(folder):
+        with pytest.raises(reports.Unreadable) as caught:
+            command()
+        assert str(caught.value) == said
     monkeypatch.setenv("GATE_HOME", str(home))
-    for argv in (["sense", "status"], ["sense", "report", "--day", "2026-12-20"]):
-        assert main(argv) == 23
-        err = capsys.readouterr().err
-        assert "record" in err and "cannot be read" in err and "/secret/path" not in err
+    (tmp_path / "rules.json").write_text(rules_text())
+    for argv in (["status"], ["report", "--day", "2026-12-20"], ["eval", "--rules", str(tmp_path / "rules.json")]):
+        assert main(["sense", *argv]) == 23
+        out, err = capsys.readouterr()
+        assert out == "" and err.splitlines()[-1] == f"gate: {said}" and len(err.splitlines()[-1]) <= 100
     assert (folder / "sense.db").read_bytes() == garbage
     assert sorted(p.name for p in folder.iterdir()) == ["sense.db"]
 
 
-# --- standing unreadable items: the reason only, never the digest ----------------------------------------------------
-
-def standing(folder, organ, values, monkeypatch):
-    monkeypatch.setattr(reports, "_system_count", lambda: None)
-    st = build(folder, five_days(), keep_open=True)
-    st.snapshot_set(organ, values)
-    st.close()
-    return reports.status(folder, D0 + 6 * DAY)
-
-
-def test_status_shows_an_unreadable_item_with_its_reason(folder, monkeypatch):
-    text = standing(folder, "self", {"trust/root.json": "unreadable:io"}, monkeypatch)
-    assert "  gate file trust/root.json: io" in text.splitlines()
-
-
-def test_status_shows_a_startup_item_not_understood_without_its_digest(folder, monkeypatch):
-    digest = "ef" * 32
-    text = standing(folder, "startup", {"/Users/someone/Library/LaunchAgents/odd.plist": f"unreadable:not_a_plist:{digest}",
-                                        "/Users/someone/Library/LaunchAgents/fine.plist": f"{digest}:{'0' * 16}"},
-                    monkeypatch)
-    assert "  startup item /Users/someone/Library/LaunchAgents/odd.plist: not_a_plist" in text.splitlines()
-    assert digest not in text and "fine.plist" not in text
+def test_a_record_of_a_newer_version_is_called_that(folder):
+    """A person who went back a version must not be told that the record is broken."""
+    build(folder, five_days())
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute(f"PRAGMA user_version = {store.SCHEMA + 1}")
+    conn.close()
+    for command in every_command(folder):
+        with pytest.raises(reports.Unreadable) as caught:
+            command()
+        assert str(caught.value) == ("the record was written by a newer version of the gate; this version's run moves"
+                                     " it aside")
+        assert len(f"gate: {caught.value}") <= 100
 
 
-def test_status_shows_a_package_partly_unreadable_without_its_digest(folder, monkeypatch):
-    digest = "9a" * 32
-    text = standing(folder, "self", {"package": f"unreadable:link:{digest}"}, monkeypatch)
-    assert "  gate file package: link" in text.splitlines()
-    assert digest not in text
+def test_a_busy_record_is_said_to_be_busy(folder, monkeypatch):
+    build(folder, five_days())
+    monkeypatch.setattr(store, "WAIT", 0.05)
+    holder = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    holder.execute("PRAGMA locking_mode = EXCLUSIVE")
+    holder.execute("BEGIN IMMEDIATE")
+    holder.execute("INSERT INTO meta(key, value) VALUES ('k', 'v')")
+    holder.execute("COMMIT")
+    try:
+        for command in every_command(folder):
+            with pytest.raises(reports.Unreadable, match=r"^the record cannot be read now \(SQLITE_BUSY\)$"):
+                command()
+    finally:
+        holder.close()
+
+
+@pytest.mark.parametrize("error, said", [
+    (sqlite3.OperationalError("unable to open database file: /secret/path"), "the record cannot be read now"),
+    (PermissionError(13, "Permission denied", "/secret/path"), "the system refused (EACCES)"),
+    (NotADirectoryError(20, "not a real folder", "/secret/path"), "the system refused (ENOTDIR)")])
+def test_an_error_is_said_without_its_own_text(folder, monkeypatch, error, said):
+    build(folder, five_days())
+
+    def refuse(cls, folder):
+        raise error
+
+    monkeypatch.setattr(Store, "open_readonly", classmethod(refuse))
+    for command in every_command(folder):
+        with pytest.raises(reports.Unreadable) as caught:
+            command()
+        assert said in str(caught.value) and "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("error, said", [
+    (OverflowError("9" * 30), "a value in it is damaged"), (ValueError("/secret/path"), "a value in it is damaged"),
+    (TypeError("/secret/path"), "a value in it is damaged"), (RecursionError(), "a value in it is damaged"),
+    (store.StoreBroken("the record is broken: DatabaseError"), "as the cell's"),
+    (sqlite3.OperationalError("disk I/O error"), "now (OperationalError)"), (OSError(5, "no"), "refused (EIO)")])
+def test_what_fails_while_the_record_is_read_is_an_unreadable_record(folder, error, said):
+    build(folder, five_days())
+    with pytest.raises(reports.Unreadable) as caught, reports._opened(folder) as st:
+        raise error
+    assert said in str(caught.value) and "secret" not in str(caught.value)
+    with pytest.raises(sqlite3.ProgrammingError):                      # and the record is closed
+        st.first_ts()
+
+
+DAMAGE = {
+    "a time that fits no clock": ("UPDATE meta SET value = '9999999999999999999999999' WHERE key = 'last_tick'", "sr"),
+    "a reset in no year": ("INSERT INTO meta(key, value) VALUES ('reset_at', '100000000000000000')", "sr"),
+    "a cutoff that is no number": ("INSERT INTO meta(key, value) VALUES ('pruned_before', 'soon')", "re"),
+    "a measurement in no year": ("INSERT OR REPLACE INTO meta(key, value) VALUES ('cost_at', '100000000000000000')",
+                                 "s"),
+    "a score that is text": ("UPDATE verdicts SET score = 'high'", "sr"),
+    "a level nobody knows": ("UPDATE verdicts SET verdict = 'would_explode'", "sr"),
+    "facts that are no list": ("UPDATE verdicts SET facts = 'null'", "sr"),
+    "facts that are no JSON": ("UPDATE verdicts SET facts = '{'", "sr"),
+    "facts that are no text": ("UPDATE verdicts SET facts = '[1]'", "sr"),
+    "a verdict's subject that is no text": ("UPDATE verdicts SET subject = x'00ff'", "sr"),
+    "a sign-in in no year": ("INSERT INTO events(ts, kind, subject, attrs) VALUES (-4611686018427387904, 'signin',"
+                             " 'signin:x@y', '{}')", "e"),
+    "a gap in no year": ("INSERT INTO events(ts, kind, subject, attrs) VALUES (4611686018427387904, 'gap', 'observer',"
+                         " '{\"from\": 5, \"to\": 6}')", "sre"),
+}
+
+
+@pytest.mark.parametrize("name", DAMAGE)
+def test_a_damaged_value_is_an_unreadable_record(folder, name):
+    statement, commands = DAMAGE[name]
+    build(folder, five_days())
+    conn = sqlite3.connect(folder / "sense.db")
+    conn.execute("DELETE FROM meta WHERE key = 'pruned_before'")       # so that eval starts at the first event
+    conn.execute(statement)
+    conn.commit()
+    conn.close()
+    for letter, command in zip("sre", every_command(folder), strict=True):
+        if letter in commands:
+            with pytest.raises(reports.Unreadable, match="^the record cannot be read: a value in it is damaged$"):
+                command()
+        else:
+            command()
+
+
+@pytest.mark.parametrize("value", ["then", "", "1_000", "12.5", "9" * 5000])
+def test_a_number_that_cannot_be_read_is_counted_and_nothing_is_said_for_it(folder, value):
+    """Where a line only informs, one bad row does not take the whole page away."""
+    keys = {"reset_at": "reset", "clock_offset": "the clock was set", "last_count": "processes", "stretch": "slowed",
+            "cost_permille": "measured at"}
+    build(folder, five_days())
+    with opened(folder) as st:
+        for key in keys:
+            st.meta_set(key, "2")
+    text = reports.status(folder, at(6))
+    assert all(words in text for words in keys.values()) and "could not be read" not in text
+    with opened(folder) as st:
+        for key in keys:
+            st.meta_set(key, value)
+    text = reports.status(folder, at(6))
+    assert not any(words in text for words in keys.values()) and "cost: not measured yet" in text.splitlines()
+    assert "rows of the record that could not be read: 5 (they are missing here)" in text.splitlines()
+    assert "rows of the record that could not be read: 1 (they are missing here)" in head(report(folder, 4))
+
+
+def test_events_whose_attributes_have_other_types_stop_no_command(folder):
+    odd = [["a", "b"], 7, True, None, "\x1b[31m\n", ""]
+    names = {
+        "exec_start": ("cls", "location", "path", "script", "script_path", "script_location", "script_how"),
+        "connection": ("remote", "direction", "more"),
+        "startup_item": ("change", "scope", "readable", "why", "label", "program", "program_location", "script",
+                         "inline"),
+        "signin": ("tty", "when"), "gate_file": ("change",), "organ_failure": ("why", "scope"), "gap": ("from",),
+        "clock_set": ("by",), "clock_back": ("from", "to")}
+    subjects = ("", ":", "program:", "program:code:", "script:", "startup:", "signin:", "gatefile:", "organ:",
+                "nothing")
+    build(folder, [(at(0, 9), [signin(at(0, 9))])])
+    with opened(folder) as st:
+        for kind, fields in names.items():
+            for value in odd:
+                st.add_event(Event(at(4, 9), kind, f"program:code:{value!r}", dict.fromkeys(fields, value)))
+                st.add_event(Event(at(4, 9), kind, "startup:x", {**dict.fromkeys(fields, value), "readable": True}))
+            for subject in subjects:
+                st.add_event(Event(at(4, 9), kind, subject, {}))
+    for page in (reports.status(folder, at(4, 9, 30)), report(folder, 4, every=True),
+                 reports.evaluation(folder, LOUD, None)[0]):
+        assert_plain(page)
+
+
+# --- the day asked for -----------------------------------------------------------------------------------------------
+
+def test_day_bounds():
+    assert reports.day_bounds("2027-01-15") == (D0, D0 + DAY)
+    for wrong in ("20-12-2026", "2026-02-30", "2026-1-2", "", "today", "٢٠٢٦-01-01", None, "2027-01-15\n"):
+        with pytest.raises(ValueError, match="^a day is written YYYY-MM-DD$"):
+            reports.day_bounds(wrong)
+
+
+def test_a_report_for_a_day_that_is_no_day_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        reports.report(tmp_path / "sense", "20-12-2026", D0)
+
+
+def test_the_first_and_the_last_day_a_date_can_name(folder):
+    build(folder, five_days())
+    assert head(reports.report(folder, "0001-01-01", at(6)))[1].startswith("before the record began")
+    assert head(reports.report(folder, "9999-12-31", at(6)))[1] == "that day has not come yet"
+
+
+def test_the_reports_say_utc_whatever_the_time_zone(folder, monkeypatch):
+    build(folder, five_days())
+    before = [command() for command in every_command(folder)]
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "Etc/GMT-3")
+            time.tzset()
+            assert time.localtime(D0).tm_hour == 3
+            assert [command() for command in every_command(folder)] == before
+    finally:
+        time.tzset()

@@ -5,15 +5,15 @@ Everything under tmp_path; the observer is never run for real (off macOS it refu
 
 from __future__ import annotations
 
-import json
+import io
 import sys
 
 import pytest
-from test_sense_reports import D0, DAY, RULES, build, day_text, exec_start, signin
+from sense_helpers import D0, DAY, build, code, day_text, exec_start, gate_file, rules_text, signin
 
 from tesseract_gate import cli
 from tesseract_gate.cli import main
-from tesseract_gate.sense import observer, rules
+from tesseract_gate.sense import observer, reports, rules
 
 NOW = D0 + 6 * DAY + 3600
 
@@ -24,89 +24,161 @@ def home(tmp_path, monkeypatch):
     path.mkdir()
     monkeypatch.setenv("GATE_HOME", str(path))
     monkeypatch.setattr("tesseract_gate.clock.now", lambda: NOW)
+    monkeypatch.setattr(reports, "_system_count", lambda: None)
     return path
 
 
 def eval_record(folder):
-    """Five alerting sign-ins on baseline day 0; on day 4, two new sign-in sources (alerting under the default
-    rules) and two new unsigned programs in Downloads (50 points each: alerting only under stricter rules)."""
-    day0 = [signin(D0 + 3600, f"user{n}", f"198.51.100.{n}") for n in range(5)]
+    """Five alerting sign-ins on baseline day 0; on day 4, two new sign-in sources (alerting under the usual rules)
+    and two new unsigned programs in Downloads (50 points each: alerting only under stricter rules)."""
     t = D0 + 4 * DAY + 3600
-    day4 = [signin(t, "bob", "203.0.113.4"), signin(t, "carol", "203.0.113.5"),
-            exec_start(t, "program:code:" + "e1" * 20), exec_start(t, "program:code:" + "e2" * 20)]
-    build(folder, [(D0 + 3600, day0), (t, day4)])
+    build(folder, [(D0 + 3600, [signin(D0 + 3600, f"user{n}", f"198.51.100.{n}") for n in range(5)]),
+                   (t, [signin(t, "bob", "203.0.113.4"), signin(t, "carol", "203.0.113.5"),
+                        exec_start(t, code(1)), exec_start(t, code(2))])])
 
 
-def rule_file(path, alert_at, act_at):
-    path.write_text(json.dumps({"v": 1, "alert_at": alert_at, "act_at": act_at, "weights": dict(RULES.weights)}))
-    return path
+@pytest.fixture
+def usual(tmp_path):
+    path = tmp_path / "usual.json"
+    path.write_text(rules_text())
+    return str(path)
 
 
-def test_cli_eval_exit_codes(home, tmp_path, capsys):
+@pytest.fixture
+def strict(tmp_path):
+    path = tmp_path / "strict.json"
+    path.write_text(rules_text(alert_at=40, act_at=1000))
+    return str(path)
+
+
+def said(capsys):
+    """What the command itself said on stderr, below the core's line about its mode."""
+    return [line for line in capsys.readouterr().err.splitlines() if not line.startswith("tesseract-gate: dev mode")]
+
+
+def test_cli_eval_exit_codes(home, usual, strict, tmp_path, capsys):
     eval_record(home / "sense")
-    shipped = rule_file(tmp_path / "shipped.json", RULES.alert_at, RULES.act_at)
-    assert main(["sense", "eval", "--rules", str(shipped)]) == 0
-    out = capsys.readouterr().out
-    assert day_text(D0) in out and "baseline" in out and day_text(D0 + 4 * DAY) in out
-    assert "signin:bob@203.0.113.4" in out                          # the subjects behind the counts
-    assert "the bar is met" in out
-    strict = rule_file(tmp_path / "strict.json", 40, 1000)
-    assert main(["sense", "eval", "--rules", str(strict)]) == 1
-    out = capsys.readouterr().out
-    assert "the bar is not met" in out and day_text(D0 + 4 * DAY) in out.splitlines()[-1]
-    assert main(["sense", "eval", "--rules", str(strict), "--days", "1"]) == 0     # day 4 is before the replay
-    capsys.readouterr()
-    bad = tmp_path / "bad.json"
-    bad.write_text("{not json")
-    assert main(["sense", "eval", "--rules", str(bad)]) == 2
-    err = capsys.readouterr().err
-    said = [line for line in err.splitlines() if line.startswith("gate:")]
-    assert len(said) == 1 and "rules" in said[0]
-    assert main(["sense", "eval", "--rules", str(tmp_path / "missing.json")]) == 2
+    assert main(["sense", "eval", "--rules", usual]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "the bar is met: 1 day judged, 1 with verdicts"
+    assert f"{day_text(D0)}: 5 would alert, 0 of them would act (baseline)" in lines
+    assert '  01:00  would alert  sign-in of "bob" from "203.0.113.4", score 70: new_signin_source' in lines
+    assert main(["sense", "eval", "--rules", strict]) == 1
+    assert capsys.readouterr().out.startswith(f"the bar is not met: 4 would alert on {day_text(D0 + 4 * DAY)} ")
+    assert main(["sense", "eval", "--rules", usual, "--days", "1"]) == 1           # nothing happened in the last day
+    assert capsys.readouterr().out.startswith("the bar cannot be judged yet: ")
+    (tmp_path / "bad.json").write_text("{not json")
+    (tmp_path / "facts.json").write_text(rules_text().replace("new_code", "old_code"))
+    for name in ("bad.json", "facts.json", "missing.json"):
+        assert main(["sense", "eval", "--rules", str(tmp_path / name)]) == 2
+        lines = said(capsys)
+        assert lines[0].startswith("gate: the rules file cannot be used: ")
+        assert all(line.startswith("  ") for line in lines[1:]) and max(map(len, lines)) <= 100
     assert main(["sense", "eval"]) == 2                              # --rules is required
 
 
-def test_cli_eval_reads_the_file_with_load_path(home, tmp_path, monkeypatch):
+def test_cli_eval_days_are_days(home, usual, capsys):
     eval_record(home / "sense")
-    shipped = rule_file(tmp_path / "shipped.json", RULES.alert_at, RULES.act_at)
-    seen = []
-    real = rules.load_path
+    assert main(["sense", "eval", "--rules", usual, "--days", "2"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == f"replayed from {day_text(D0 + 4 * DAY)} 01:00 UTC"
+    assert main(["sense", "eval", "--rules", usual]) == 0
+    whole = capsys.readouterr().out
+    for days in ("36500", "1000000"):                                # longer than the record: the same moment
+        assert main(["sense", "eval", "--rules", usual, "--days", days]) == 0
+        assert capsys.readouterr().out == whole
+    for days in ("0", "-3", "1000001", "999999999999", "9" * 22):
+        assert main(["sense", "eval", "--rules", usual, "--days", days]) == 2
+        assert said(capsys) == ["gate: --days counts whole days, from 1 to 1000000"]
+    assert main(["sense", "eval", "--rules", usual, "--days", "two"]) == 2
 
-    def spy(path):
-        seen.append(str(path))
-        return real(path)
 
-    monkeypatch.setattr(rules, "load_path", spy)
-    assert main(["sense", "eval", "--rules", str(shipped)]) == 0
-    assert seen == [str(shipped)]
+def test_cli_eval_reads_the_file_with_load_path(home, usual, monkeypatch):
+    eval_record(home / "sense")
+    seen, real = [], rules.load_path
+    monkeypatch.setattr(rules, "load_path", lambda path: seen.append(str(path)) or real(path))
+    assert main(["sense", "eval", "--rules", usual]) == 0
+    assert seen == [usual]
 
 
-def test_cli_sense_needs_no_enrolled_gate(home, tmp_path, capsys):
-    rule = rule_file(tmp_path / "rules.json", RULES.alert_at, RULES.act_at)
-    assert main(["sense", "status"]) == 0
-    assert "no record" in capsys.readouterr().out
-    assert main(["sense", "report"]) == 0
-    assert "no record" in capsys.readouterr().out
-    assert main(["sense", "eval", "--rules", str(rule)]) == 0
+def test_cli_sense_needs_no_enrolled_gate(home, usual, capsys):
+    """Without a record the reports say so. `eval` exits 1 then: 0 would say that the bar is met."""
+    for argv, exit_code in ((["status"], 0), (["report"], 0), (["eval", "--rules", usual], 1)):
+        assert main(["sense", *argv]) == exit_code
+        assert "no record yet: gate sense has not run here" in capsys.readouterr().out.splitlines()
     assert list(home.iterdir()) == []
+
+
+def test_cli_reports_of_a_record_that_cannot_be_read_exit_23(home, usual, capsys):
+    (home / "sense").mkdir()
+    (home / "sense" / "sense.db").write_bytes(b"garbage" * 200)
+    for argv in (["status"], ["report"], ["eval", "--rules", usual]):
+        assert main(["sense", *argv]) == 23
+        assert said(capsys) == ["gate: the record cannot be read as the cell's: gate sense run moves it aside and"
+                                " starts a new one"]
 
 
 def test_cli_report_day(home, capsys):
     eval_record(home / "sense")
     assert main(["sense", "report", "--day", day_text(D0 + 4 * DAY)]) == 0
-    assert "203.0.113.4" in capsys.readouterr().out
-    assert main(["sense", "report"]) == 0                            # today, UTC
-    assert day_text(NOW) in capsys.readouterr().out
-    assert main(["sense", "report", "--day", "yesterday"]) == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == (f"gate sense report for {day_text(D0 + 4 * DAY)} (UTC): 2 would alert, 0 of them would act")
+    assert main(["sense", "report"]) == 0                            # today, UTC; the observer stopped on day 4
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        f"gate sense report for {day_text(NOW)} (UTC): 0 would alert, 0 of them would act",
+        f"not watched that day; the observer last ran {day_text(D0 + 4 * DAY)} 01:00 UTC"]
+    assert main(["sense", "report", "--day", day_text(NOW + DAY)]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == "that day has not come yet"
+    for day in ("yesterday", "", "2026-02-30"):
+        assert main(["sense", "report", "--day", day]) == 2
+        assert said(capsys) == ["gate: a day is written YYYY-MM-DD"]
 
 
-def test_cli_status_with_a_record(home, capsys, monkeypatch):
-    from tesseract_gate.sense import reports
-    monkeypatch.setattr(reports, "_system_count", lambda: None)
+def test_cli_report_all_lists_every_item(home, capsys):
+    t = D0 + 4 * DAY
+    build(home / "sense", [(t, [gate_file(t, f"keys/{n:02d}") for n in range(25)])])
+    assert main(["sense", "report", "--day", day_text(t)]) == 0
+    out = capsys.readouterr().out
+    assert "  ... and 5 more (--all lists them)" in out.splitlines() and '"keys/24"' not in out
+    assert main(["sense", "report", "--day", day_text(t), "--all"]) == 0
+    out = capsys.readouterr().out
+    assert "more (" not in out and '  00:00  changed  "keys/24"' in out.splitlines()
+
+
+def test_cli_status_with_a_record(home, capsys):
     eval_record(home / "sense")
     assert main(["sense", "status"]) == 0
-    out = capsys.readouterr().out
-    assert "not running" in out.splitlines()[0]
+    assert capsys.readouterr().out.startswith("observer: not running, last tick noted 2 days ago")
+
+
+def test_cli_a_reader_that_has_seen_enough_is_no_error(home, monkeypatch, usual, capsys):
+    """`gate sense eval ... | head` closes the pipe before a long page is out: nothing failed, and nothing is in the
+    log. The exit code still says what the command found."""
+    class Closed(io.TextIOBase):
+        encoding = "utf-8"
+
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    eval_record(home / "sense")
+    monkeypatch.setattr(sys, "stdout", Closed())
+    for argv, exit_code in ((["status"], 0), (["report"], 0), (["eval", "--rules", usual], 0),
+                            (["eval", "--rules", usual, "--days", "1"], 1)):
+        assert main(["sense", *argv]) == exit_code
+    assert said(capsys) == []
+
+
+def test_cli_a_terminal_that_cannot_show_a_letter_gets_its_escape(home, monkeypatch, usual):
+    """A page can hold any letter of a name, and `…` for what was cut: it must not end in an unexpected error."""
+    t = D0 + 4 * DAY
+    build(home / "sense", [(t, [gate_file(t, "keys/ş"), gate_file(t, "keys/" + "x" * 200)])])
+    for encoding, shown in (("ascii", b"keys/\\u015f"), ("iso8859-9", b"keys/\xfe"), ("utf-8", "keys/ş".encode())):
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding=encoding)
+        monkeypatch.setattr(sys, "stdout", stdout)
+        for argv, exit_code in ((["status"], 0), (["report", "--day", day_text(t)], 0),
+                                (["eval", "--rules", usual], 1)):
+            assert main(["sense", *argv]) == exit_code
+        stdout.flush()
+        assert shown in stdout.buffer.getvalue()
 
 
 def test_cli_run_off_macos_exits_2(monkeypatch, tmp_path, capsys):
@@ -125,6 +197,32 @@ def test_cli_run_hands_its_flags_to_the_observer(monkeypatch, tmp_path):
     assert main(["sense", "run"]) == 7
     assert calls == [(tmp_path / "home", {"once": True, "agent": True}),
                      (tmp_path / "home", {"once": False, "agent": False})]
+
+
+def test_cli_run_ends_without_the_cores_last_errands(monkeypatch, tmp_path):
+    """Those can wait on the network for half a minute, while launchd waits for the agent to stop. Every other command
+    still runs them, also after a usage error."""
+    monkeypatch.setenv("GATE_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(observer, "run", lambda home, **kw: 0)
+    errands = []
+    monkeypatch.setattr(cli, "_after_command", errands.append)
+    assert main(["sense", "run"]) == 0 and main(["sense", "run", "--once", "--agent"]) == 0
+    assert errands == []
+
+    def fails(home, **kw):
+        raise OSError("no")
+
+    monkeypatch.setattr(observer, "run", fails)
+    assert main(["sense", "run"]) == 20 and errands == []
+    assert main(["sense", "status"]) == 0 and len(errands) == 1
+    assert main(["sense", "report", "--day", "never"]) == 2 and len(errands) == 2
+
+
+def test_cli_help_says_what_the_commands_cannot_do(capsys):
+    assert main(["sense", "run", "--help"]) == 0
+    assert "one look can miss a program that is just starting" in " ".join(capsys.readouterr().out.split())
+    assert main(["sense", "report", "--help"]) == 0
+    assert "default: today, UTC" in " ".join(capsys.readouterr().out.split())
 
 
 def test_the_core_commands_are_unchanged():
