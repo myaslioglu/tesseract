@@ -437,30 +437,47 @@ only, and works on a machine that has no enrolled gate. Its design is
 
 | what | how often | what it writes down |
 |---|---|---|
-| programs | every 2 seconds | each start and end, who signed the code, its path, what started it; for your own programs also the app behind them and, for an interpreter such as Python or a shell, the script it runs |
-| connections | every 15 seconds | which of your programs or scripts reached which address and port, and who connected to them |
+| programs | every 2 seconds | each start and end, who signed the code, its hash and its path, what started it; for your own programs also the app behind them and, for an interpreter such as Python or a shell, the script it runs |
+| connections | every 15 seconds | which of your programs or scripts reached which address and port outside this Mac, and who connected to them from outside |
 | startup items | every minute | each item in `~/Library/LaunchAgents`, `/Library/LaunchAgents` and `/Library/LaunchDaemons`, and what it starts |
-| the gate's own files | every 5 minutes | a change of its configuration, keys, certificates or installed code |
+| the gate's own files | every 5 minutes | a change of its configuration, a key, a certificate or its installed code |
 | sign-ins | every 10 minutes | who signed in, on which terminal, from where |
-| itself | all the time | when nobody watched, changes of the clock, its own cost |
+| itself | all the time | when nobody watched, changes of the clock, its own cost, and when it looked less often |
 
-To stay under 2% of one core the cell looks less often when it has to, down to a
-quarter as often, and `gate sense status` says so.
+On a Mac with several hundred processes all of this costs about one percent of
+one core, the programs that the cell starts included. It measures that every ten
+minutes. When it was more than 2%, the cell looks at everything half as often,
+or a quarter as often, until it has cost less than 1% for half an hour, and in
+that time it misses more of the programs that live for a few seconds only.
+`gate sense status` says so (`polling slowed ×2`), and the report of a day says
+from when on.
 
 ### The record
 
-All of it stays on this Mac, in `sense/` in the gate's home
+The cell keeps all of it on this Mac, in `sense/` in the gate's home
 (`~/.tesseract-gate/`), where only you can read it: in `sense.db` and, for the
 newest rows, in `sense.db-wal` beside it.
 
 - **Events go, what was seen stays.** Events and verdicts are deleted after
   about 30 days ("Time" below says when it can be more or less). What stays is
-  the newest event of each startup item, and a list of every program, every
-  script, every address that one of them reached, every startup item and every
-  sign-in source that the cell has ever seen, with the time it was first and
-  last seen: that is how the cell knows what is new. To forget all of it, run
-  `gate sense uninstall` and delete the folder `~/.tesseract-gate/sense/`. Your
-  own `rules.json` lies there too, if you have made one.
+  the newest event of each startup item, the last change of how often the cell
+  looks, and a list of every program, every script, every address that one of
+  them reached, every startup item and every sign-in source that the cell has
+  ever seen, with the time it was first and last seen: that is how the cell
+  knows what is new. To forget all of it, run `gate sense uninstall` and delete
+  the folder `~/.tesseract-gate/sense/`. Your own `rules.json` lies there too,
+  if you have made one.
+- **It grows with what your Mac does.** Every start and every end of a program
+  is an event, and so is each new connection of one; an event takes about half a
+  kilobyte. A quiet Mac makes tens of thousands of them a day. One on which
+  builds and scripts start small programs all the time makes hundreds of
+  thousands. So a week takes from about a hundred megabytes up to a gigabyte,
+  and thirty days some four times that. `gate sense status` says how large the
+  record is. The file does not shrink when events are deleted: their room is
+  used again.
+- **A backup takes a copy along.** Time Machine copies the record with the rest
+  of your home folder, and its copy stays when the cell has long deleted the
+  events. If you do not want that, leave the folder out in its settings.
 - **A broken record** is moved aside, kept as `sense.db.broken-…` for about 30
   days, and a new one is begun. `status` and the reports speak of a reset then:
   from that moment everything is new again, and the three days of the baseline
@@ -495,9 +512,10 @@ By what the kernel, the core of macOS, says about the code that is running,
 never by its name or its place, which anyone can choose. A part of macOS and a
 developer's signed app are known by their signer, and stay the same over an
 update. Code that no developer signed, such as your own builds and most of
-Homebrew, is known by its hash: each new build is new code. Code without a valid
-signature, or about which the kernel gives no answer, is one unknown start each
-time.
+Homebrew, is known by its hash: each new build is new code. The name that such
+code gives itself is written down beside the hash and never used to recognise
+it. Code without a valid signature, or about which the kernel gives no answer,
+is one unknown start each time.
 
 ### "Would alert" and "would act"
 
@@ -526,8 +544,8 @@ counted.
 |---|---|
 | `gate sense install` | start the cell now and at every login |
 | `gate sense uninstall` | stop it and remove its startup item; the record stays |
-| `gate sense status` | does it run, what did it see today, what can it not read, what does it cost |
-| `gate sense report [--day YYYY-MM-DD] [--all]` | what was new on one day (today without `--day`), what would have alerted and why, and first of all when nobody watched; a list stops at 20 without `--all` |
+| `gate sense status` | does it run, what did it see today, what can it not read, by which rules does it go, what does it cost |
+| `gate sense report [--day YYYY-MM-DD] [--all]` | what was new on one day (today without `--day`), what would have alerted and why, and first of all when nobody watched; without `--all` a list stops at 20 and a long path or name is cut in the middle |
 | `gate sense eval --rules FILE [--days N]` | replay the record under other rules (see below) |
 | `gate sense run [--once]` | watch in this window instead, until Ctrl-C (a second one does not wait for the look under way); with `--once` take one look |
 
@@ -568,8 +586,10 @@ are one small file. These are the ones the cell comes with:
    the record cannot be read.
 3. When you are content, save the file as `rules.json` in the cell's folder
    (`~/.tesseract-gate/sense/`) and run `gate sense install` again: the cell
-   reads it when it starts. When it cannot use the file, `gate sense status`
-   says so, and the cell goes by the rules it came with. A rule file names every
+   reads it when it starts. `gate sense status` and the reports then say
+   `your rules.json` and the beginning of its `id`, the one that `eval` gives
+   for the file. When the cell cannot use the file, `status` says so, and the
+   cell goes by `the rules that come with the gate`. A rule file names every
    fact, so an update that brings a new one needs it in your file too.
 
 ### What it cannot see
@@ -654,6 +674,10 @@ This stage is evidence, not a guard. Stated plainly:
 
 **Connections**
 
+- Connections inside this Mac (`127.0.0.1`, `::1`) are not written down, nor is
+  a program that only listens, until somebody connects to it from outside. So of
+  a program that goes out through a proxy on this Mac, as with some VPN and
+  filter apps, no address is shown at all: the addresses are the proxy's.
 - One that is shorter than the 15 seconds between two looks, and UDP that a
   program sends without fixing the other end first.
 - Those of other users' programs, root's included, and what the system's own
@@ -677,6 +701,9 @@ This stage is evidence, not a guard. Stated plainly:
   sharing, are not in it.
 - The first look finds everything the system still remembers, so the report of
   the first day shows older sign-ins too, each with its own time.
+- That list gives 22 characters of the place. A longer one, as most IPv6
+  addresses are, is cut there: two addresses of one network can look like one
+  place, and a sign-in from the second is then nothing new.
 - A sign-in whose place cannot be read as text is shown as from
   `(unreadable 1a2b3c4d)`. The eight signs stand for that one place.
 
@@ -737,6 +764,10 @@ gate sense install
 - After `gate update` run `gate sense install` again. Until then the old code
   goes on running. The report shows the update as a change of the gate file
   `package`.
+- **To stop the cell, use `gate sense uninstall`.** A plain `kill` ends it too,
+  and so can a `killall Python` that was meant for something else, but only
+  until the next login: macOS starts it again at once only after an error.
+  `status` says `not running` then.
 - `uninstall` removes the startup item, stops the cell, and says `removed: …`
   only when launchd has answered that it is gone. The record stays in
   `~/.tesseract-gate/sense/`; delete that folder by hand. Run it before you
@@ -760,16 +791,15 @@ A few things only a real Mac can show. Go through them once:
 
    ```text
    observer: running, last tick noted 12 s ago (2027-03-01 08:15 UTC)
+   rules: the rules that come with the gate, id e6f00258ab4a00f2
    processes at the last look: 640 (the system lists 643 now)
-   cost: 0.5% of one core, measured at 08:10 UTC
+   cost: 1.1% of one core, measured at 08:10 UTC
    ```
 
-   The two numbers of processes are close to each other, the cost is under 2%,
-   and there is no line
+   The two numbers of processes are close to each other, the cost is under 2%
+   and does not say `polling slowed` (see above), and there is no line
    `organs whose newest event of the last hour is a failure: …`. The file
-   `~/.tesseract-gate/sense/agent.err` is empty, or holds only the line
-   `tesseract-gate: dev mode (…)`, once for each start: a gate without a release
-   statement writes it (see "Updates" above). macOS has not asked you whether
+   `~/.tesseract-gate/sense/agent.err` is empty. macOS has not asked you whether
    something may read a folder of yours.
 4. `gate sense install` once more, while the cell runs: 0 again after a few
    seconds. The command of step 2 now shows another `pid`, and
@@ -780,7 +810,8 @@ A few things only a real Mac can show. Go through them once:
    installed`.
 6. `gate sense install`, then log out and in: steps 2 and 3 hold again.
 7. After the first night `gate sense status` shows the hours of sleep as time
-   that nobody watched (`gaps: …`), and no line begins with `the clock`. Look
+   that nobody watched (`gaps: …`): one line, `with 11 short looks between` when
+   the Mac woke for a moment as often. No line begins with `the clock`. Look
    again when the Mac has slept for more than a day. Only then could the cell
    take sleep for a clock that was set, and this line would be wrong:
    `the clock was set 2 days 12 h ahead: …`.

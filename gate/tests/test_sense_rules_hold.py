@@ -504,8 +504,8 @@ def test_the_readme_quotes_status_as_it_speaks(tmp_path, monkeypatch):
     with contextlib.closing(store.Store.open(tmp_path / "sense")) as record:
         record.add_event(Event(at, "organ_failure", "organ:self", {"why": "it broke"}))
         record.add_event(Event(at, "clock_set", "observer", {"by": 60 * 3600}))
-        for key, value in {"last_tick": at, "last_count": 640, "cost_permille": 5, "cost_at": at - 300,
-                           "clock_offset": 60 * 3600}.items():
+        for key, value in {"last_tick": at, "last_count": 640, "cost_permille": 11, "cost_at": at - 300,
+                           "clock_offset": 60 * 3600, "rules_used": f"packaged:{rules.load(None).id}"}.items():
             record.meta_set(key, str(value))
     monkeypatch.setattr(reports, "_system_count", lambda: 643)
     status = reports.status(tmp_path / "sense", at + 12)
@@ -513,6 +513,14 @@ def test_the_readme_quotes_status_as_it_speaks(tmp_path, monkeypatch):
     for start in ("organs whose newest event of the last hour is a failure: ", "the clock was set 2 days 12 h ahead: ",
                   "gaps: "):
         assert f"`{start}…`" in page and re.search(f"^{re.escape(start)}", status, re.MULTILINE), start
+    with contextlib.closing(store.Store.open(tmp_path / "sense")) as record:
+        for n in range(12):                                # a night on which the Mac woke for a minute, again and again
+            record.add_event(Event(at + 3600 * (n + 1), "gap", "observer", {"from": at + 3600 * n + 60}))
+        record.meta_set("stretch", "2")
+        record.meta_set("rules_used", f"own:{'ab' * 32}")
+    status = " ".join(unfolded(reports.status(tmp_path / "sense", at + 13 * 3600)))
+    for words in ("polling slowed ×2", "with 11 short looks between", "your rules.json", "not running"):
+        assert f"`{words}`" in page and words in status, words
 
 
 def test_every_organ_starts_from_its_snapshot(tmp_path):
