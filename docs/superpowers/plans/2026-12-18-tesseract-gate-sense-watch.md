@@ -981,7 +981,7 @@ def test_uninstall_boots_out_even_when_the_plist_is_gone(tmp_path): ...
 - Modify: `gate/README.md`
 
 **Interfaces — Produces:**
-- `planted_defects.DEFECTS`: a list of `(name, file, old, new, test, macos)`: a source substitution, the test file that must fail with it, and whether that test needs macOS. `python tests/planted_defects.py` copies `src/` to a temporary folder, applies one defect at a time, runs the named test with `PYTHONPATH` set to the copy, and exits 1 if any defect survives or any substitution no longer matches the source. Off macOS it skips the defects marked `macos` and says how many it skipped.
+- `planted_defects.DEFECTS`: a list of `(name, file, old, new, test, macos)`: a source substitution, the test node ids that must fail with it (single tests, not whole files, so that the whole list runs in a few minutes on every CI job), and whether that test needs macOS. `python tests/planted_defects.py` copies `src/` to a temporary folder, applies one defect at a time, runs the named tests with `PYTHONPATH` set to the copy, `PYTHONDONTWRITEBYTECODE=1` and `-p no:cacheprovider`, and exits 1 if any defect survives or any substitution no longer matches the source. Off macOS it skips the defects marked `macos` and says how many it skipped.
 - The first defects, one for each rule the discarded code's tests let through:
   1. the process list loop uses the returned count divided by 4 (`test_sense_kernel.py`);
   2. the exec generation is left out of the execution key (`test_sense_executions.py`);
@@ -1009,6 +1009,29 @@ def test_uninstall_boots_out_even_when_the_plist_is_gone(tmp_path): ...
   24. the listing is split on every Unicode line boundary (`test_sense_connections.py`);
   25. `lsof` inherits the caller's locale (`test_sense_connections.py`);
   26. a half-closed connection is not reported (`test_sense_connections.py`).
+- And one for each rule the reviews of 2026-12-20 to 22 found missing or broken (the code moved since some of the first ones were written: keep each intent, adjust its `old` text):
+  27. an organ is built without its snapshot (`test_sense_observer.py`);
+  28. a snapshot is written before its events, or after a failing tick (`test_sense_observer.py`);
+  29. the prune cuts by a clock that was set ahead (`test_sense_observer.py`);
+  30. an event, its keys and its verdicts are not stored in one transaction (`test_sense_store.py`);
+  31. a start warms its engine by time instead of by `Store.tail` (`test_sense_observer.py`);
+  32. a record damaged past its first page is not moved aside at a start (`test_sense_observer.py`);
+  33. a new or changed startup item the cell cannot read gives no `startup_unreadable` (`test_sense_evidence.py`);
+  34. a startup event that sets no entry still joins an earlier launchd start (`test_sense_evidence.py`);
+  35. an XML attribute on a plist element is accepted (`test_sense_startup.py`);
+  36. a comment inside an element's text is accepted (`test_sense_startup.py`);
+  37. a binary item whose program is reached by two ways is accepted (`test_sense_startup.py`);
+  38. bash's one-dash long names are read letter by letter (`test_sense_executions.py`);
+  39. waiting connections may take the whole cap (`test_sense_connections.py`);
+  40. a sign-in whose host cannot be read is dropped (`test_sense_signins.py`);
+  41. a regular file with two names is read with `exact=True` (`test_sense_safety.py`);
+  42. a walk has no bound on the names it takes (`test_sense_safety.py`);
+  43. a whole-record replay starts at `first_ts()` after a prune (`test_sense_reports.py`);
+  44. the bar is met when no day was judged (`test_sense_reports.py`);
+  45. outside text reaches the owner without the one helper that cuts and quotes it (`test_sense_reports.py`);
+  46. a day the observer was down is reported without saying so (`test_sense_reports.py`);
+  47. `uninstall` says removed before launchd has answered that nothing is loaded (`test_sense_install.py`);
+  48. the new agent file takes its name before the earlier cell is gone (`test_sense_install.py`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1027,7 +1050,11 @@ def test_recorded_stream_end_to_end(tmp_path):
     # and on day 6 new local code from downloads that connects out and becomes a startup target. The events are in the order the
     # organs deliver them: the launchd start of the new program comes before its startup item. A second case on another day is a
     # script from the downloads folder run by a platform interpreter; it alerts and does not act. Times stay off the window's edge.
+    # A third case: on another day a new startup item the organ cannot read; it alerts (startup_new and startup_unreadable) and does not act.
     # Replaying gives exactly one would_act (that subject, day 6), meets_bar is True, and the report for day 6 names it.
+    # The same verdicts come out of one engine over the whole stream, out of a replay from day 0, and out of a run restarted at the start
+    # of every day through the real record (Store.tail). A record of 40 days with the same startup items replays to the stored verdicts
+    # from its first judged moment on.
 def test_planted_defects_all_fail():                         # runs planted_defects.py as a subprocess; exit 0. This is how CI runs it, on every job
 ```
 
@@ -1039,8 +1066,15 @@ def test_planted_defects_all_fail():                         # runs planted_defe
   - that identity comes from the kernel;
   - the commands;
   - how to tune rules with `gate sense eval`;
-  - what it cannot see (spec 5.10), and the limits found in review: a volume mounted outside `/Volumes`, a hard link into a guarded folder, a record that trusts the clock, a slow mount behind a claimed path, and a walk that is safe against a concurrent swap on macOS only; and what the connection listing cannot show: a connection shorter than the polling interval, UDP sent without `connect`, the sockets of other users' processes (root included), and a program that arranges to look inbound;
-  - installing from a wheel outside guarded folders.
+  - what it cannot see, plainly and grouped (spec 5.10 and the limits found in the reviews; keep each to a line or two, and check each against the code as it is now):
+    - *the cell itself:* a program running as the owner can stop it, alter or move its record, or start it again; an install whose package files are hard links shows them as unreadable and cannot see a change inside them; a planted compiled file (`__pycache__`) is not seen; an agent refused while the owner runs `gate sense run` by hand is not started again before the next login;
+    - *programs:* one that starts and ends between two looks (2 s), `run --once` missing one that is just starting, the arguments of other users' processes (so their scripts), a script an interpreter reads from standard input or a pipe, a folder run as a script, a perl program that rewrites its name; an interpreter that is not in the tables is recognised by its name;
+    - *startup items:* only the three launchd folders: not login items or agents an app registers from inside its own bundle, not cron, not shell profiles; an item whose file the cell does not understand (a comment around elements, CRLF line ends, other unusual writing) is watched and alerts when new or changed, but is not joined with what it starts; an item that starts an inline command, or its script through a launcher such as `/usr/bin/env`, joins nothing;
+    - *connections:* shorter than the polling interval, UDP sent without `connect`, other users' sockets (root included), flows of the system's own network services, a program that arranges to look inbound; a flood of new connections delays the naming of one; the listing names whoever holds the socket, and an interpreter's scripts share their connections with it only when the script is known;
+    - *sign-ins:* what the system's sign-in record holds, at most the last 200 lines at a look; the first look reads what the system still remembered, not that day's;
+    - *time:* days are UTC; events are kept 30 days and a report for an older day is empty; the wall clock is trusted: one set wrong while the cell starts can prune by the wrong time after ten minutes, and one set by a day or less looks like time not watched;
+    - *paths:* a volume mounted outside `/Volumes`, a hard link into a guarded folder, a slow mount behind a claimed path (the walk is not timed), and a walk that is safe against a concurrent swap on macOS only;
+  - installing from a wheel outside guarded folders, what `install` and `uninstall` do and say, and a short list of what to look at after the first install (from `task-11-rereview.md`, "For the first real install"; no machine-specific details): the cell loaded, one tick within minutes, no organ failure, the cost, a second install over a running cell, uninstall, and after the first night that `status` shows no clock change.
 - [ ] **Step 6: Commit** `test(gate): the sense rules as tests, planted defects; README`
 
 ---
@@ -1048,5 +1082,5 @@ def test_planted_defects_all_fail():                         # runs planted_defe
 ## After the last task
 
 - Run the whole-branch review before the PR, on the most capable model.
-- On the owner's machine, with the owner at the terminal: build the wheel, `uv tool install` it, `gate sense install`, then check `gate sense status` after ten minutes: process count close to the system's, cost under 2%, no organ failures. This is the spec's cost test and the first real record.
+- On the owner's machine, with the owner at the terminal: build the wheel, `uv tool install` it, `gate sense install`, then check `gate sense status` after ten minutes: process count close to the system's, cost under 2%, no organ failures; then the list for the first real install in the README, the second install over a running cell included (the one step no test could prove). This is the spec's cost test and the first real record. After the first night, `status` must show no change of the clock.
 - After about a week of record: run `gate sense eval` with the default rules, tune a local rule file until the bar is met, and bring the record's lessons to the design of the next stage.
