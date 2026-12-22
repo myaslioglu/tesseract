@@ -92,7 +92,7 @@ day 42  14 beings, 2 hurt, food for 3 days, a new threat seen
 - Beings are data, never code: the world runs them, as in the neural world.
 - Every random draw comes from the run's seed; a run can be repeated exactly.
 - One run of about 400 days finishes in well under an hour on one core, so a
-  study of about 100 runs fits in one night on the owner's Mac.
+  study of about 120 runs fits in one night on the owner's Mac.
 - The project's habit holds: a pilot, then a plan with its tests, then the runs.
 
 ## Approaches considered
@@ -113,8 +113,8 @@ day 42  14 beings, 2 hurt, food for 3 days, a new threat seen
 
 ## The world
 
-A run is a colony of up to 40 beings, starting with 12 from one founder, over
-about 400 days. Beings live for weeks, not for one step: about 40 to 80 days,
+A run is a colony of up to 40 beings, starting with 12 of the evolved ancestry
+(see "How it is judged"), over about 400 days. Beings live for weeks, not for one step: about 40 to 80 days,
 drawn at birth. A being whose energy reaches zero dies.
 
 **Crafts and food.** There are a few crafts, each a small question-and-answer
