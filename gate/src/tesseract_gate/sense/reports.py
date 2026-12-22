@@ -21,7 +21,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tesseract_gate.home import Home
@@ -247,6 +247,16 @@ def _failure(event: Event) -> str:
            f"{page.quoted(why) if why else 'no reason was given'}"
 
 
+@dataclass(frozen=True)
+class _Behind:
+    """A clock that was set back and has not come again to `last`, the time that it showed before: it may be behind. The
+    cell's run by it began when it showed `began`. `surely`: it went back by more than a day, and by more than all that
+    the record knows it to have jumped over: so it had not run ahead until then."""
+    last: int
+    began: int
+    surely: bool
+
+
 def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     """The time that nobody watched, as (start, end), from what the observer says of itself in stored order. The start
     is None where it cannot be read.
@@ -254,24 +264,52 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     A clock that is set back passes the same hours again. What it passes was lived after all, or has a gap of its own:
     an older gap loses that part, and so the gap of a clock that only ran ahead goes when it is put right. The hours
     that a clock jumps over when it is set once more are not passed: one that falls back to 2001 for a minute takes
-    back that minute alone."""
-    gaps: list[tuple[int | None, int]] = []
-    older, begun = 0, None                                 # how many of them came before the clock was set, and to when
+    back that minute alone.
+
+    A Mac that was off can start with a clock that is behind by days, or in 2001, and no event says how long it was off.
+    That comes out when the clock is put right. The run by the wrong clock began as long before that as it had lasted:
+    from the last look by the right clock to there nobody watched, and what nobody watched in that run is put right with
+    it. When the clock was put right while nobody watched, the gap that ends then would reach back to 2001. It begins at
+    that last look instead."""
+    past: list[tuple[int | None, int]] = []                # from before the clock was set the last time
+    now: list[tuple[int | None, int]] = []                 # and from since then
+    begun: int | None = None                               # what it was set to
+    behind: _Behind | None = None
+    jumped = 0                                             # by gaps and steps of more than a day: so far it may be ahead
     for event in own:
         if event.kind not in _OWN:
             continue
         evaluate.utc(event.ts)                             # a stamp that fits no clock would touch every day
         before, by = event.attrs.get("from"), event.attrs.get("by")
         if event.kind == "gap":
-            gaps.append((before if _whole(before) and before <= event.ts else None, event.ts))
+            start = before if _whole(before) and before <= event.ts else None
+            if start is not None and behind is not None and behind.surely and \
+                    start < behind.last < event.ts - (start - behind.began):        # there was time for that run, too
+                start, now, begun, behind = behind.last, [], None, None
+            now.append((start, event.ts))
+            if start is not None and event.ts - start > DAY:
+                jumped += event.ts - start
             continue
-        ended = before if event.kind == "clock_back" else event.ts - by if _whole(by) else None
-        if begun is not None and _whole(ended):
-            gaps[:older] = _without(gaps[:older], begun, ended)
-        older, begun = len(gaps), event.ts
-    if begun is not None:
-        gaps[:older] = _without(gaps[:older], begun, _ALL[1])
-    return gaps
+        shown = before if event.kind == "clock_back" else event.ts - by if _whole(by) else None
+        still = behind is not None and _whole(shown) and shown < behind.last
+        if still and event.kind == "clock_set" and behind.began + by > behind.last - GAP:
+            started = behind.began + by                    # the run's beginning by the right clock
+            past += [(behind.last, started)] if started - behind.last > GAP else []
+            past += [(a if a is None else a + by, b + by) for a, b in now]
+            behind = None
+        else:
+            if begun is not None and _whole(shown):
+                past = _without(past, begun, shown)
+            past += now
+            jumped += by if event.kind == "clock_set" and _whole(by) else 0
+            if still and event.ts < behind.last:
+                behind = replace(behind, began=event.ts)
+            elif event.kind == "clock_back" and _whole(before):
+                behind = _Behind(before, event.ts, before - event.ts > max(DAY, jumped))
+            else:
+                behind = None
+        now, begun = [], event.ts
+    return (past if begun is None else _without(past, begun, _ALL[1])) + now
 
 
 def _without(gaps: Iterable[tuple[int | None, int]], begun: int, ended: int) -> list[tuple[int | None, int]]:

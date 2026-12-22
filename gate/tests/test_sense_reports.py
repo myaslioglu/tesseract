@@ -1304,8 +1304,133 @@ def test_a_step_back_takes_back_only_what_was_lived_again(folder):
     world.tick(at(5, 9, 5), set_by=at(5, 9, 5) - old - 120)
     world.close()
     assert gaps() == before
+    # That minute began two minutes before the clock was put right, and three after the last look by the right one.
+    assert "  not watched from 09:00 to 09:03" in head(report(folder, 5, at(9)))
     status = unfolded(reports.status(folder, at(5, 9, 6)))
-    assert any(line.startswith("gaps: 2 in the record") for line in status)
+    assert any(line.startswith("gaps: 3 in the record") for line in status)
+
+
+# --- a Mac that starts with a clock that is behind ---------------------------------------------------------------------
+
+Y2001 = 978_307_200
+
+
+def set_to(world, wall, passed=60):
+    """The next look, `passed` seconds later, by a clock that somebody has set in between."""
+    world.tick(wall, set_by=wall - world.wall - passed)
+
+
+def started_behind(folder, shows, off=60 * HOUR):
+    """Watched from day 1 on, but for seven hours of the night to day 3, until midnight before day 5. Then the Mac is
+    off, and starts with a clock that shows another time. The world, and the right time of its first look."""
+    world = World(folder, at(1))
+    world.tick(at(1), [signin(at(1))])
+    world.idle(at(1), at(3))
+    world.idle(at(3, 7), at(5))
+    world = rebooted(world)
+    set_to(world, shows)
+    return world, at(5) + off
+
+
+def unwatched(folder, days, now):
+    """What each day's page says of the time that nobody watched, and `status` of all of it."""
+    pages = {day: [line.strip() for line in head(report(folder, day, now)) if "watched" in line] for day in days}
+    status, = [line for line in unfolded(reports.status(folder, now)) if line.startswith("gaps")]
+    return pages, status
+
+
+NIGHT, ALL_DAY = "not watched from 00:00 to 07:00", "not watched from 00:00 to 24:00"
+
+
+@pytest.mark.parametrize("while_it_runs", [True, False], ids=["put right in the run", "the cell was stopped first"])
+@pytest.mark.parametrize("shows", [Y2001, at(3, 12)], ids=["in 2001", "a day and a half before the last look"])
+def test_the_time_before_a_start_with_a_clock_behind_is_not_shown_as_quiet(folder, shows, while_it_runs):
+    """Off for sixty hours. No event says so: the start tells a step back, and a minute later the clock is put right,
+    while the cell runs or after it was stopped. The days before were watched and stay so, and the night stays a gap."""
+    world, right = started_behind(folder, shows)
+    world.idle(shows, shows + 60, 30)
+    if while_it_runs:
+        set_to(world, right + 120)
+    else:
+        world.close()
+        world = World(folder, right + 120)
+        world.tick(right + 120)
+    world.idle(right + 200, right + 3 * HOUR)
+    world.close()
+    pages, status = unwatched(folder, range(1, 8), right + 3 * HOUR)
+    end = "12:00" if while_it_runs else "12:02"             # what it watched by the wrong clock is a minute or two
+    assert pages == {1: [], 2: [], 3: [NIGHT], 4: [], 5: [ALL_DAY], 6: [ALL_DAY],
+                     7: ["not watched after 15:00 yet: the day is not over, and the observer runs",
+                         f"not watched from 00:00 to {end}"]}
+    assert status.startswith(f"gaps: 2 in the record; the latest from {day_text(at(5))} 00:00 to {day_text(at(7))}")
+
+
+def test_three_hours_off_before_a_start_in_2001_are_told(folder):
+    world, right = started_behind(folder, Y2001, off=3 * HOUR)
+    world.idle(Y2001, Y2001 + 60, 30)
+    set_to(world, right + 120)
+    world.idle(right + 200, right + HOUR)
+    world.close()
+    assert "  not watched from 00:00 to 03:00" in head(report(folder, 5, right + HOUR))
+
+
+def test_what_nobody_watched_by_the_wrong_clock_is_put_right_with_it(folder):
+    """In 2001 it runs for an hour, sleeps for five and runs for one more. Nobody watched before that and in between;
+    and of what it did watch only the events are in 2001."""
+    world, right = started_behind(folder, Y2001, off=10 * HOUR)
+    world.idle(Y2001, Y2001 + HOUR)
+    world.idle(Y2001 + 6 * HOUR, Y2001 + 7 * HOUR)
+    set_to(world, right + 7 * HOUR + 60)
+    world.idle(right + 7 * HOUR + 100, right + 8 * HOUR)
+    world.close()
+    pages, status = unwatched(folder, (3, 5), right + 9 * HOUR)
+    assert pages == {3: [NIGHT], 5: ["not watched after 18:00", "not watched from 00:00 to 10:00",
+                                     "not watched from 11:00 to 16:00"]}
+    assert status.startswith("gaps: 3 in the record; ")
+
+
+def test_a_second_start_in_2001_leaves_all_until_then_unwatched(folder):
+    """Nothing tells where in that time the first run was."""
+    world, right = started_behind(folder, Y2001, off=5 * HOUR)
+    world.idle(Y2001, Y2001 + 20 * 60)
+    world = rebooted(world)
+    set_to(world, Y2001 + 30)
+    set_to(world, right + 4 * HOUR)
+    world.idle(right + 4 * HOUR + 60, right + 5 * HOUR)
+    world.close()
+    assert "  not watched from 00:00 to 08:59" in head(report(folder, 5, right + 5 * HOUR))
+
+
+def test_a_clock_that_was_set_back_by_hand_and_put_right_leaves_no_gap(folder):
+    world = World(folder, at(1))
+    world.tick(at(1), [signin(at(1))])
+    world.idle(at(1), at(3))
+    set_to(world, at(1) + 60)                              # two days back, and three hours later right again
+    world.idle(at(1, 0, 2), at(1, 3))
+    set_to(world, at(3, 3))
+    world.idle(at(3, 3, 1), at(4))
+    world.close()
+    pages, status = unwatched(folder, (1, 2, 3), at(5))
+    assert pages == {1: [], 2: [], 3: []} and status == "gaps: none in the record"
+
+
+def test_a_clock_that_ran_ahead_hides_no_later_gap(folder):
+    """A Mac starts two days ahead and is put right after a minute. The time that its clock had shown is no last look by
+    the right one. When that time comes, nobody watches: the Mac is off for four days, and all of them are told."""
+    world = World(folder, at(1))
+    world.tick(at(1), [signin(at(1))])
+    world.idle(at(1), at(2))
+    world = rebooted(world)
+    set_to(world, at(4, 12))
+    world.tick(at(4, 12, 1))
+    set_to(world, at(2, 12, 2))
+    world.idle(at(2, 12, 3), at(3))
+    world = rebooted(world)
+    world.tick(at(7))
+    world.idle(at(7), at(7, 1))
+    world.close()
+    pages, _ = unwatched(folder, (3, 4, 5, 6), at(8))
+    assert pages == {day: [ALL_DAY] for day in (3, 4, 5, 6)}
 
 
 @pytest.mark.parametrize("attrs", [{"from": "then"}, {}])
