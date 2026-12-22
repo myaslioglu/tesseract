@@ -1,5 +1,6 @@
 """Evidence on subjects: facts from events, the window, scores and draft verdicts. Pure: no file, no clock. Only the
-implant's section has files: there the startup organ reads a stand-in folder and its events go into the engine."""
+implant's sections have files: there the startup organ reads a stand-in folder, and its events go into the engine, or
+through the real observer into a record."""
 
 import ast
 import json
@@ -15,8 +16,10 @@ from hypothesis import strategies as st
 from tesseract_gate.sense import WINDOW, evidence, rules, safety
 from tesseract_gate.sense.evidence import Applied, Engine, Verdict, score
 from tesseract_gate.sense.model import CLASSES, FACTS, LOCATIONS, Event
+from tesseract_gate.sense.observer import Clock, Observer
 from tesseract_gate.sense.organs import startup
 from tesseract_gate.sense.safety import join_key
+from tesseract_gate.sense.store import Store
 
 R = rules.load(None)
 W = R.window
@@ -561,10 +564,10 @@ def test_an_unknown_change_counts_as_changed(attrs):
     assert subjects(Engine(only("startup_new")).apply(Event(T0, "startup_item", ITEM, attrs))) == []
 
 
-@pytest.mark.parametrize("readable", [True, False, None])
-def test_a_removed_item_gets_no_fact(readable):
+@pytest.mark.parametrize("more", [{"readable": True}, {"readable": False}, {"readable": None}, {"inline": True}])
+def test_a_removed_item_gets_no_fact(more):
     for fact in ("startup_changed", "startup_new", "startup_unreadable"):
-        assert subjects(Engine(only(fact)).apply(item("removed", readable=readable))) == []
+        assert subjects(Engine(only(fact)).apply(item("removed", **more))) == []
 
 
 @pytest.mark.parametrize("remote", ["absent", None, 7, ["203.0.113.9:443"]])
@@ -758,8 +761,9 @@ def test_an_unreadable_item_still_counts_as_changed():
 @pytest.mark.parametrize("readable", [False, "absent", None, 0, 1, "yes"])
 def test_an_item_not_known_to_be_readable_alerts_alone(change, fact, readable):
     """Whatever the reason, and whatever else the event says."""
-    for why in (None, "not_a_plist", "guarded", "io"):
-        attrs = {"change": change, "why": why, "program": None}
+    for why, program in ((None, None), ("not_a_plist", None), ("guarded", None), ("io", None),
+                         ("unfollowed:bad_path", EXE)):
+        attrs = {"change": change, "why": why, "program": program}
         if readable != "absent":
             attrs["readable"] = readable
         a = Engine(R).apply(Event(T0, "startup_item", ITEM, attrs))
@@ -768,11 +772,27 @@ def test_an_item_not_known_to_be_readable_alerts_alone(change, fact, readable):
 
 @pytest.mark.parametrize("change,fact", [("new", "startup_new"), ("changed", "startup_changed")])
 def test_an_item_that_was_read_is_no_more_than_new_or_changed(change, fact):
-    for more in ({}, {"program": None}, {"inline": True}, {"program": "relative"}):         # read, and it names nothing
+    for more in ({}, {"program": None}, {"program": "relative"}):                           # read, and it names nothing
         assert Engine(R).apply(item(change, **more)).verdicts == ()
         assert Engine(only("startup_unreadable")).apply(item(change, **more)).verdicts == ()
         (v,) = Engine(only(fact)).apply(item(change, **more)).verdicts
         assert v.facts == (fact,)
+
+
+@pytest.mark.parametrize("change,fact", [("new", "startup_new"), ("changed", "startup_changed")])
+def test_an_item_that_runs_code_from_inside_its_own_file_alerts_alone(change, fact):
+    a = Engine(R).apply(item(change, program="/bin/sh", inline=True))
+    assert a == Applied((Verdict(T0, ITEM, 70, "would_alert", (fact, "startup_unreadable")),), ((ITEM, "startup"),))
+    for inline in (False, None, 0, 1, "yes"):                  # such an item joins what it names
+        assert Engine(only("startup_unreadable")).apply(item(change, inline=inline)).verdicts == ()
+
+
+@pytest.mark.parametrize("lost", [{"program": None, "readable": False}, {"program": "/bin/sh", "inline": True}])
+def test_the_evidence_of_an_unreadable_item_dates_from_its_event_to_the_second(lost):
+    for later, told in ((WINDOW - 1, [(ITEM, "would_alert", 70)]), (WINDOW, [])):
+        eng = Engine(make_rules(startup_unreadable=30, startup_changed=40))
+        assert eng.apply(item("new", **lost)).verdicts == ()
+        assert verdicts(eng.apply(item("changed", ts=T0 + later))) == told
 
 
 def test_an_item_that_becomes_readable_keeps_its_evidence_for_one_window():
@@ -950,6 +970,152 @@ def test_an_ordinary_change_of_an_item_the_organ_reads_is_no_more_than_that(agen
     assert event.attrs["change"] == "changed" and event.attrs["readable"] is True and seen == []
 
 
+# --- the implant, through the observer and the record ----------------------------------------------------------------
+
+class Cell:
+    """The real observer, engine, record and startup organ over a stand-in home. Only what launchd starts is told by a
+    stand-in for the executions organ."""
+
+    def __init__(self, root):
+        self.home, self.record, self.now, self.started = root / "home", root / "sense", T0, []
+        self.agents, self.bin = self.home / "Library" / "LaunchAgents", self.home / "bin"
+        self.documents = self.home / "Documents"
+        for folder in (self.agents, self.bin, self.documents):
+            folder.mkdir(parents=True)
+        self.record.mkdir(mode=0o700)
+        self.item, self.implant = f"startup:{self.agents}/a.plist", self.bin / "implant"
+        self.implant.write_bytes(b"")
+        self.guard = safety.Guard(self.home)
+        self.begin()
+        self.observer.tick()                                   # the first look: nothing is there yet
+
+    def begin(self):
+        self.store = Store.open(self.record)
+        organ = startup.StartupOrgan(self.guard, self.store.snapshot_get("startup"))
+        clock = Clock(lambda: self.now, lambda: self.now, lambda: self.now)
+        self.observer = Observer(self.record, self.store, {"executions": self, "startup": organ}, R, clock)
+
+    def end(self):
+        self.observer.save()
+        self.store.close()
+
+    def poll(self, now):
+        started, self.started = self.started, []
+        return started
+
+    def snapshot(self):
+        return {}
+
+    def write(self, **values):
+        (self.agents / "a.plist").write_bytes(plistlib.dumps({"Label": "local.tool", **values, "RunAtLoad": True}))
+
+    def look(self, path=None, **attrs):
+        """A minute later, after launchd has started the program at `path`: every verdict of the record. A replay gives
+        the same ones."""
+        self.now += 60
+        if path is not None:
+            values = {"path": str(path), "location": self.guard.location_class(str(path)), "launchd_child": True}
+            self.started = [start(ts=self.now, **{**values, **attrs})]
+        self.observer.tick()
+        told = [Verdict(row["ts"], row["subject"], row["score"], row["verdict"], tuple(json.loads(row["facts"])))
+                for row in self.store.verdicts(0, 2 ** 62)]
+        engine = evidence.warmed(R, *self.store.warmup(T0, W))
+        assert [v for ev in self.store.events(since=T0) for v in engine.apply(ev).verdicts] == told
+        return [(v.subject, v.verdict, v.score, v.facts) for v in told]
+
+    def items(self):
+        return [ev.attrs for ev in self.store.events(kinds=["startup_item"])]
+
+
+@pytest.fixture
+def cell(tmp_path, monkeypatch):
+    monkeypatch.setattr(startup, "FOLDERS", lambda home_dir: [(home_dir / "Library" / "LaunchAgents", "user-agent")])
+    cell = Cell(tmp_path)
+    yield cell
+    cell.end()
+
+
+FAR = "./" * 200                                               # more names than one walk of the guard takes
+ALERT = ("would_alert", 70, ("startup_new", "startup_unreadable"))
+ACT = ("would_act", 110, ("startup_changed", "startup_new", "startup_unreadable"))
+JOINED = (PROG, "would_alert", 80, ("new_code", "started_by_startup", "user_writable_start"))
+
+
+def test_the_implant_alerts_when_its_program_is_behind_a_link_of_200_names(cell):
+    (cell.bin / "start").symlink_to(FAR + "implant")
+    cell.write(Program=str(cell.bin / "start"))
+    assert cell.look(cell.implant) == cell.look() == [(cell.item, *ALERT)]                    # and told once
+
+
+def test_the_implant_alerts_when_its_program_is_behind_a_link_into_documents(cell):
+    implant = cell.implant.rename(cell.documents / "implant")
+    (cell.bin / "start").symlink_to(implant)
+    cell.write(Program=str(cell.bin / "start"))
+    assert cell.look(implant) == cell.look() == [(cell.item, *ALERT)]
+
+
+def test_the_implant_in_documents_is_joined_by_its_own_path(cell):
+    implant = cell.implant.rename(cell.documents / "implant")
+    cell.write(Program=str(implant))
+    assert cell.look(implant) == cell.look() == [JOINED]
+
+
+@pytest.mark.parametrize("target", ["200 names", "documents"])
+def test_the_implant_alerts_when_its_script_cannot_be_followed(cell, target):
+    (cell.documents / "job.sh").write_text("true")
+    (cell.bin / "job.sh").write_text("true")
+    (cell.bin / "start.sh").symlink_to(FAR + "job.sh" if target == "200 names" else cell.documents / "job.sh")
+    cell.write(ProgramArguments=["/bin/sh", str(cell.bin / "start.sh")])
+    claim = {"script": "script:claim:" + "ab" * 16, "script_path": None, "script_location": "unknown"}
+    assert cell.look("/bin/sh", cls="platform", **claim) == cell.look() == [(cell.item, *ALERT)]
+
+
+def test_the_implant_alerts_when_the_link_comes_after_its_item(cell):
+    """At the first look the item names a program that is not there. No byte of the item changes after that."""
+    cell.write(Program=str(cell.bin / "start"))
+    assert cell.look() == []
+    (cell.bin / "start").symlink_to(FAR + "implant")
+    assert cell.look(cell.implant) == cell.look() == [(cell.item, *ACT)]
+
+
+def test_a_program_that_does_not_exist_is_no_more_than_a_new_item(cell):
+    cell.write(Program=str(cell.bin / "later"))
+    assert cell.look() == cell.look() == []
+    later = cell.implant.rename(cell.bin / "later")                                         # there now: as before
+    assert cell.look(later) == [JOINED, (cell.item, "would_alert", 80, ("startup_changed", "startup_new"))]
+
+
+@pytest.mark.parametrize("command", [["/bin/sh", "-c", "exec /private/tmp/.h/implant"],
+                                     ["/usr/bin/python3", "-c", "import implant"],
+                                     ["/usr/bin/python3", "-m", "implant"]], ids=lambda command: " ".join(command[:2]))
+def test_an_item_that_runs_inline_code_alerts_once_and_would_act_when_it_changes_soon(cell, command):
+    cell.write(ProgramArguments=command)
+    assert cell.look() == cell.look() == [(cell.item, *ALERT)]
+    cell.end()
+    cell.begin()                                                                          # a restart tells nothing new
+    assert cell.look() == cell.look() == [(cell.item, *ALERT)] and len(cell.items()) == 1
+    cell.write(ProgramArguments=[*command, "more"])
+    assert cell.look() == cell.look() == [(cell.item, *ALERT), (cell.item, *ACT)]
+    assert [(attrs["readable"], attrs["why"], attrs["inline"]) for attrs in cell.items()] == [(True, None, True)] * 2
+
+
+def test_an_item_the_cell_can_follow_never_counts_as_unreadable(cell):
+    app = cell.home / "Applications" / "Tool.app" / "Contents" / "MacOS" / "tool"
+    app.parent.mkdir(parents=True)
+    app.write_bytes(b"")
+    (cell.bin / "job.sh").write_text("true")
+    (cell.bin / "start.sh").symlink_to("job.sh")
+    (cell.bin / "start").symlink_to(cell.implant)
+    for values in ({"Program": "/usr/bin/true"}, {"Program": str(cell.bin / "start")}, {"Program": str(app)},
+                   {"Program": EXE}, {"ProgramArguments": ["/bin/sh", str(cell.bin / "start.sh")]},
+                   {"Program": str(cell.documents / "tool")}):                              # the last at its word
+        cell.write(**values)
+        (event,) = startup.StartupOrgan(cell.guard, {}).poll(T0)
+        assert (event.attrs["readable"], event.attrs["why"], event.attrs["inline"]) == (True, None, False), values
+        assert Engine(only("startup_unreadable")).apply(event) == Applied((), ((cell.item, "startup"),)), values
+        assert Engine(R).apply(event).verdicts == (), values
+
+
 # --- the property: the engine equals a naive reference ---------------------------------------------------------------
 
 LOUD = ("downloads", "temporary", "user_writable", "volume", "unknown")
@@ -1054,7 +1220,7 @@ class Reference:
                 self.items.pop(subject, None)
             else:
                 facts.append((subject, "startup_new" if a.get("change") == "new" else "startup_changed", now))
-                if a.get("readable") is not True:
+                if a.get("readable") is not True or a.get("inline") is True:
                     facts.append((subject, "startup_unreadable", now))
                 text = a.get("script") if isinstance(a.get("script"), str) and a.get("script") else a.get("program")
                 if a.get("readable") is True and a.get("inline") is not True and isinstance(text, str) \
@@ -1188,10 +1354,14 @@ def test_a_warmed_engine_gives_what_one_engine_gives(stream, rule_set, data):
         restarted(stream, rule_set, data.draw(st.sampled_from(starts)))
 
 
-def test_replay_equals_live_for_an_item_that_cannot_be_read():
+@pytest.mark.parametrize("lost", [{"program": None, "readable": False},
+                                  {"readable": False, "why": "unfollowed:guarded"},
+                                  {"program": "/bin/sh", "inline": True}],
+                         ids=["not read", "not followed", "inline"])
+def test_replay_equals_live_for_an_item_that_cannot_be_read(lost):
     """Each level comes once, wherever the engine was started anew, and again when its evidence has left the window. An
     item that is new, could not be read and then changes in any way stands at 110 for as long."""
-    hour, lost = 3600, {"program": None, "readable": False}
+    hour = 3600
     stream = [item("new", ts=T0, **lost), item("changed", ts=T0 + hour), item("changed", ts=T0 + 2 * hour, **lost),
               item("removed", ts=T0 + 20 * hour, **lost), item("new", ts=T0 + 24 * hour, **lost),
               item("changed", ts=T0 + 26 * hour, **lost), item("changed", ts=T0 + 60 * hour, **lost),

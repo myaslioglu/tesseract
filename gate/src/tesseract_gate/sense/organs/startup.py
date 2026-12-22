@@ -3,7 +3,8 @@
 A plist in those folders is written by other programs, some of them hostile: it can be a link, a FIFO, huge, broken, or
 point anywhere. launchd still loads a plist that is a link, so an item that cannot be read is reported, never skipped.
 Names come only from `Guard.listdir`, bytes only from `Guard.read` (under `item_roots`), and a program's real path
-only from `Guard.resolve`. The organ makes no file-system call of its own.
+only from `Guard.resolve`. An item whose program or script the guard does not follow to its end counts as one that
+cannot be read: what it starts is not known. The organ makes no file-system call of its own.
 
 `plistlib` and the loader's own reader do not read every file alike, and the loader's reader is not safe to call (a
 42-byte binary file that contains itself makes it run without end). So the organ understands only a strict subset on
@@ -79,9 +80,10 @@ class Item:
     """One startup item. When it could not be read, `fingerprint` is `unreadable:<why>` and the names are None.
 
     Bytes that were read but not understood are `unreadable:not_a_plist:<sha256>`, so a change behind them is seen.
-    A readable item's fingerprint is `<sha256 of the bytes>:<16 hex of what it starts>`, so a re-pointed link is seen.
+    Any other item's fingerprint is `<sha256 of the bytes>:<16 hex of what it starts>`, so a re-pointed link is seen.
     `program_location` is `unknown` unless the guard found the program's file. `inline` is true for an interpreter
-    without a stored script: such an item has no text to join with.
+    without a stored script: such an item has no text to join with. `unfollowed` is the guard's reason when it did not
+    follow the program or the script to its end: the item keeps its names and is not `readable`.
     """
     path: str
     scope: str
@@ -92,6 +94,7 @@ class Item:
     script: str | None
     program_location: str = "unknown"
     inline: bool = False
+    unfollowed: str | None = None
 
 
 def why_of(fingerprint: str) -> str | None:
@@ -248,35 +251,42 @@ def _parse(data: bytes) -> tuple[str | None, str | None, list[str] | None] | Non
     return label, program, arguments
 
 
-def _stored_program(program: str, guard: safety.Guard) -> tuple[str, str]:
-    """(text, location). An absolute path with links followed where the guard allows; its location only when the
-    guard found the file. Else its hint, or other text as it is, with the location `unknown`."""
+def _unfollowed(refused: safety.Refused, path: str, guard: safety.Guard) -> str | None:
+    """The guard's reason for leaving the path of a program or a script before its end: the system may start another
+    file than the one the path names. None when a name does not exist yet, and for a path that is guarded as text: the
+    cell may not look there and takes it at its word, so a link inside a guarded folder is not seen."""
+    return None if refused.reason == "missing" or guard.lexically_guarded(path) else refused.reason
+
+
+def _stored_program(program: str, guard: safety.Guard) -> tuple[str, str, str | None]:
+    """(text, location, unfollowed). An absolute path with links followed where the guard allows; its location only when
+    the guard found the file. Else its hint, or other text as it is, with the location `unknown`."""
     if not program.startswith("/"):
-        return _text(program), "unknown"
+        return _text(program), "unknown", None
     try:
         real = _text(str(guard.resolve(Path(program), must_exist=True)))
-        return real, guard.location_class(real)
+        return real, guard.location_class(real), None
     except safety.Refused as refused:
         if refused.reason != "missing":
-            return _text(safety.canonical_hint(program)), "unknown"
+            return _text(safety.canonical_hint(program)), "unknown", _unfollowed(refused, program, guard)
     try:
-        return _text(str(guard.resolve(Path(program)))), "unknown"
+        return _text(str(guard.resolve(Path(program)))), "unknown", None
     except safety.Refused:
-        return _text(safety.canonical_hint(program)), "unknown"
+        return _text(safety.canonical_hint(program)), "unknown", None
 
 
-def _script(found: str | None, guard: safety.Guard) -> str | None:
-    """A claimed script as the executions organ stores it: resolved when its file is there, its hint when it lies in
-    a guarded folder and has a script extension, else None. Inline code or a token never reaches the event."""
+def _script(found: str | None, guard: safety.Guard) -> tuple[str | None, str | None]:
+    """(text, unfollowed). A claimed script as the executions organ stores it: resolved when its file is there, its hint
+    when the guard refuses it as guarded and it has a script extension, else None. Inline code or a token never reaches
+    the event."""
     if found is None or not found.startswith("/") or "\0" in found \
             or len(found.encode("utf-8", "surrogatepass")) > safety.MAX_PATH:
-        return None
+        return None, None
     try:
-        return _text(str(guard.resolve(Path(found), must_exist=True)))
+        return _text(str(guard.resolve(Path(found), must_exist=True))), None
     except safety.Refused as refused:
-        if refused.reason == "guarded" and found.rsplit("/", 1)[-1].lower().endswith(SCRIPT_EXTS):
-            return _text(safety.canonical_hint(found))
-    return None
+        named = refused.reason == "guarded" and found.rsplit("/", 1)[-1].lower().endswith(SCRIPT_EXTS)
+        return _text(safety.canonical_hint(found)) if named else None, _unfollowed(refused, found, guard)
 
 
 def _family(program: str) -> str | None:
@@ -308,19 +318,22 @@ def read_item(path: Path, scope: str, guard: safety.Guard) -> Item:
         return _unreadable(text, scope, f"{NOT_A_PLIST}:{digest}")
     label, program, arguments = parsed
     raw = program if program is not None else (arguments[0] if arguments else None)
-    stored, location, script, inline = None, "unknown", None, False
+    stored, location, script, inline, unfollowed = None, "unknown", None, False, None
     if raw is not None:
-        stored, location = _stored_program(raw, guard)
+        stored, location, unfollowed = _stored_program(raw, guard)
         family = _family(raw) or _family(stored)
         if family is not None:
-            script = _script(script_argument(family, arguments or []), guard)
-            inline = script is None
-    return Item(text, scope, _fingerprint(digest, stored, script, location), True,
-                _text(label) if label is not None else None, stored, script, location, inline)
+            script, lost = _script(script_argument(family, arguments or []), guard)
+            inline, unfollowed = script is None, unfollowed or lost
+    return Item(text, scope, _fingerprint(digest, stored, script, location), unfollowed is None,
+                _text(label) if label is not None else None, stored, script, location, inline, unfollowed)
 
 
 class StartupOrgan:
-    """Reports each startup item that is new, changed or removed since the last poll or the stored snapshot."""
+    """Reports each startup item that is new, changed or removed since the last poll or the stored snapshot. The
+    fingerprint does not say whether the guard could follow what an item starts: it stays the same when a program that
+    was missing appears behind a link the guard refuses. That change is told while the organ runs, not over a restart.
+    """
 
     def __init__(self, guard: safety.Guard, previous: Mapping[str, str]) -> None:
         self._guard = guard
@@ -346,12 +359,12 @@ class StartupOrgan:
                     continue
                 item = read_item(folder / name, scope, self._guard)
                 listed.add(item.path)
-                before = self._known.get(item.path)
+                before, last = self._known.get(item.path), self._items.get(item.path, item)
                 self._known[item.path] = item.fingerprint
                 self._items[item.path] = item
                 if before is None:
                     events.append(self._event(now, item, "new"))
-                elif before != item.fingerprint:
+                elif before != item.fingerprint or last.unfollowed != item.unfollowed:
                     events.append(self._event(now, item, "changed"))
             prefix = f"{folder}/"
             for path in [p for p in self._known if p.startswith(prefix) and "/" not in p[len(prefix):]]:
@@ -365,10 +378,11 @@ class StartupOrgan:
 
     @staticmethod
     def _event(now: int, item: Item, change: str) -> Event:
+        why = why_of(item.fingerprint) if item.unfollowed is None else f"unfollowed:{item.unfollowed}"
         return Event(now, "startup_item", f"startup:{item.path}", {
-            "change": change, "scope": item.scope, "readable": item.readable, "why": why_of(item.fingerprint),
-            "label": item.label, "program": item.program, "program_location": item.program_location,
-            "script": item.script, "inline": item.inline})
+            "change": change, "scope": item.scope, "readable": item.readable, "why": why, "label": item.label,
+            "program": item.program, "program_location": item.program_location, "script": item.script,
+            "inline": item.inline})
 
     @staticmethod
     def _failure(now: int, scope: str, why: str) -> Event:

@@ -197,7 +197,9 @@ class Engine:
             self._unjoin(subject)
         else:
             facts.append((subject, "startup_new" if change == "new" else "startup_changed", self._now))
-            if attrs.get("readable") is not True:          # an item that was not read joins nothing: that must count
+            # An item that was not read, or not followed to what it starts, or that runs code from inside its own file
+            # joins nothing: that must count.
+            if attrs.get("readable") is not True or attrs.get("inline") is True:
                 facts.append((subject, "startup_unreadable", self._now))
             # Each event stands for the item's whole state: nothing is carried over from an earlier one, so a
             # warm-up that hands over only the item's newest event gives what one long-running engine has.

@@ -227,6 +227,9 @@ class GarbageGuard:
     def location_class(self, path):
         return self._guard.location_class(path)
 
+    def lexically_guarded(self, path):
+        return self._guard.lexically_guarded(path)
+
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=4096))
@@ -551,8 +554,10 @@ def test_a_program_the_guard_refused_has_location_unknown(guard, home, agents):
     path = plist(agents / "a.plist", Program=str(fake / "run"))
     item = read_item(path, "user-agent", guard)
     assert item.program == safety.canonical_hint(str(fake / "run")) and item.program_location == "unknown"
+    assert item.readable is False                                            # a link leads there: it is not followed
     (ev,) = StartupOrgan(guard, {}).poll(NOW)
     assert ev.attrs["program_location"] == "unknown"
+    assert (ev.attrs["readable"], ev.attrs["why"]) == (False, "unfollowed:guarded")
     assert guard.location_class(str(fake / "run")) == "applications"          # what the claimed text would give
 
 
@@ -1220,6 +1225,119 @@ def test_a_binary_file_is_understood_only_when_it_is_one_tree():
         assert startup._laid_out(data) or not tree, objects                  # no tree is refused for its shape
         assert tree or organ_values(data) is None, objects                   # and nothing else is understood
     assert 1000 < trees < 3000
+
+
+# --- closing round 2: a program or a script the guard does not follow to its end --------------------------------------
+
+def linked(link: Path, target) -> str:
+    link.symlink_to(target)
+    return str(link)
+
+
+FAR = "./" * 200                                             # more names than one walk takes; the kernel takes them
+# How an item can name `job.sh` in the folder `s` of the home so that the guard leaves the path before its end, and the
+# guard's reason. The kernel comes to a file by the first five.
+UNFOLLOWED = {
+    "a link of 200 names": (lambda home, s: linked(s / "l.sh", FAR + "job.sh"), "bad_path"),
+    "a folder behind such a link": (lambda home, s: linked(home / "go", FAR + "s") + "/job.sh", "bad_path"),
+    "a link into a guarded folder": (lambda home, s: linked(s / "l.sh", home / "Documents" / "job.sh"), "guarded"),
+    "the same, without a script's extension":
+        (lambda home, s: linked(s / "l", home / "Documents" / "job.sh"), "guarded"),
+    "through a guarded folder and out again": (lambda home, s: f"{home}/Documents/../s/job.sh", "guarded"),
+    "links in a circle": (lambda home, s: linked(s / "m.sh", "l.sh") and linked(s / "l.sh", "m.sh"), "loop"),
+    "a name below a file": (lambda home, s: f"{s}/job.sh/x.sh", "bad_path"),
+}
+
+
+@pytest.fixture(params=list(UNFOLLOWED))
+def unfollowed(request, home):
+    """The path as the item names it, and the guard's reason."""
+    make, why = UNFOLLOWED[request.param]
+    script_file(home / "Documents")
+    return make(home, script_file(home / "s").parent), why
+
+
+def test_an_item_whose_program_is_not_followed_is_not_read_and_keeps_its_names(guard, agents, unfollowed):
+    claimed, why = unfollowed
+    path = plist(agents / "a.plist", Label="a", Program=claimed)
+    hint = safety.canonical_hint(claimed)
+    organ = StartupOrgan(guard, {})
+    (ev,) = organ.poll(NOW)
+    assert dict(ev.attrs) == {"change": "new", "scope": "user-agent", "readable": False, "why": f"unfollowed:{why}",
+                              "label": "a", "program": hint, "program_location": "unknown", "script": None,
+                              "inline": False}
+    assert organ.snapshot() == {str(path): fp(path.read_bytes(), hint, None, "unknown")}          # as it was
+    assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []    # and told once
+
+
+def test_an_item_whose_script_is_not_followed_is_not_read_and_keeps_its_names(guard, agents, unfollowed):
+    claimed, why = unfollowed
+    path = plist(agents / "a.plist", Label="a", ProgramArguments=["/bin/sh", claimed])
+    script = safety.canonical_hint(claimed) if why == "guarded" and claimed.endswith(".sh") else None
+    shell = str(guard.resolve(Path("/bin/sh")))
+    organ = StartupOrgan(guard, {})
+    (ev,) = organ.poll(NOW)
+    assert dict(ev.attrs) == {"change": "new", "scope": "user-agent", "readable": False, "why": f"unfollowed:{why}",
+                              "label": "a", "program": shell, "program_location": guard.location_class(shell),
+                              "script": script, "inline": script is None}
+    assert organ.snapshot() == {str(path): fp(path.read_bytes(), shell, script, guard.location_class(shell))}
+    assert organ.poll(NOW + 60) == StartupOrgan(guard, organ.snapshot()).poll(NOW + 120) == []
+
+
+def test_when_neither_is_followed_the_reason_is_the_programs(guard, home, agents):
+    s = script_file(home / "s").parent
+    path = plist(agents / "a.plist", Program=linked(s / "sh", home / "Documents" / "sh"),
+                 ProgramArguments=["sh", linked(s / "l.sh", FAR + "job.sh")])
+    (ev,) = StartupOrgan(guard, {}).poll(NOW)
+    assert ev.subject == subject(path) and ev.attrs["why"] == "unfollowed:guarded"
+
+
+@pytest.mark.parametrize("claimed", ["{home}/Documents/job.sh", "{home}/Library/Application Support/x/job.sh",
+                                     "/Volumes/Stick/job.sh", "/.nofollow{home}/s/job.sh"])
+def test_a_path_that_is_guarded_as_written_is_taken_at_its_word(guard, home, agents, claimed):
+    """The cell may not look there. The last one is the kernel's own spelling, which follows no link: it joins as well."""
+    claimed = claimed.format(home=home)
+    shell, hint = str(guard.resolve(Path("/bin/sh"))), safety.canonical_hint(claimed)
+    organ = StartupOrgan(guard, {})
+    for values, names in (({"Program": claimed}, (hint, None)),
+                          ({"ProgramArguments": ["/bin/sh", claimed]}, (shell, hint))):
+        plist(agents / "a.plist", **values)
+        (ev,) = organ.poll(NOW)
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["inline"]) == (True, None, False)
+        assert (ev.attrs["program"], ev.attrs["script"]) == names
+
+
+def test_a_name_that_does_not_exist_yet_is_as_before(guard, home, agents):
+    s = script_file(home / "s").parent
+    linked(s / "l", "none")
+    for claimed, program in ((f"{s}/none", str(guard.resolve(s / "none"))), (f"{s}/l", str(guard.resolve(s / "none"))),
+                             (f"{s}/none/../job.sh", safety.canonical_hint(f"{s}/job.sh"))):
+        plist(agents / "a.plist", Program=claimed)
+        (ev,) = StartupOrgan(guard, {}).poll(NOW)
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["program"]) == (True, None, program)
+        plist(agents / "a.plist", ProgramArguments=["/bin/sh", claimed])
+        (ev,) = StartupOrgan(guard, {}).poll(NOW)
+        assert (ev.attrs["readable"], ev.attrs["why"], ev.attrs["inline"]) == (True, None, True)
+
+
+def test_whatever_comes_to_stand_at_the_programs_path_is_told(guard, home, agents):
+    """No byte of the item changes, and its fingerprint does not say whether the path was followed. While the organ runs
+    the newest event says how the item stands all the same, whatever the look before had found."""
+    s = script_file(home / "s").parent
+    script_file(home / "Documents")
+    plist(agents / "a.plist", Program=f"{s}/start")
+    targets = [None, "job.sh", FAR + "job.sh", home / "Documents" / "job.sh", "start"]       # the last leads to itself
+
+    def look(organ, target):
+        (s / "start").unlink(missing_ok=True)
+        if target is not None:
+            (s / "start").symlink_to(target)
+        return [{**ev.attrs, "change": None} for ev in organ.poll(NOW)]
+    for before in targets:
+        for after in targets:
+            organ = StartupOrgan(guard, {})
+            first, second, as_new = look(organ, before), look(organ, after), look(StartupOrgan(guard, {}), after)
+            assert second == ([] if before == after else as_new) and first != [] != as_new, (before, after)
 
 
 # --- fix round 2: the subset checked against the loader's own reader, contained in a child process ------------------

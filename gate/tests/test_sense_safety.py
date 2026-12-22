@@ -1696,7 +1696,8 @@ def test_a_startup_item_behind_many_links_costs_a_few_hundred_calls(spelling, tm
     guard = safety.Guard(home)
     walks = _walks(monkeypatch)
     (event,) = startup.StartupOrgan(guard, {}).poll(1)
-    assert event.attrs["readable"] and event.attrs["program"] == safety.canonical_hint(f"{folder}/sh")
+    assert (event.attrs["readable"], event.attrs["why"]) == (False, "unfollowed:bad_path")   # so it alerts when new
+    assert event.attrs["program"] == safety.canonical_hint(f"{folder}/sh")
     assert event.attrs["inline"] is True                     # an interpreter whose script cannot be told
     assert max(walks) <= MOST and sum(walks) < 3 * MOST
 
