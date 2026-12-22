@@ -90,8 +90,8 @@ class Kept:
 
 
 def kept(store: Store, now: int | None = None) -> Kept | None:
-    """What the prunes left. None while nothing was deleted: every prune notes its cutoff, also one that finds nothing,
-    because it lies before the record began or because the record began under a clock that ran ahead.
+    """What the prunes left. None while nothing was deleted: every prune notes its cutoff, also one that lies before the
+    record began, and one that found only what the next start needs.
 
     A cutoff that is not RETAIN_DAYS old is from a prune under a clock that ran ahead. When that prune deleted all there
     was, whatever the record holds from before the cutoff was stored later, by a clock put right, and the record is

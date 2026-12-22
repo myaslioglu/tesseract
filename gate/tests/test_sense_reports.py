@@ -437,6 +437,22 @@ def test_a_record_that_began_under_a_clock_set_ahead_has_lost_nothing(folder):
     assert "deleted" not in report(folder, 0, now) + report(folder, 1, now) + reports.status(folder, now)
 
 
+def test_a_record_that_such_a_prune_left_whole_has_lost_nothing(folder):
+    """A prune keeps what the next start needs, by whatever clock it runs, and a record of some hours is no more than
+    that. Its first event is still there."""
+    world = World(folder, at(0, 9))
+    for hour in (9, 12, 15):
+        world.tick(at(0, hour), [signin(at(0, hour))])
+    world = rebooted(world)
+    world.idle(at(400, 16), at(400, 16, 15))
+    world.tick(at(0, 16, 16), [signin(at(0, 16, 16))], set_by=-400 * DAY)
+    now = at(0, 16, 17)
+    assert int(world.store.meta_get("pruned_before")) > now and evaluate.kept(world.store, now) is None
+    assert evaluate.start(world.store, RULES, None, now) == at(0, 9)
+    world.close()
+    assert "deleted" not in report(folder, 0, now) + reports.status(folder, now)
+
+
 def test_after_such_a_prune_a_replay_gives_what_was_lived(tmp_path):
     """What the clock stamped while it ran ahead was stored before the window that the replay starts with. An engine
     that is given it after that window has lost all evidence of the window."""
@@ -571,7 +587,8 @@ def test_a_day_on_which_no_organ_saw_anything_is_not_judged(folder):
     text, met = reports.evaluation(folder, RULES, None, world.wall)
     assert not met and unfolded(text)[0] == (
         "the bar cannot be judged yet: the replay holds no day to judge after the record's first 3")
-    world.tick(at(8, 9), [failure(at(8, 9)), Event(at(8, 9), "exec_end", SHELL, {"exec": "7.7.1", "while_down": False})])
+    world.tick(at(8, 9), [failure(at(8, 9)),
+                          Event(at(8, 9), "exec_end", SHELL, {"exec": "7.7.1", "while_down": False})])
     assert evaluate.judged(world.store, RULES, None, world.wall) == (1, 0)
     world.close()
 
