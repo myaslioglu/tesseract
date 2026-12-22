@@ -11,6 +11,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -1438,14 +1439,18 @@ def test_the_loader_never_sees_a_file_without_an_end(objects):
 
 
 def loader_reads_many(items: list[bytes]) -> list:
-    """The loader's reader, only in throwaway children with a two-second timeout (killed on timeout by run)."""
+    """The loader's reader, only in throwaway children with a two-second timeout (killed on timeout by run). A file hands
+    over the items: a parent that writes into a pipe while the child writes its answers can block, and with it the
+    timeout."""
     for data in items:
         if data.startswith(b"bplist"):
             contained(data)
     found = []
     for at in range(0, len(items), 500):
-        batch = b"".join(len(data).to_bytes(4, "big") + data for data in items[at:at + 500])
-        done = subprocess.run([sys.executable, "-I", "-c", CHILD], input=batch, capture_output=True, timeout=2)
+        with tempfile.TemporaryFile() as batch:
+            batch.writelines(len(data).to_bytes(4, "big") + data for data in items[at:at + 500])
+            batch.seek(0)
+            done = subprocess.run([sys.executable, "-I", "-c", CHILD], stdin=batch, capture_output=True, timeout=2)
         if done.returncode == 3:
             pytest.skip("the loader's reader is not on this machine")
         assert done.returncode == 0, done.stderr[-300:]
