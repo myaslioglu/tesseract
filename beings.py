@@ -254,6 +254,7 @@ class World:
         hive = {"alarm": level, "need": min(1.0, sum(self.board.needs.values()) - mine),
                 "kin": sum(b.kin_of(x) for x in self.alive if x is not b) / max(1, len(self.alive) - 1),
                 "crowd": len(self.alive) / p.most}
+        childed = 0.0 if b.last_child is None else max(0.0, 1 - (d - b.last_child) / p.breed_rest)
         if deaf and self.heard:
             hive.update(self.heard[int(self.rng.integers(0, len(self.heard)))])
         change = 0.0 if b.morning_energy is None else b.energy - b.morning_energy
@@ -263,7 +264,7 @@ class World:
                 "age": min(1.0, (d - b.born) / max(1, b.lifespan)),
                 "skill_lore": b.estimate["lore"], "skill_count": b.estimate["count"], "skill_recall": b.estimate["recall"],
                 "progress": min(1.0, 4 * sum(b.gain.values())), "food": max(b.richness.values()) / p.rich,
-                "attacked": 0.0 if b.attacked is None else max(0.0, 1 - (d - b.attacked) / 5), **hive}
+                "attacked": 0.0 if b.attacked is None else max(0.0, 1 - (d - b.attacked) / 5), "new_child": childed, **hive}
 
     def possible(self, b):
         p = self.p

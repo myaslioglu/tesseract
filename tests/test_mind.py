@@ -11,7 +11,7 @@ from mind import CHOICES, DRIVES, SENSES, Genes, Mind     # noqa: E402
 
 AT_EASE = dict(energy=1.0, energy_change=0.5, tired=0.0, seal=1.0, guarded=0.0, age=0.5, skill_lore=1.0,
                skill_count=1.0, skill_recall=1.0, progress=0.0, food=0.5, attacked=0.0, alarm=0.0, need=0.0,
-               kin=0.3, crowd=1.0)
+               kin=0.3, crowd=1.0, new_child=0.0)
 ALL = tuple(CHOICES)
 
 
@@ -41,6 +41,7 @@ class Body(unittest.TestCase):
         self.assertLess(mind.needs(senses(skill_lore=0.2, skill_count=0.2, skill_recall=0.2, progress=0.0))["curiosity"],
                         mind.needs(senses(skill_lore=0.2, skill_count=0.2, skill_recall=0.2, progress=1.0))["curiosity"])
         self.assertAlmostEqual(mind.needs(senses(crowd=0.2, age=0.1))["urge"], 0.0)
+        self.assertAlmostEqual(mind.needs(senses(crowd=0.2, new_child=1.0))["urge"], 0.0)   # a child just born contents it
 
     def test_no_sense_and_no_drive_share_a_name(self):
         self.assertEqual(len(set(mind.INPUTS)), len(SENSES) + len(DRIVES))      # a shared name would hide a reason

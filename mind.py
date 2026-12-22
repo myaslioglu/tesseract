@@ -17,7 +17,7 @@ import numpy as np
 CHOICES = ("feed", "study", "guard", "repair", "help", "breed", "rest")
 DRIVES = ("hunger", "curiosity", "danger", "hurt", "care", "urge", "weary")      # drive i speaks for choice i
 SENSES = ("energy", "energy_change", "tired", "seal", "guarded", "age", "skill_lore", "skill_count", "skill_recall",
-          "progress", "food", "attacked", "alarm", "need", "kin", "crowd")
+          "progress", "food", "attacked", "alarm", "need", "kin", "crowd", "new_child")
 INPUTS = SENSES + DRIVES                                     # what the mind reads: the senses, then the drives
 KNOTS = np.array([0.0, 1 / 3, 2 / 3, 1.0])                  # each input's part is a curve through four points
 GROWN = 0.15                                                 # the age, of a whole life, at which a being may breed
@@ -35,7 +35,7 @@ def needs(s):
             "danger": max(s["alarm"], s["attacked"]) * (1 - s["guarded"]),
             "hurt": 1 - s["seal"],
             "care": s["need"],
-            "urge": s["energy"] * (1 - s["crowd"]) if s["age"] >= GROWN else 0.0,
+            "urge": s["energy"] * (1 - s["crowd"]) * (1 - s["new_child"]) if s["age"] >= GROWN else 0.0,
             "weary": s["tired"]}
 
 

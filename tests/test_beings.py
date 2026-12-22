@@ -129,6 +129,12 @@ class Bodies(unittest.TestCase):
         near = np.abs(child.brains["lore"]["Wu"] - p.brains["lore"]["Wu"]).max()
         self.assertTrue(0 < near < p.brains["lore"]["Wu"].std())
         self.assertIn(child.id, p.children)
+        fresh = w.senses(p)["new_child"]
+        self.assertGreater(fresh, 0.8)
+        for _ in range(9):
+            with scripted(w, lambda being, possible: "rest"):
+                w.day()
+        self.assertEqual(w.senses(p)["new_child"] if p in w.alive else 0.0, 0.0)      # it fades as it may breed again
 
     def test_a_being_always_has_something_to_do(self):
         w = world(**CALM)
