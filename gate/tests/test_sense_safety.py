@@ -2,6 +2,7 @@ import contextlib
 import errno
 import io
 import os
+import plistlib
 import signal
 import stat
 import subprocess
@@ -15,7 +16,8 @@ import sense_touch
 
 from tesseract_gate.home import Home
 from tesseract_gate.sense import safety
-from tesseract_gate.sense.model import LOCATIONS
+from tesseract_gate.sense.model import LOCATIONS, Identity
+from tesseract_gate.sense.organs import executions, startup
 
 TEXT_HOME = Path("/Users/tester")
 SECRET = b"GUARDED"
@@ -500,7 +502,8 @@ def test_guarded_list_is_pinned(tmp_path):
         assert not guard.lexically_guarded(text), text
 
 
-def test_limits_are_pinned(): assert (safety.MAX_READ, safety.MAX_HOPS, safety.MAX_LIST) == (1_048_576, 40, 10_000)
+def test_limits_are_pinned():
+    assert (safety.MAX_READ, safety.MAX_HOPS, safety.MAX_LIST, safety.MAX_NAMES) == (1_048_576, 40, 10_000, 128)
 
 
 # --- text helpers -------------------------------------------------------------------------------------------------
@@ -1136,10 +1139,11 @@ def test_cell_folder_does_not_follow_a_link_to_an_unreadable_folder(tmp_path, mo
 
 def test_a_prefix_that_grows_too_long_during_the_walk_is_bad_path(tmp_path):
     home, root = _home(tmp_path)
-    long_target = "/nonexistent" + "/m" * ((safety.MAX_PATH - 20) // 2)
+    long_target = "/nonexistent" + ("/" + "m" * 200) * 5                    # 1,017 bytes in six names
     (root / "LONG").symlink_to(long_target)
     guard = safety.Guard(home)
-    _refused("bad_path", guard.resolve, root / "LONG" / "b" / "c" / "d" / "e" / "f" / "g")
+    assert guard.resolve(root / "LONG" / "b" / "c" / "d") == Path(long_target) / "b" / "c" / "d"      # 1,023 bytes
+    _refused("bad_path", guard.resolve, root / "LONG" / "b" / "c" / "d" / "e")
 
 
 def test_listdir_closes_its_descriptor_on_every_way_out(tmp_path, monkeypatch):
@@ -1566,3 +1570,180 @@ def test_the_recorder_judges_any_other_call_by_where_the_kernel_looked(name, cal
     assert [n for n, _ in seen] == [name]
     assert at_call == (seen if touch else [])
     assert sense_touch.touches(seen, ids) == at_call         # judged afterwards, with nothing moved: the same
+
+
+# --- round 6: the names one walk takes ------------------------------------------------------------------------------
+
+MOST = safety.MAX_NAMES + safety.MAX_HOPS                    # an lstat for each name, and a readlink for each link
+
+
+def _down(folder, names):
+    """A folder below `folder`, made so deep that its path holds `names` names."""
+    deep = folder.joinpath(*["a"] * (names - len(folder.parts) + 1))
+    deep.mkdir(parents=True)
+    return deep
+
+
+def _walks(monkeypatch):
+    """From now on, the lstat and readlink calls of each walk the guard makes."""
+    walks: list[int] = []
+    real_walk = safety.Guard._walk
+
+    def walk(self, *args, **kwargs):
+        walks.append(0)
+        return real_walk(self, *args, **kwargs)
+
+    monkeypatch.setattr(safety.Guard, "_walk", walk)
+    for name in ("lstat", "readlink"):
+        def call(path, *args, _real=getattr(os, name), **kwargs):
+            walks[-1] += 1
+            return _real(path, *args, **kwargs)
+        monkeypatch.setattr(os, name, call)
+    return walks
+
+
+# How a link in `folder` can spell the way to its neighbour. The last two put as many `x/..` into a link's target as it
+# holds: names without depth.
+SPELLINGS = {
+    "straight": lambda folder, name: f"{folder}/{name}",
+    "to and fro": lambda folder, name: f"{folder}{'/x/..' * ((1022 - len(f'{folder}/{name}')) // 5)}/{name}",
+    "to and fro, relative": lambda folder, name: "x/../" * ((1023 - len(name)) // 5) + name,
+}
+
+
+def _behind_links(folder, spell, suffix=""):
+    """The first of 39 links in `folder`, each leading to the next one, the last one to nothing."""
+    (folder / "x").mkdir(exist_ok=True)
+    for i in range(39):
+        (folder / f"n{i}{suffix}").symlink_to(spell(folder, f"n{i + 1}{suffix}"))
+    return folder / f"n0{suffix}"
+
+
+def test_a_walk_takes_at_most_128_names(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    deep = _down(tmp_path / "d", safety.MAX_NAMES)
+    (deep / "a").mkdir()
+    guard = safety.Guard(home)
+    walks = _walks(monkeypatch)
+    assert guard.resolve(deep) == deep and walks == [safety.MAX_NAMES]
+    for tail in ("/a", "/a/a", "/..", "/.", "/", "/none"):
+        walks.clear()
+        _refused("bad_path", guard.resolve, str(deep) + tail)
+        assert guard.is_guarded(str(deep) + tail) and walks == [safety.MAX_NAMES] * 2, tail
+
+
+@pytest.mark.parametrize("piece", ["/x/..", "/.", "/link/..", "/far/.."])
+def test_every_name_counts_wherever_it_comes_from(piece, tmp_path):
+    """The last repeat that fits is walked and the next one refused, however little depth it adds."""
+    home, root = _home(tmp_path)
+    (root / "x").mkdir()
+    (root / "link").symlink_to("x")
+    (root / "far").symlink_to(root / "x")
+    have = len(root.parts) - 1
+    takes = {"/x/..": 2, "/.": 1, "/link/..": 3, "/far/..": 1 + (have + 1) + 1}[piece]       # the target's names too
+    fits = (safety.MAX_NAMES - have) // takes
+    guard = safety.Guard(home)
+    assert guard.resolve(str(root) + piece * fits) == root
+    _refused("bad_path", guard.resolve, str(root) + piece * (fits + 1))
+
+
+def test_names_after_a_missing_one_count_too(monkeypatch):
+    guard = safety.Guard(TEXT_HOME)
+    most = "/none" + "/a" * (safety.MAX_NAMES - 1)
+    walks = _walks(monkeypatch)
+    assert guard.resolve(most) == Path(most)
+    _refused("bad_path", guard.resolve, most + "/a")
+    assert walks == [1, 1]                                   # only the missing name was asked for
+
+
+def test_the_most_a_walk_costs(tmp_path, monkeypatch):
+    """Forty links of one name each, then folders up to the last name allowed."""
+    home, root = _home(tmp_path)
+    left = safety.MAX_NAMES - (len(root.parts) - 1) - 1 - safety.MAX_HOPS
+    below = root.joinpath("end", *["a"] * left)
+    (below / "a").mkdir(parents=True)
+    for i in range(safety.MAX_HOPS):
+        (root / f"n{i}").symlink_to(f"n{i + 1}" if i + 1 < safety.MAX_HOPS else "end")
+    guard = safety.Guard(home)
+    path = root.joinpath("n0", *["a"] * left)
+    walks = _walks(monkeypatch)
+    assert guard.resolve(path) == below and walks == [MOST]
+    _refused("bad_path", guard.resolve, path / "a")
+    assert walks == [MOST, MOST]
+
+
+@pytest.mark.parametrize("spelling", list(SPELLINGS))
+@pytest.mark.parametrize("names", [40, 120, 200, 400])
+def test_links_cannot_make_a_walk_long(spelling, names, tmp_path, monkeypatch):
+    """The re-review's 39 links in one deep folder. Without the bound these walks take 1,700 to 17,500 calls."""
+    home, root = _home(tmp_path)
+    first = _behind_links(_down(tmp_path / "d", names), SPELLINGS[spelling])
+    guard = safety.Guard(home)
+    walks = _walks(monkeypatch)
+    _refused("bad_path", guard.resolve, first)
+    assert len(walks) == 1 and walks[0] <= safety.MAX_NAMES + 3
+
+
+@pytest.mark.parametrize("spelling", list(SPELLINGS))
+def test_a_startup_item_behind_many_links_costs_a_few_hundred_calls(spelling, tmp_path, monkeypatch):
+    """Its program and its script both lie behind 39 links, below the depth at which a limit on depth would help."""
+    home, root = _home(tmp_path)
+    folder, spell = _down(tmp_path / "d", 100), SPELLINGS[spelling]
+    script = _behind_links(folder, spell)
+    (folder / "sh").symlink_to(spell(folder, "n0"))
+    (root / "a.plist").write_bytes(plistlib.dumps({"Program": f"{folder}/sh", "ProgramArguments": ["sh", str(script)]}))
+    monkeypatch.setattr(startup, "FOLDERS", lambda home_dir: [(root, "user-agent")])
+    guard = safety.Guard(home)
+    walks = _walks(monkeypatch)
+    (event,) = startup.StartupOrgan(guard, {}).poll(1)
+    assert event.attrs["readable"] and event.attrs["program"] == safety.canonical_hint(f"{folder}/sh")
+    assert event.attrs["inline"] is True                     # an interpreter whose script cannot be told
+    assert max(walks) <= MOST and sum(walks) < 3 * MOST
+
+
+def test_the_worst_argument_a_process_can_choose_costs_four_walks(tmp_path, monkeypatch):
+    """node's: when nothing is there, three more names are tried; each leads through 39 links to the last name allowed.
+    """
+    home, root = _home(tmp_path)
+    folder = _down(tmp_path / "d", safety.MAX_NAMES - 40)
+    for suffix in ("", ".js", ".mjs", ".cjs"):
+        _behind_links(folder, lambda folder, name: name, suffix)
+    guard = safety.Guard(home)
+    node = Identity("team", "TEAM", "node", None)
+    walks = _walks(monkeypatch)
+    assert executions.recognise_script(node, "/x/node", ["node", f"{folder}/n0"], "/", guard) is None
+    assert walks == [MOST - 1] * 4
+
+
+@pytest.mark.parametrize("spelling", list(SPELLINGS))
+def test_an_argument_behind_many_links_costs_one_walk(spelling, tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    folder = _down(tmp_path / "d", 100)
+    claim = _behind_links(folder, SPELLINGS[spelling])
+    guard = safety.Guard(home)
+    node = Identity("team", "TEAM", "node", None)
+    walks = _walks(monkeypatch)
+    found = executions.recognise_script(node, "/x/node", ["node", str(claim)], "/", guard)
+    assert found.subject.startswith("script:claim:") and found.path is None              # known by its digest alone
+    assert len(walks) == 1 and walks[0] <= MOST
+
+
+def test_an_exact_walk_takes_no_more_names_either(tmp_path, monkeypatch):
+    home, root = _home(tmp_path)
+    deep = _down(root, safety.MAX_NAMES - 1)
+    (deep / "f").write_bytes(b"x")
+    (deep / "d").mkdir()
+    (deep / "d" / "f").write_bytes(b"x")
+    guard = safety.Guard(home)
+    assert guard.read(deep / "f", [root], exact=True) == b"x"
+    assert guard.listdir(deep / "d", [root], exact=True) == ["f"]
+    walks = _walks(monkeypatch)
+    _refused("bad_path", guard.read, deep / "d" / "f", [root], exact=True)
+    _refused("bad_path", guard.listdir, deep / "d" / "f", [root], exact=True)
+    assert walks == []                                       # decided from the text
+
+
+def test_a_home_of_too_many_names_is_refused():
+    assert safety.Guard(Path("/none" + "/a" * (safety.MAX_NAMES - 1))).home_dir
+    with pytest.raises(ValueError):
+        safety.Guard(Path("/none" + "/a" * safety.MAX_NAMES))

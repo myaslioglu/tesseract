@@ -13,7 +13,9 @@ walk uses plain paths and is NOT safe against a concurrent swap of a folder on t
 Callers may never use the kernel's spellings themselves: a path whose first name is `.nofollow`, `.resolve` or `.vol`
 is refused.
 
-Text of `MAX_PATH` bytes or more is not a path (the kernel takes at most 1,023): it is refused before any work.
+Text of `MAX_PATH` bytes or more is not a path (the kernel takes at most 1,023): it is refused before any work. A walk
+takes at most `MAX_NAMES` names, those of link targets and every `..` included: each name costs a look at the whole
+path so far, and a few links in a deep folder could otherwise hold the cell for seconds.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ MAX_READ = 1_048_576
 MAX_HOPS = 40
 MAX_LIST = 10_000
 MAX_PATH = 1024
+MAX_NAMES = 128
 GUARDED_HOME = ("Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash")
 REASONS = ("guarded", "missing", "outside_roots", "not_regular", "not_a_folder", "too_large", "loop", "bad_path",
            "bad_arguments", "unknown_tool", "link")
@@ -271,7 +274,8 @@ class Guard:
         return False
 
     def _walk(self, text: str, *, must_exist: bool, guarded: bool = True) -> tuple[Path, os.stat_result | None]:
-        """Follow links one name at a time; return the physical path and the last lstat (None when missing)."""
+        """Follow links one name at a time, MAX_NAMES names at most; return the physical path and the last lstat (None
+        when missing)."""
         if not _valid(text):
             raise Refused("bad_path")
         pending = _names(text)
@@ -280,8 +284,12 @@ class Guard:
         missing = False
         not_folder = False
         hops = 0
+        taken = 0
         prefix = self._prefix
         while pending:
+            taken += 1
+            if taken > MAX_NAMES:               # counted here and not by depth: a link's target may go to and fro
+                raise Refused("bad_path")
             name = pending.pop()
             if not_folder:                      # the kernel answers ENOTDIR for any name after a file
                 raise Refused("bad_path")
@@ -365,7 +373,7 @@ class Guard:
             raise Refused("bad_path")
         names = [n for n in text.split("/") if n not in ("", ".")]
         trailing = text.endswith("/") or text.endswith("/.")
-        if ".." in names:
+        if ".." in names or len(names) > MAX_NAMES:
             raise Refused("bad_path")
         base, rest = None, None
         for root in roots:
