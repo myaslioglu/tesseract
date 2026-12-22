@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 from sense_helpers import (D0, DAY, RULES, TOOL, World, build, code, connection, day_text, events_held, exec_start,
-                           failure, gate_file, last_when, pace, rules_text, signin, startup_item, stored_verdicts, unfolded)
+                           failure, gate_file, last_when, pace, rules_text, signin, startup_item, stored_verdicts,
+                           unfolded)
 
 from tesseract_gate.cli import main
 from tesseract_gate.sense import BASELINE_DAYS, RETAIN_DAYS, evaluate, evidence, observer, reports, rules, store
@@ -795,7 +796,7 @@ def test_status_counts_every_row_and_reads_few(folder, monkeypatch):
                 st.add_verdict(at(1, n), TOOL, 80, "would_alert", ["new_code"], RULES.id)
         st._conn.execute("UPDATE events SET attrs = '{' WHERE id = 7")
         now = at(1) + 100 * 2999
-        read = 36 + 1 + 1                                              # an hour of starts, the first and the last second
+        read = 36 + 1 + 1                                             # an hour of starts, the first and the last second
     held = events_held(monkeypatch)
     lines = unfolded(reports.status(folder, now))
     assert held.ever == 5 + read
@@ -1335,7 +1336,7 @@ def test_a_step_back_takes_back_only_what_was_lived_again(folder):
     assert any(line.startswith("gaps: 3 in the record") for line in status)
 
 
-# --- a Mac that starts with a clock that is behind ---------------------------------------------------------------------
+# --- a Mac that starts with a clock that is behind --------------------------------------------------------------------
 
 Y2001 = 978_307_200
 

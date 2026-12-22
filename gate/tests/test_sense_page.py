@@ -34,7 +34,7 @@ def test_a_long_text_is_cut_in_the_middle_and_its_end_stays_visible():
     assert rows([page.quoted("漢" * 33)]) == [f'"{"漢" * 33}"']
     escapes = rows([page.quoted("ab" + "\x1b" * 40)])                    # one is not cut in two, at either end
     assert escapes == ['"ab' + "\\x1b" * 7 + "…" + "\\x1b" * 8 + '"', "    (42 characters)"]
-    assert rows([page.quoted("\\x1b" * 20)])[1] == "    (80 characters)"          # a text that looks like one is counted so
+    assert rows([page.quoted("\\x1b" * 20)])[1] == "    (80 characters)"       # a text that looks like one is none
 
 
 def test_a_whole_page_cuts_no_text():
@@ -46,7 +46,7 @@ def test_a_whole_page_cuts_no_text():
         "  09:00  would alert  code 0123456789abcdef at", f'      "{path[:70]}', f"       {path[70:140]}",
         f"       {path[140:210]}", f'       {path[210:]}" ({len(path)} characters), score 80: new_code']
     assert rows([page.quoted("y" * 67)], whole=True) == [f'"{"y" * 67}"']
-    assert rows([page.quoted("y" * 78)], whole=True) == [f'"{"y" * 78}"', "    (78 characters)"]          # a row is enough
+    assert rows([page.quoted("y" * 78)], whole=True) == [f'"{"y" * 78}"', "    (78 characters)"]      # a row is enough
     assert rows([f"    names ({page.quoted('z' * 90)}), label"], whole=True) == [
         "    names", f'        ("{"z" * 67}', f'         {"z" * 23}" (90 characters)), label']
 

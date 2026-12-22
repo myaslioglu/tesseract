@@ -27,7 +27,7 @@ _DIGEST = re.compile(r"[0-9a-f]{16,}")
 # What a fold keeps whole: a word, a quoted text with its spaces, a time, and the page's own words in parentheses.
 _TOKEN = re.compile(r'(\s*)((?:"[^"]*"|\([^()"]{1,40}\)|[0-9-]{10} [0-9:]{5} UTC|[^\s"])+)')
 _QUOTED = re.compile(r'"([^"]*)"')
-_MARK = re.compile(r"\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})|.")          # a letter as it is shown: an escape is one
+_MARK = re.compile(r"\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})|.")        # a letter as it is shown: an escape is one
 
 
 def _columns(text: str) -> int:

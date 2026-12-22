@@ -320,8 +320,9 @@ class Observer:
         self._incomplete = False
 
     def _due(self, mono: float) -> list[str]:
-        """The organs that look now, in their order. A look at connections brings one at executions with it, whatever the
-        pause of that organ says: a listed connection is told only when it is known which execution it belongs to."""
+        """The organs that look now, in their order. A look at connections brings one at executions with it, whatever
+        the pause of that organ says: a listed connection is told only when it is known which execution it belongs to.
+        """
         due = {name for name, seconds in INTERVALS.items() if name in self._organs and (
             name not in self._ran or mono - self._ran[name] >= seconds * self._stretch)}
         if "connections" in due:

@@ -214,8 +214,8 @@ def _storable(subject: object) -> str | None:
 
 
 class ConnectionOrgan:
-    """Reports each connection of an execution once while its pid stays in the listing, with that execution's key: many of
-    one program can run at a time. `subject_of` and `exec_of` tell whose the connections of a pid are.
+    """Reports each connection of an execution once while its pid stays in the listing, with that execution's key: many
+    of one program can run at a time. `subject_of` and `exec_of` tell whose the connections of a pid are.
 
     Outbound connections are remembered by remote address and port; inbound ones by the peer's address alone, so a
     peer's changing ports give one event. Loopback is neither reported nor remembered. A connection once seen inbound

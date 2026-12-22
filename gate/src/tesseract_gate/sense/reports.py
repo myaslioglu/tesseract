@@ -275,7 +275,7 @@ def _unwatched(own: Iterable[Event]) -> list[tuple[int | None, int]]:
     now: list[tuple[int | None, int]] = []                 # and from since then
     begun: int | None = None                               # what it was set to
     behind: _Behind | None = None
-    jumped = 0                                             # by gaps and steps of more than a day: so far it may be ahead
+    jumped = 0                                             # by gaps and steps of more than a day: it may be ahead by it
     for event in own:
         if event.kind not in _OWN:
             continue
@@ -528,7 +528,8 @@ def report(folder: Path, day: str, now: int, *, every: bool = False) -> str:
 
 def _own_events(st: Store, start: int, end: int) -> list[Event]:
     """What the observer says of itself in the whole record, in stored order: a gap is stamped at its end, which can be
-    days after the day in question, a step back can take away what was stored before it, and a pace holds until the next.
+    days after the day in question, a step back can take away what was stored before it, and a pace holds until the
+    next.
 
     A row that cannot be read counts where it can be missing: for the day's own rows that is done, and a gap that ended
     before the day is none of its."""
@@ -659,7 +660,8 @@ def _pace(since: int, stretch: object) -> str:
     if not _whole(stretch) or stretch not in PACES:
         return f"how often programs and connections were looked at from {page.clock(since)} on cannot be read"
     programs, connections = (INTERVALS[organ] * stretch for organ in ("executions", "connections"))
-    return f"programs were looked at every {programs} s and connections every {connections} s from {page.clock(since)} on"
+    return f"programs were looked at every {programs} s and connections every {connections} s" \
+           f" from {page.clock(since)} on"
 
 
 def _baseline_and_reset(st: Store, day: _Day) -> list[str]:
