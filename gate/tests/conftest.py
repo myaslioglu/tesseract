@@ -66,6 +66,20 @@ def valid_local_release() -> dict:
             "sig": _sig()}
 
 
+@pytest.fixture(autouse=True)
+def quick_checkpoints(monkeypatch):
+    """Without the full flush of the sense record, for tests only: a Mac takes milliseconds for each, and a record that
+    is closed has one. The tests make thousands of them. (The flush itself is tested in test_sense_store.)"""
+    from tesseract_gate.sense import store
+    settings = store._settings
+
+    def quick(conn, busy):
+        settings(conn, busy)
+        conn.execute("PRAGMA checkpoint_fullfsync = OFF")
+
+    monkeypatch.setattr(store, "_settings", quick)
+
+
 @pytest.fixture
 def fast_kdf(monkeypatch):
     """Light Argon2 parameters for tests only (spec §14): profiles and floor both lowered, never via config."""
