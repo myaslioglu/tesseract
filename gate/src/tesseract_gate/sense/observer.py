@@ -1,20 +1,29 @@
 """The observer: the loop that starts the cell safely, runs each organ at its own interval, stores what it saw and
 feeds the engine.
 
-Scheduling uses the monotonic clock and timestamps the wall clock (Decision 8). Every time given to the store is a
-whole number of seconds. The observer starts no process, sends no signal and makes no file-system call of its own:
-the folder comes from `safety.cell_folder`, the record from `store`, the rules from `rules`.
+Scheduling uses the monotonic clock and timestamps the wall clock (Decision 8). A third clock, which nobody sets and
+which runs on while the Mac sleeps, tells time that passed from a wall clock that was set.
+
+A tick stores each event with its keys and verdicts in one transaction, in the order the organs gave them. When every
+organ has run, one more transaction says that the tick is complete: it holds the organs' snapshots, the observer's own
+events and the meta rows, each only when it changed. So a tick that fails, or a kill at any moment, repeats events and
+loses none: the organs and the engine then begin again from the record, as at a start.
+
+Every time given to the store is a whole number of seconds. The observer starts no process, sends no signal and makes
+no file-system call of its own: the folder comes from `safety.cell_folder`, the record from `store`, the rules from
+`rules`. What it prints holds no text from the record.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import resource
 import signal
 import sqlite3
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -22,21 +31,26 @@ from typing import Protocol
 from tesseract_gate.home import Home
 from tesseract_gate.prompts import say, visible
 
-from . import BUDGET, INTERVALS, evidence, rules, safety, store
+from . import BUDGET, INTERVALS, RETAIN_DAYS, evidence, rules, safety, store
 from .model import Event
 from .rules import Rules
 from .store import Store, StoreBroken
 
 DAY = 86_400
 GAP = 120                   # seconds of wall time between ticks beyond which a gap is recorded
-FAILURE_EVERY = 3600        # one organ_failure per organ, reason and scope per hour
+FAILURE_EVERY = 3600        # one organ_failure per organ, reason and scope per hour; one word on failing ticks per hour
 COST_EVERY = 600            # seconds between two measurements of the cell's own cost
 RELAX_AFTER = 1800          # seconds below half the budget before the stretch halves
 MAX_STRETCH = 4
-MAX_FAILING_TICKS = 10
+PRUNE_AFTER = 600           # seconds of running before a prune by a wall clock that nothing confirms
+NOTE_EVERY = 30             # seconds between two writes of `last_tick`
+MAX_FAILING_TICKS = 10      # in a row
+MAX_FAILING_TIME = 600      # seconds without a complete tick
 OPEN_ROUNDS = 3             # moves aside of a broken record before the start gives up
 SLEEP = 1.0
-SUBJECT = "observer"        # the subject of gap and clock_back events
+SUBJECT = "observer"        # the subject of gap, clock_back and clock_set events
+REFUSED_EVENT = "refused event"
+META = ("last_tick", "last_count", "stretch", "clock_offset", "clock_offset_at", "cost_permille", "cost_at")
 REFUSED, BROKEN, OFF_MACOS = 20, 23, 2
 
 
@@ -51,8 +65,15 @@ Organs = Mapping[str, Organ]
 
 @dataclass(frozen=True)
 class Clock:
+    """`wall` stamps the events. `mono` schedules and measures the cost: it stands still while the Mac sleeps. `steady`
+    runs on in sleep and nobody sets it; without one, every step ahead of the wall clock counts as time that passed."""
     wall: Callable[[], float]
     mono: Callable[[], float]
+    steady: Callable[[], float] | None = None
+
+
+def live_clock() -> Clock:
+    return Clock(time.time, time.monotonic, lambda: time.clock_gettime(time.CLOCK_MONOTONIC_RAW))
 
 
 def live_organs(home: Home, store: Store, guard: safety.Guard) -> Organs:
@@ -72,14 +93,6 @@ def live_organs(home: Home, store: Store, guard: safety.Guard) -> Organs:
             "signins": SigninOrgan(store.snapshot_get("signins"))}
 
 
-def _meta_int(st: Store, key: str) -> int | None:
-    value = st.meta_get(key)
-    try:
-        return int(value) if value is not None else None
-    except ValueError:
-        return None
-
-
 def _cpu() -> float:
     """CPU seconds of this process and its children together."""
     used = 0.0
@@ -89,70 +102,139 @@ def _cpu() -> float:
     return used
 
 
+class RecordGone(Exception):
+    """The record's file is no longer in its place: what is stored now goes where nobody finds it."""
+
+
+@dataclass(frozen=True)
+class _Look:
+    """The clocks at the start of a tick, and what the wall clock did since the last complete one. It counts only when
+    this tick completes."""
+    now: int
+    mono: float
+    steady: float | None
+    offset: int                                           # seconds by which the wall clock was set ahead
+    since: int                                            # the corrected time at which the offset became that
+    doubtful: bool                                        # a step ahead of more than a day that may be time or not
+    events: tuple[Event, ...]                             # gap, clock_back, clock_set
+
+
 class Observer:
-    """One cell's loop over one open record. Built warm: the engine has applied the record's last window."""
+    """One cell's loop over one open record.
+
+    What the record can give is taken from it by `rebuild`, at the start and after a tick that failed: the organs'
+    state, the engine, and what is stored already. What only this process knows stays over a rebuild: the last
+    complete tick's clocks, the failures told within the hour, the cost, and the day of the last prune."""
 
     def __init__(self, folder: Path, store: Store, organs: Organs, rules: Rules, clock: Clock) -> None:
         self._folder = Path(folder)
         self._store = store
-        self._organs = organs
         self._rules = rules
         self._clock = clock
-        self._last_tick = _meta_int(store, "last_tick")
-        self._high = _meta_int(store, "clock_high")
-        self._hold = _meta_int(store, "prune_hold")       # the UTC day after a jump ahead: no prune on it
-        stretch = _meta_int(store, "stretch")
+        self._doubt_at = clock.mono()                     # a start is one: the prune waits
+        self._told: dict[tuple[str, str, str], float] = {}     # organ, reason, scope -> when that failure was stored
+        self._raised: set[str] = set()                    # organs that raised since they were built
+        self._renewed: float | None = None                # when they were last built again for that reason
+        self._pruned: int | None = None                   # the UTC day of the last prune
+        self._cost: tuple[int, int] | None = None         # the last measured share in thousandths, and its time
+        self._cost_at, self._cost_cpu, self._low_since = self._doubt_at, _cpu(), None
+        self.rebuild(organs)
+        last, stretch, offset = self._number("last_tick"), self._number("stretch"), self._number("clock_offset")
+        self._last: tuple[int, float | None] | None = None if last is None else (last, None)       # wall, steady
+        self._last_count = self._number("last_count")
         self._stretch = stretch if stretch in (1, 2, 4) else 1
-        self._last_count = _meta_int(store, "last_count")
+        self._offset = max(0, offset or 0)
+        since = self._number("clock_offset_at")
+        self._since = since if since is not None else int(clock.wall()) - self._offset
+
+    # --- beginning from the record -------------------------------------------------------------------------------
+
+    @property
+    def stale(self) -> bool:
+        """Whether the organs must be built again before the next tick, because the last one failed or an organ
+        raised. The second at most once an hour: an organ that always raises must not make all others start over."""
+        return self._incomplete or bool(self._raised) and (
+            self._renewed is None or self._clock.mono() - self._renewed >= FAILURE_EVERY)
+
+    def rebuild(self, organs: Organs) -> None:
+        """Begin from the record, with organs just built from it: all of them are due."""
+        self._incomplete = True                           # until this is done
+        if self._raised:
+            self._renewed = self._clock.mono()
+        self._organs, self._raised = organs, set()
         self._ran: dict[str, float] = {}                  # organ -> monotonic time of its last run
-        self._failed: dict[tuple[str, str, str], float] = {}
-        self._pruned: int | None = None
-        now = int(clock.wall())
-        mono = clock.mono()
-        self._cost_at, self._cost_cpu, self._low_since = mono, _cpu(), None
-        at = max(now, self._high if self._high is not None else now) + 1
-        self._engine = evidence.warmed(rules, *store.warmup(at, rules.window))
-        self._check_clock(now)
+        self._meta = {key: self._store.meta_get(key) for key in META}
+        self._snapshots = {name: self._store.snapshot_get(name) for name in organs}
+        self._warm()
+        self._incomplete = False
 
-    # --- recording -----------------------------------------------------------------------------------------------
+    def _warm(self) -> None:
+        """The engine as one that never stopped would be, from the record's last window."""
+        self._engine = evidence.warmed(self._rules, *self._store.tail(self._rules.window,
+                                                                      tuple(evidence.SUBJECT_KINDS)))
 
-    def _record(self, event: Event) -> None:
-        """Store the event, apply it, touch its keys no earlier than the highest wall time, store its verdicts."""
-        self._store.add_event(event)
-        applied = self._engine.apply(event)
-        seen = self._high if self._high is not None else event.ts
-        for key, kind in applied.keys:
-            self._store.touch(key, kind, seen)
-        for verdict in applied.verdicts:
-            self._store.add_verdict(verdict.ts, verdict.subject, verdict.score, verdict.verdict, verdict.facts,
-                                    self._rules.id)
+    def _number(self, key: str) -> int | None:
+        value = self._meta[key]
+        try:
+            return int(value) if value is not None else None
+        except ValueError:
+            return None
 
-    def _check_clock(self, now: int) -> None:
-        """A jump ahead holds the day's prune; a step back or a gap since the last tick is recorded once."""
-        if self._high is not None and now > self._high + DAY:
-            self._hold = now // DAY
-            self._store.meta_set("prune_hold", str(self._hold))
-        self._high = now if self._high is None else max(self._high, now)
-        last, self._last_tick = self._last_tick, now
-        if last is None:
-            return
-        if now < last:
-            self._record(Event(now, "clock_back", SUBJECT, {"from": last, "to": now}))
-        elif now - last > GAP:
-            self._record(Event(now, "gap", SUBJECT, {"from": last, "to": now}))
+    # --- the tick ------------------------------------------------------------------------------------------------
 
-    def _failure_due(self, name: str, event: Event, mono: float) -> bool:
-        why, scope = event.attrs.get("why"), event.attrs.get("scope")
-        key = (name, why if isinstance(why, str) else "", scope if isinstance(scope, str) else "")
-        last = self._failed.get(key)
-        if last is not None and mono - last < FAILURE_EVERY:
-            return False
-        self._failed[key] = mono
-        return True
+    def tick(self) -> None:
+        if self._incomplete:
+            raise RuntimeError("the last tick failed: rebuild first")
+        self._incomplete = True                           # until its last write: a tick that raises moved nothing
+        look = self._look()
+        snapshots: dict[str, dict[str, str]] = {}
+        for name in INTERVALS:
+            organ, last = self._organs.get(name), self._ran.get(name)
+            if organ is None or last is not None and look.mono - last < INTERVALS[name] * self._stretch:
+                continue
+            self._ran[name] = look.mono
+            events = self._poll(name, organ, look.now)
+            values, failed = self._snapshot(name, organ, look.now)
+            for event in events + failed:
+                self._record(name, event, look)
+            if values is not None:
+                snapshots[name] = values
+                if name == "executions":
+                    self._last_count = len(values)
+        self._measure(look)
+        self._prune(look)
+        self._complete(look, snapshots)
+        self._incomplete = False
 
-    @staticmethod
-    def _failure(name: str, now: int, error: BaseException) -> Event:
-        return Event(now, "organ_failure", f"organ:{name}", {"why": type(error).__name__})
+    def _look(self) -> _Look:
+        """Read the clocks. What the wall clock moved beyond the steady one since the last complete tick, when it is
+        more than a day, is the clock being set; the rest is time that passed. Without an earlier reading to compare
+        with, as at a start, every step ahead is taken for time that passed. The sum of what the clock was set ahead
+        ends when the clock is put right, and when it is as old as the events that it keeps."""
+        now, mono = int(self._clock.wall()), self._clock.mono()
+        steady = self._clock.steady() if self._clock.steady is not None else None
+        offset, since = self._offset, self._since
+        if self._last is None:                            # the record's first tick
+            return _Look(now, mono, steady, offset, since, False, ())
+        last, before = self._last
+        moved, known = now - last, steady is not None and before is not None
+        passed = max(0, int(steady - before) if known else moved)
+        set_by = moved - passed
+        events, watched_until = [], last
+        if moved < 0:
+            events.append(Event(now, "clock_back", SUBJECT, {"from": last, "to": now}))
+            watched_until = now - passed                  # by the clock as it is now
+        elif set_by > DAY:
+            events.append(Event(now, "clock_set", SUBJECT, {"by": set_by}))
+            watched_until = now - passed
+        if now - watched_until > GAP:
+            events.append(Event(now, "gap", SUBJECT, {"from": watched_until, "to": now}))
+        if abs(set_by) > DAY:
+            offset = offset + set_by if offset + set_by > DAY else 0
+            since = now - offset
+        elif now - offset - since > RETAIN_DAYS * DAY:
+            offset = 0
+        return _Look(now, mono, steady, offset, since, not known and moved > DAY, tuple(events))
 
     def _poll(self, name: str, organ: Organ, now: int) -> list[Event]:
         try:
@@ -161,53 +243,59 @@ class Observer:
                 raise TypeError("an organ returned something that is not an event")
             return events
         except Exception as error:                        # an organ never stops the tick
-            return [self._failure(name, now, error)]
+            return [self._raises(name, now, error)]
 
     def _snapshot(self, name: str, organ: Organ, now: int) -> tuple[dict[str, str] | None, list[Event]]:
+        """The organ's snapshot, or None. Not from one that has raised: it may have taken note of a change that it did
+        not tell, and the record must not know it either."""
+        if name in self._raised:
+            return None, []
         try:
             values = dict(organ.snapshot())
-            if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
-                raise TypeError("a snapshot holds something that is not text")
+            for text in (*values, *values.values()):
+                if not isinstance(text, str):
+                    raise TypeError("a snapshot holds something that is not text")
+                text.encode("utf-8")
             return values, []
         except Exception as error:
-            return None, [self._failure(name, now, error)]
+            return None, [self._raises(name, now, error)]
 
-    # --- the tick ------------------------------------------------------------------------------------------------
+    def _raises(self, name: str, now: int, error: Exception) -> Event:
+        self._raised.add(name)
+        return Event(now, "organ_failure", f"organ:{name}", {"why": type(error).__name__})
 
-    def tick(self) -> None:
-        now = int(self._clock.wall())
-        mono = self._clock.mono()
-        self._check_clock(now)
-        for name in INTERVALS:
-            organ = self._organs.get(name)
-            if organ is None:
-                continue
-            last = self._ran.get(name)
-            if last is not None and mono - last < INTERVALS[name] * self._stretch:
-                continue
-            self._ran[name] = mono
-            events = self._poll(name, organ, now)
-            values, failed = self._snapshot(name, organ, now)
-            for event in events + failed:
-                if event.kind == "organ_failure" and not self._failure_due(name, event, mono):
-                    continue
-                self._record(event)
-            if values is not None:                        # events first, the snapshot last
-                self._store.snapshot_set(name, values)
-                if name == "executions":
-                    self._last_count = len(values)
-        self._measure(mono)
-        self._store.meta_set("last_tick", str(now))
-        if self._last_count is not None:
-            self._store.meta_set("last_count", str(self._last_count))
-        self._store.meta_set("stretch", str(self._stretch))
-        self._store.meta_set("clock_high", str(self._high))
-        self._prune(now)
+    def _record(self, name: str, event: Event, look: _Look) -> None:
+        """Apply an organ's event and store it with its keys and verdicts. One that the engine or the store cannot take
+        is dropped and told as a failure of its organ, for it would come back at every rebuild. The same failure is
+        told once an hour."""
+        failure = None
+        if event.kind == "organ_failure":
+            why, scope = event.attrs.get("why"), event.attrs.get("scope")
+            failure = (name, why if isinstance(why, str) else "", scope if isinstance(scope, str) else "")
+            if failure in self._told and look.mono - self._told[failure] < FAILURE_EVERY:
+                return
+        try:
+            applied = self._engine.apply(event)
+            self._store.record(event, applied.keys, [(v.ts, v.subject, v.score, v.verdict, v.facts, self._rules.id)
+                                                     for v in applied.verdicts])
+        except (StoreBroken, sqlite3.Error, OSError, MemoryError):
+            raise                                         # not the event's fault: the next tick repeats it
+        except Exception:
+            self._warm()                                  # the engine may hold what the record does not
+            if failure == (name, REFUSED_EVENT, ""):
+                raise
+            self._record(name, Event(look.now, "organ_failure", f"organ:{name}", {"why": REFUSED_EVENT}), look)
+            return
+        if failure is not None:
+            self._told[failure] = look.mono
 
-    def _measure(self, mono: float) -> None:
-        elapsed = mono - self._cost_at
+    def _measure(self, look: _Look) -> None:
+        """Every ten minutes: is the record still in its place, and what did the cell cost since the last time?"""
+        elapsed = look.mono - self._cost_at
         if elapsed < COST_EVERY:
             return
+        if not self._store.in_place():
+            raise RecordGone
         cpu = _cpu()
         share = (cpu - self._cost_cpu) / elapsed
         if share > BUDGET:
@@ -216,65 +304,84 @@ class Observer:
         elif share < BUDGET / 2:
             if self._low_since is None:
                 self._low_since = self._cost_at
-            if mono - self._low_since >= RELAX_AFTER:
+            if look.mono - self._low_since >= RELAX_AFTER:
                 self._stretch = max(1, self._stretch // 2)
-                self._low_since = mono
+                self._low_since = look.mono
         else:
             self._low_since = None
-        self._cost_at, self._cost_cpu = mono, cpu
+        self._cost = round(share * 1000), look.now
+        self._cost_at, self._cost_cpu = look.mono, cpu
 
-    def _prune(self, now: int) -> None:
-        """Once per UTC day, never on the day the clock jumped ahead. No events() iterator is open here."""
-        day = now // DAY
-        if day == self._pruned or day == self._hold:
+    def _prune(self, look: _Look) -> None:
+        """Once per UTC day by the corrected time. A start cannot tell time that passed from a clock that was set while
+        the cell was down, so its first prune waits: such a clock is usually put right within minutes. No events()
+        iterator is open here."""
+        if look.doubtful:
+            self._doubt_at = look.mono
+        at = look.now - look.offset
+        if look.mono - self._doubt_at < PRUNE_AFTER or at // DAY == self._pruned:
             return
-        self._pruned = day
-        self._store.prune(now)
-        store.drop_old_aside(self._folder, now)
+        self._pruned = at // DAY                          # before it is tried: a prune that fails costs one tick a day
+        self._store.prune(at)
+        store.drop_old_aside(self._folder, max(0, at))
+
+    # --- the last write of a tick --------------------------------------------------------------------------------
+
+    def _complete(self, look: _Look, snapshots: Mapping[str, dict[str, str]]) -> None:
+        rows = {"stretch": str(self._stretch)}
+        if self._last_count is not None:
+            rows["last_count"] = str(self._last_count)
+        if self._cost is not None:
+            rows["cost_permille"], rows["cost_at"] = map(str, self._cost)
+        if look.offset:
+            rows["clock_offset"], rows["clock_offset_at"] = str(look.offset), str(look.since)
+        elif self._meta["clock_offset"] is not None:      # absent for a clock that was never set ahead
+            rows["clock_offset"] = "0"
+        noted = self._number("last_tick")
+        if noted is None or not 0 <= look.now - noted < NOTE_EVERY:
+            rows["last_tick"] = str(look.now)
+        self._write(look.events, snapshots, rows)
+        self._last = look.now, look.steady
+        self._offset, self._since = look.offset, look.since
+
+    def _write(self, events: tuple[Event, ...], snapshots: Mapping[str, dict[str, str]],
+               rows: Mapping[str, str]) -> None:
+        """One transaction with the events and with those snapshots and meta rows that differ from what is stored."""
+        snapshots = {name: values for name, values in snapshots.items() if values != self._snapshots.get(name)}
+        rows = {key: value for key, value in rows.items() if value != self._meta[key]}
+        if not events and not snapshots and not rows:
+            return
+        with self._store.transaction():
+            for event in events:
+                self._store.record(event, (), ())
+            for name, values in snapshots.items():
+                self._store.snapshot_set(name, values)
+            for key, value in rows.items():
+                self._store.meta_set(key, value)
+        self._snapshots.update(snapshots)
+        self._meta.update(rows)
 
     def save(self) -> None:
-        """Save every organ's snapshot, as when the loop ends."""
-        for name in INTERVALS:
-            organ = self._organs.get(name)
-            if organ is None:
-                continue
-            values, _ = self._snapshot(name, organ, int(self._clock.wall()))
-            if values is not None:
-                self._store.snapshot_set(name, values)
+        """The end of a clean stop: the snapshots and the time of the last tick. After a tick that failed there is
+        nothing to save: its organs may know what the record does not."""
+        if self._incomplete or self._last is None:
+            return
+        now, _ = self._last
+        taken = {name: self._snapshot(name, organ, now)[0] for name, organ in self._organs.items()}
+        self._write((), {name: values for name, values in taken.items() if values is not None}, {"last_tick": str(now)})
 
 
 # --- run -------------------------------------------------------------------------------------------------------------
 
 def _why(error: BaseException) -> str:
-    if isinstance(error, safety.Refused):
-        return error.reason
+    """The class of the error, with words only where they can hold neither a path nor text from the record."""
+    if isinstance(error, sqlite3.Error):
+        return store.in_words(error)
+    if isinstance(error, (safety.Refused, StoreBroken)):
+        return visible(error)
     if isinstance(error, OSError) and error.strerror:
-        return error.strerror
-    return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
-
-
-def _open(folder: Path, now: int) -> Store | int:
-    """The record, recovered when it is broken; or the exit code."""
-    moved = False
-    for round_ in range(OPEN_ROUNDS + 1):
-        try:
-            st = store.Store.open(folder)
-            break
-        except StoreBroken as error:
-            if round_ == OPEN_ROUNDS:
-                say(f"the record is still broken after {OPEN_ROUNDS} moves aside: {visible(error)}")
-                return BROKEN
-            try:
-                moved = store.move_aside(folder, now) is not None or moved
-            except (OSError, sqlite3.Error) as failed:
-                say(f"the broken record could not be moved aside: {visible(_why(failed))}")
-                return BROKEN
-        except (OSError, sqlite3.Error) as error:
-            say(f"the record could not be opened: {visible(_why(error))}")
-            return BROKEN
-    if moved:
-        st.meta_set("reset_at", str(now))
-    return st
+        return f"{type(error).__name__}: {error.strerror}"
+    return type(error).__name__
 
 
 def _rules(folder: Path, st: Store) -> Rules:
@@ -288,6 +395,87 @@ def _rules(folder: Path, st: Store) -> Rules:
     if st.meta_get("rules_error"):
         st.meta_set("rules_error", "")
     return loaded
+
+
+def _note_reset(folder: Path, st: Store, reset: int | None) -> None:
+    """Meta `reset_at` in a record that was begun because a broken one was moved aside. A start that could not write it
+    leaves a record without a tick beside the copy; the next one takes the time from the copy's name."""
+    if reset is None and st.meta_get("last_tick") is None and st.meta_get("reset_at") is None:
+        reset = store.newest_aside(folder)
+    if reset is not None:
+        st.meta_set("reset_at", str(reset))
+
+
+def _move_aside(folder: Path, clock: Clock, broken: StoreBroken) -> int | None:
+    """Move a broken record, closed before, aside and say so. The time it was moved at; None when nothing was moved."""
+    now = int(clock.wall())
+    if store.move_aside(folder, now) is None:
+        return None
+    say(f"the record was moved aside and a new one is begun: {_why(broken)}")
+    return now
+
+
+def _open(home: Home, folder: Path, guard: safety.Guard, clock: Clock, reset: int | None) -> tuple[Store, Observer]:
+    """Open the record, look it over, and build the observer from it. Whatever fails, the record is closed again."""
+    st = store.Store.open(folder)
+    try:
+        st.check()
+        _note_reset(folder, st, reset)
+        rule_set = _rules(folder, st)
+        return st, Observer(folder, st, live_organs(home, st, guard), rule_set, clock)
+    except BaseException:
+        st.close()
+        raise
+
+
+def _start(home: Home, folder: Path, guard: safety.Guard, clock: Clock) -> tuple[Store, Observer] | int:
+    """The open record and its observer, or the exit code. A record that turns out broken at any step is moved aside and
+    begun anew, OPEN_ROUNDS times at most."""
+    reset = None
+    for left in range(OPEN_ROUNDS, -1, -1):
+        try:
+            return _open(home, folder, guard, clock, reset)
+        except StoreBroken as error:
+            broken = error
+        except (OSError, sqlite3.Error) as error:
+            say(f"the cell cannot start from its record: {_why(error)}")
+            return BROKEN
+        if left:
+            try:
+                reset = _move_aside(folder, clock, broken) or reset
+            except (OSError, sqlite3.Error) as error:
+                say(f"the broken record could not be moved aside: {_why(error)}")
+                return BROKEN
+    say(f"the record is still broken after {OPEN_ROUNDS} attempts to begin a new one: {_why(broken)}")
+    return BROKEN
+
+
+def _replace(folder: Path, clock: Clock, broken: StoreBroken) -> None:
+    """The record broke under the loop, which has closed it: leave a new one for the next start."""
+    try:
+        reset = _move_aside(folder, clock, broken)
+        if reset is None:
+            say(f"the cell stops, the record could not be used: {_why(broken)}")
+            return
+        with contextlib.closing(store.Store.open(folder)) as st:
+            _note_reset(folder, st, reset)
+    except (StoreBroken, OSError, sqlite3.Error) as error:
+        say(f"the cell stops, its record broke and no new one could be begun: {_why(error)}")
+
+
+@contextlib.contextmanager
+def _told_to_stop(once: bool) -> Iterator[list[int]]:
+    """A list that fills when SIGTERM or Ctrl-C arrives: the tick that runs is finished, then the loop ends as after
+    `stop`. One look needs no handler."""
+    told: list[int] = []
+    before = {number: signal.signal(number, lambda signum, frame: told.append(signum))
+              for number in (() if once else (signal.SIGTERM, signal.SIGINT))}
+    try:
+        yield told
+    finally:
+        for number, handler in before.items():
+            if handler is not None:
+                signal.signal(number, handler)
 
 
 def run(home: Home, *, once: bool = False, agent: bool = False, stop: Callable[[], bool] | None = None) -> int:
@@ -311,65 +499,67 @@ def run(home: Home, *, once: bool = False, agent: bool = False, stop: Callable[[
         folder = safety.cell_folder(home)
         lock = store.run_lock(folder)
     except (safety.Refused, OSError) as error:
-        say(f"the cell's folder cannot be used: {visible(_why(error))}")
+        say(f"the cell's folder cannot be used: {_why(error)}")
         return BROKEN
     if lock is None:
         say("another gate sense run is running")
         return refused
     try:
-        clock = Clock(time.time, time.monotonic)
-        opened = _open(folder, int(clock.wall()))
-        if isinstance(opened, int):
-            return opened
-        st = opened
-        try:
-            return _serve(home, folder, st, guard, clock, once, stop)
-        finally:
-            st.close()
+        return _serve(home, folder, guard, once, stop)
+    except KeyboardInterrupt:                             # during one look: what it had not finished is not saved
+        return 0
     finally:
         os.close(lock)                                    # closing the descriptor releases the lock
 
 
-def _serve(home: Home, folder: Path, st: Store, guard: safety.Guard, clock: Clock, once: bool,
-           stop: Callable[[], bool] | None) -> int:
-    try:
-        rule_set = _rules(folder, st)
-        watcher = Observer(folder, st, live_organs(home, st, guard), rule_set, clock)
-    except StoreBroken as error:
-        say(f"the record broke while the cell started; the next start recovers it: {visible(error)}")
-        return BROKEN
-    except sqlite3.Error as error:
-        say(f"the record could not be read: {visible(_why(error))}")
-        return BROKEN
-    stopped: list[bool] = []
-    previous = None if once else signal.signal(signal.SIGTERM, lambda signum, frame: stopped.append(True))
-    try:
-        code = _loop(watcher, once, stop, stopped)
-    finally:
-        if previous is not None:
-            signal.signal(signal.SIGTERM, previous)
-    if code == 0:                                         # after a tick that failed part-way, a snapshot could
-        try:                                              # be ahead of the events it stands for
-            watcher.save()
-        except (StoreBroken, sqlite3.Error):
-            return BROKEN
-    return code
-
-
-def _loop(watcher: Observer, once: bool, stop: Callable[[], bool] | None, stopped: list[bool]) -> int:
-    failures = 0
-    while True:
+def _serve(home: Home, folder: Path, guard: safety.Guard, once: bool, stop: Callable[[], bool] | None) -> int:
+    clock = live_clock()
+    with _told_to_stop(once) as told:
+        started = _start(home, folder, guard, clock)
+        if isinstance(started, int):
+            return started
+        st, watcher = started
         try:
-            watcher.tick()
-            failures = 0
+            return _loop(watcher, lambda: live_organs(home, st, guard), clock, once, stop, told)
         except StoreBroken as error:
-            say(f"the record broke; the next start recovers it: {visible(error)}")
+            broken = error
+        except RecordGone:
+            say("the cell stops: its record is no longer in its place")
             return BROKEN
+        finally:
+            st.close()
+        _replace(folder, clock, broken)
+        return BROKEN
+
+
+def _loop(watcher: Observer, organs: Callable[[], Organs], clock: Clock, once: bool,
+          stop: Callable[[], bool] | None, told: list[int]) -> int:
+    """Tick until told to stop. A tick that fails is said once an hour and repeated from the record; ten in a row, or
+    ten minutes without a complete one, end the loop."""
+    failures, complete, said = 0, clock.mono(), None
+    while not told:
+        try:
+            if watcher.stale:
+                watcher.rebuild(organs())
+            watcher.tick()
+        except (StoreBroken, RecordGone):
+            raise
         except Exception as error:
-            failures += 1
-            if once or failures >= MAX_FAILING_TICKS:
-                say(f"the cell stops after {failures} failing tick(s): {visible(type(error).__name__)}")
+            failures, mono = failures + 1, clock.mono()
+            if once or failures >= MAX_FAILING_TICKS or mono - complete >= MAX_FAILING_TIME:
+                say(f"the cell stops after {failures} failing tick(s): {_why(error)}")
                 return BROKEN
-        if once or stopped or (stop is not None and stop()):
-            return 0
+            if said is None or mono - said >= FAILURE_EVERY:
+                said = mono
+                say(f"a tick failed and is repeated: {_why(error)}")
+        else:
+            failures, complete = 0, clock.mono()
+        if once or stop is not None and stop():
+            break
         time.sleep(SLEEP)
+    try:
+        watcher.save()
+    except (OSError, sqlite3.Error) as error:
+        say(f"the last save failed: {_why(error)}")
+        return BROKEN
+    return 0
