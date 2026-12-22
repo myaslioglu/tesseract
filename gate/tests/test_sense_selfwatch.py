@@ -8,10 +8,12 @@ import re
 import signal
 import types
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
 import sense_touch
+import tesseract_gate
 from tesseract_gate import release
 from tesseract_gate.home import Home
 from tesseract_gate.sense import safety
@@ -729,8 +731,90 @@ def test_the_reason_is_that_of_the_first_name_in_sorted_order(gate_home):
         "tesseract_gate/a_pipe": "unreadable:not_regular", "tesseract_gate/z_link": "unreadable:link"})
 
 
+def test_the_first_name_is_the_first_in_sorted_order_not_in_the_walk(gate_home):
+    (gate_home.package / "a").mkdir()
+    os.mkfifo(gate_home.package / "a" / "x")                      # walked first: the folder `a` is listed before `a.py`
+    (gate_home.package / "a.py").symlink_to(gate_home.package / "__init__.py")       # sorts first: "." before "/"
+    organ = _organ(gate_home)
+    with _bounded():
+        organ.poll(100)
+    assert organ.snapshot()["package"] == "unreadable:link:" + _package_with(gate_home, None, {
+        "tesseract_gate/a/x": "unreadable:not_regular", "tesseract_gate/a.py": "unreadable:link"})
+
+
 def test_a_fully_readable_package_has_no_prefix(gate_home):
     organ = _organ(gate_home)
     organ.poll(100)
     value = organ.snapshot()["package"]
     assert re.fullmatch(r"[0-9a-f]{64}", value) and value == _expected_package(gate_home.package)
+
+
+# --- package_value: the package's value for others, the installer among them ----------------------------------------
+
+def _second_name(g):
+    os.link(g.package / "__init__.py", g.package / "twin.py")
+
+
+def _too_many(g):
+    for i in range(selfwatch.PACKAGE_MAX_NAMES + 1):
+        (g.package / f"d{i}").mkdir()
+
+
+@pytest.mark.parametrize("prepare,where,expected", [
+    (None, "", "[0-9a-f]{64}"),
+    (_second_name, "", "unreadable:link:[0-9a-f]{64}"),
+    (_too_many, "", "unreadable:too_large"),
+    (None, "nowhere", "unreadable:missing"),
+    (None, "__init__.py", "unreadable:not_a_folder"),
+], ids=["readable", "a second name", "too many names", "missing", "a file"])
+def test_package_value_is_what_the_organ_stores(gate_home, prepare, where, expected):
+    if prepare is not None:
+        prepare(gate_home)
+    root = gate_home.package / where
+    value = selfwatch.package_value(gate_home.guard, root)
+    assert re.fullmatch(expected, value), value
+    organ = _organ(gate_home, package_root=root)
+    organ.poll(100)
+    assert organ.snapshot()["package"] == value
+    assert organ._package() == value                              # what the installer still calls
+
+
+def test_package_value_reads_nothing_in_a_guarded_folder(gate_home, monkeypatch):
+    package = gate_home.stand_in / "Desktop" / "tesseract_gate"
+    package.mkdir()
+    (package / "__init__.py").write_text("x")
+    ids = sense_touch.guarded_ids([gate_home.stand_in / "Desktop"])
+    seen = []
+    at_call = sense_touch.record(monkeypatch, seen, ids)
+    value = selfwatch.package_value(gate_home.guard, package)
+    monkeypatch.undo()
+    assert value == "unreadable:guarded"
+    assert seen and at_call == [] and sense_touch.touches(seen, ids) == []
+
+
+def test_without_a_root_the_package_is_the_installed_one(gate_home, monkeypatch):
+    assert selfwatch._DEFAULT_PACKAGE == Path(tesseract_gate.__file__).parent       # by name only: it is not read here
+    monkeypatch.setattr(selfwatch, "_DEFAULT_PACKAGE", gate_home.package)
+    assert selfwatch.package_value(gate_home.guard) == _expected_package(gate_home.package)
+    organ = selfwatch.SelfOrgan(gate_home.home, gate_home.guard, {})
+    organ.poll(100)
+    assert organ.snapshot()["package"] == _expected_package(gate_home.package)
+
+
+def test_the_organ_uses_package_value(gate_home, monkeypatch):
+    asked = []
+    monkeypatch.setattr(selfwatch, "package_value", lambda guard, package_root=None: asked.append(
+        (guard, package_root)) or "the value")
+    organ = _organ(gate_home)
+    organ.poll(100)
+    assert organ.snapshot()["package"] == "the value"
+    assert asked == [(gate_home.guard, gate_home.package)]
+
+
+@pytest.mark.parametrize("error", [OSError(5, "io"), MemoryError(), RecursionError(), RuntimeError("r")])
+def test_package_value_never_raises(gate_home, monkeypatch, error):
+    def failing(self, folder, roots, **kwargs):
+        raise error
+
+    monkeypatch.setattr(safety.Guard, "listdir", failing)
+    assert selfwatch.package_value(gate_home.guard, gate_home.package) == "unreadable:io"

@@ -117,6 +117,48 @@ def test_a_host_with_a_space_is_read_from_its_column():
         [SignIn("alice", "ttys003", "my host", "Mon Dec 21 09:14")], 0)
 
 
+def _printed(host: bytes) -> str:
+    """A line of mallory's as the organ sees it: the tool cuts the host at 22 bytes and pads it to 22 bytes."""
+    raw = b"mallory    ttys009  " + host[:22].ljust(22) + b" Mon Dec 21 13:00   still logged in\n"
+    return raw.decode("utf-8", "surrogateescape")
+
+
+@pytest.mark.parametrize("host", ["x@(local)", "@(local)", "a b@(local)", "(local)@(local)", "me@host.example", "@"])
+def test_a_host_that_holds_an_at_sign_is_not_understood(monkeypatch, host):
+    text = _printed(host.encode())
+    assert signins.read_last(text) == ([], 1)
+    _fake(monkeypatch, (0, OPEN + text))
+    events = signins.SigninOrgan({}).poll(100)
+    assert sorted(s for s, _tty, _when in _signins(events)) == ["signin:alice@(local)", "signin:alice@192.0.2.17"]
+    assert _failures(events) == ["last output not understood"]
+
+
+def test_an_at_sign_in_the_user_leaves_the_empty_host_local():
+    (signin,), unreadable = signins.read_last(line("a@b", "ttys009", "", "Mon Dec 21 13:00"))
+    assert (signin.user, signin.source, unreadable) == ("a@b", "(local)", 0)
+
+
+_HOST_PIECES = st.sampled_from(["(local)", "@", " ", "x", "(", ")", "\t", "\u2028", "\xa0", "192.0.2.17", "\udcff"])
+
+
+@given(st.lists(_HOST_PIECES, max_size=6).map("".join) | st.text(max_size=22))
+def test_local_stands_only_for_an_empty_host_column(host):
+    column = host.replace("\n", "").encode("utf-8", "surrogatepass")[:22]
+    found, unreadable = signins.read_last(_printed(column))
+    assert len(found) + unreadable == 1
+    for signin in found:
+        assert (signin.user, signin.tty, signin.when) == ("mallory", "ttys009", "Mon Dec 21 13:00")
+        assert (signin.source == "(local)") == (column.strip(b" ") == b"")
+        assert "@" not in signin.source           # so a subject splits at its last "@" into the user and the source
+
+
+@pytest.mark.parametrize("space", ["\t", "\x0b", "\x0c", "\r", "\x1c", "\x85", "\xa0", "\u2028", "\u3000"],
+                         ids=lambda c: f"U+{ord(c):04X}")
+def test_other_white_space_in_the_host_is_not_understood(space):
+    assert signins.read_last(_printed(f"my{space}host".encode())) == ([], 1)
+    assert signins.read_last(_printed(b"my-host"))[1] == 0          # the same line is read without it
+
+
 def test_the_end_of_a_session_is_not_a_second_signin(monkeypatch):
     _fake(monkeypatch, (0, OPEN), (0, ENDED))
     organ = signins.SigninOrgan({})

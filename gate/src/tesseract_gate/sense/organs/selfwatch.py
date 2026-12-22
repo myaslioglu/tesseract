@@ -113,6 +113,29 @@ def _walk_package(guard: safety.Guard, root: Path, rel: tuple[str, ...], files: 
                     files[name] = "unreadable:not_regular" if why == "not_a_folder" else f"unreadable:{why}"
 
 
+def package_value(guard: safety.Guard, package_root: Path | None = None) -> str:
+    """The package's value, exactly as the organ stores it under `package` (its forms are in the module's docstring).
+    Without a root it is the installed package's. Never raises."""
+    root = package_root if package_root is not None else _DEFAULT_PACKAGE
+    try:
+        if guard.is_guarded(root):
+            return "unreadable:guarded"
+        files: dict[str, str] = {}
+        _walk_package(guard, root, (), files, [0])
+        digest = code_digest(files)
+        unreadable = sorted(name for name, value in files.items() if value.startswith("unreadable:"))
+        if not unreadable:
+            return digest
+        why = files[unreadable[0]].split(":", 1)[1]
+        return f"unreadable:{why}:{digest}"
+    except _TooLarge:
+        return "unreadable:too_large"
+    except safety.Refused as refused:
+        return f"unreadable:{refused.reason}"
+    except Exception:                   # nothing leaves poll: an organ never raises into the loop
+        return "unreadable:io"
+
+
 class SelfOrgan:
     """Reports each new, changed or removed gate file once; the first poll with nothing known is a baseline."""
 
@@ -122,26 +145,11 @@ class SelfOrgan:
         self._guard = guard
         self._known = dict(previous)
         self._baseline = not previous
-        self._package_root = package_root if package_root is not None else _DEFAULT_PACKAGE
+        self._package_root = package_root
 
     def _package(self) -> str:
-        try:
-            if self._guard.is_guarded(self._package_root):
-                return "unreadable:guarded"
-            files: dict[str, str] = {}
-            _walk_package(self._guard, self._package_root, (), files, [0])
-            digest = code_digest(files)
-            unreadable = sorted(name for name, value in files.items() if value.startswith("unreadable:"))
-            if not unreadable:
-                return digest
-            why = files[unreadable[0]].split(":", 1)[1]
-            return f"unreadable:{why}:{digest}"
-        except _TooLarge:
-            return "unreadable:too_large"
-        except safety.Refused as refused:
-            return f"unreadable:{refused.reason}"
-        except Exception:               # nothing leaves poll: an organ never raises into the loop
-            return "unreadable:io"
+        """Only for the installer, until it calls `package_value` itself."""
+        return package_value(self._guard, self._package_root)
 
     def poll(self, now: int) -> list[Event]:
         found, failed = _scan(self._home, self._guard)
@@ -155,7 +163,7 @@ class SelfOrgan:
             for name, value in self._known.items():
                 if name.startswith(f"{rel}/"):
                     current[name] = value
-        current[PACKAGE] = self._package()
+        current[PACKAGE] = package_value(self._guard, self._package_root)
         if not self._baseline:
             for name in sorted(set(self._known) | set(current)):
                 before, after = self._known.get(name), current.get(name)

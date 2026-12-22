@@ -30,7 +30,8 @@ _TOKEN = re.compile(r"[^ ]+")
 
 @dataclass(frozen=True)
 class SignIn:
-    """One sign-in as `last` prints it. `source` is the host column, or "(local)" when it is empty."""
+    """One sign-in as `last` prints it. `source` is the host column, or "(local)" when it is empty. It never holds an
+    `@`, so a subject `signin:<user>@<source>` splits at its last one."""
     user: str
     tty: str
     source: str
@@ -89,7 +90,9 @@ def _signin(line: str) -> SignIn | None:
         return None
     user_text, tty_text = _field(user.group()), _field(tty.group())
     host = _field(line[host_at:when_at - 1].strip(" "))
-    if not _plain(user_text) or not _plain(tty_text) or host == LOCAL:
+    if not _plain(user_text) or not _plain(tty_text):
+        return None
+    if host == LOCAL or "@" in host:        # only an empty column is `(local)`, in the subject too: no `x@(local)`
         return None
     if any(c.isspace() and c != " " for c in host):        # the column is fixed: a plain space is part of the host
         return None
