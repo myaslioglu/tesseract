@@ -1074,7 +1074,7 @@ def test_planted_defects_all_fail():                         # runs planted_defe
     - *sign-ins:* what the system's sign-in record holds, at most the last 200 lines at a look; the first look reads what the system still remembered, not that day's;
     - *time:* days are UTC; events are kept 30 days and a report for an older day is empty; the wall clock is trusted: one set wrong while the cell starts can prune by the wrong time after ten minutes, and one set by a day or less looks like time not watched;
     - *paths:* a volume mounted outside `/Volumes`, a hard link into a guarded folder, a slow mount behind a claimed path (the walk is not timed), and a walk that is safe against a concurrent swap on macOS only;
-  - installing from a wheel outside guarded folders, what `install` and `uninstall` do and say, and a short list of what to look at after the first install (from `task-11-rereview.md`, "For the first real install"; no machine-specific details): the cell loaded, one tick within minutes, no organ failure, the cost, a second install over a running cell, uninstall, and after the first night that `status` shows no clock change.
+  - installing from a wheel outside guarded folders, what `install` and `uninstall` do and say, and a short list of what to look at after the first install (from `task-11-rereview.md`, "For the first real install"; no machine-specific details): the cell loaded, one tick within minutes, no organ failure, the cost, a second install over a running cell, uninstall, and, once the Mac has slept for more than a day, that `status` shows no change of the clock.
 - [ ] **Step 6: Commit** `test(gate): the sense rules as tests, planted defects; README`
 
 ---
@@ -1082,5 +1082,5 @@ def test_planted_defects_all_fail():                         # runs planted_defe
 ## After the last task
 
 - Run the whole-branch review before the PR, on the most capable model.
-- On the owner's machine, with the owner at the terminal: build the wheel, `uv tool install` it, `gate sense install`, then check `gate sense status` after ten minutes: process count close to the system's, cost under 2%, no organ failures; then the list for the first real install in the README, the second install over a running cell included (the one step no test could prove). This is the spec's cost test and the first real record. After the first night, `status` must show no change of the clock.
+- On the owner's machine, with the owner at the terminal: build the wheel, `uv tool install` it, `gate sense install`, then check `gate sense status` after ten minutes: process count close to the system's, cost under 2%, no organ failures; then the list for the first real install in the README, the second install over a running cell included (the one step no test could prove). This is the spec's cost test and the first real record. After the Mac has slept for more than a day, `status` must show no change of the clock (a night is too short to tell).
 - After about a week of record: run `gate sense eval` with the default rules, tune a local rule file until the bar is met, and bring the record's lessons to the design of the next stage.
