@@ -1,9 +1,12 @@
 import contextlib
+import datetime
 import hashlib
 import json
 import os
+import pickle
 import plistlib
 import random
+import re
 import signal
 import subprocess
 import sys
@@ -585,6 +588,17 @@ def test_the_interpreter_is_also_recognised_by_the_resolved_name(guard, tmp_path
     assert item.program == str(guard.resolve(real)) and item.script == str(guard.resolve(script))
 
 
+def test_the_interpreter_is_also_recognised_by_the_written_name(guard, tmp_path, agents):
+    real = tmp_path / "real" / "runner"
+    real.parent.mkdir()
+    real.write_bytes(b"")
+    (tmp_path / "python3").symlink_to(real)
+    script = script_file(tmp_path / "s", "x.py")
+    path = plist(agents / "a.plist", ProgramArguments=[f"{tmp_path}/python3", str(script)])
+    item = read_item(path, "user-agent", guard)
+    assert item.program == str(guard.resolve(real)) and item.script == str(guard.resolve(script))
+
+
 @pytest.mark.parametrize("arguments", [
     ["/bin/sh", "evil.sh"],                                  # relative: not a path the join can use
     ["/usr/bin/python3", "x.py"],
@@ -654,23 +668,77 @@ def plain(program: bytes) -> bytes:
     return b"<plist><dict>" + pair(program) + b"</dict></plist>"
 
 
-def bplist(objects, top=0) -> bytes:
-    """A binary plist from raw objects, with 2-byte offsets and 1-byte references."""
+def item_of(body: bytes, opening: bytes = b'<plist version="1.0">') -> bytes:
+    """An item with the usual head, a chosen opening tag, and `body` in its dictionary."""
+    return HEAD + DOCTYPE + opening + b"<dict>" + body + b"</dict></plist>\n"
+
+
+def bplist(objects, top=0, offset_size=2, ref_size=1) -> bytes:
+    """A binary plist from raw objects. An object given as a number lies where the object of that number lies."""
     data = bytearray(b"bplist00")
     offsets = []
     for obj in objects:
-        offsets.append(len(data))
-        data += obj
+        offsets.append(offsets[obj] if isinstance(obj, int) else len(data))
+        data += b"" if isinstance(obj, int) else obj
     table = len(data)
     for offset in offsets:
-        data += offset.to_bytes(2, "big")
-    data += bytes(6) + bytes([2, 1]) + len(objects).to_bytes(8, "big") + top.to_bytes(8, "big") \
+        data += offset.to_bytes(offset_size, "big")
+    data += bytes(6) + bytes([offset_size, ref_size]) + len(objects).to_bytes(8, "big") + top.to_bytes(8, "big") \
         + table.to_bytes(8, "big")
     return bytes(data)
 
 
+def sized(kind: int, count: int) -> bytes:
+    """The first bytes of a binary object: its kind and how many letters, elements or pairs follow."""
+    return bytes([kind | count]) if count < 15 else bytes([kind | 15, 0x12]) + count.to_bytes(4, "big")
+
+
 def ascii_obj(text: bytes) -> bytes:
-    return (bytes([0x50 | len(text)]) if len(text) < 15 else bytes([0x5F, 0x10, len(text)])) + text
+    return sized(0x50, len(text)) + text
+
+
+def wide_obj(text: str) -> bytes:
+    raw = text.encode("utf-16-be")
+    return sized(0x60, len(raw) // 2) + raw
+
+
+COUNTED = bplist([bytes([0xD1, 1, 2]), ascii_obj(b"Program"), ascii_obj(b"/usr/bin/true"), ascii_obj(b"spare")])
+BENIGN = pair(b"/usr/bin/true")
+ARGUMENTS = b"<key>ProgramArguments</key><array><string>" + IMPLANT.encode() + b"</string></array>"
+KINDS = {"Label": "local.kinds", "Program": IMPLANT, "ProgramArguments": ["implant", "-v", "a > b & c", ""],
+         "KeepAlive": {"SuccessfulExit": False, "Crashed": True}, "StartInterval": 300, "Nice": -5, "Ratio": 1.5,
+         "Since": datetime.datetime(2026, 12, 22, 9, 30), "Token": bytes(80), "NoToken": b"", "None": {}, "Nothing": []}
+# what `plutil -convert xml1` wrote on macOS 26 for a stand-in item
+PLUTIL = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>KeepAlive</key>
+\t<dict>
+\t\t<key>Crashed</key>
+\t\t<true/>
+\t</dict>
+\t<key>Label</key>
+\t<string>local.kinds</string>
+\t<key>None</key>
+\t<dict/>
+\t<key>Program</key>
+\t<string>/private/tmp/.h/implant</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>implant</string>
+\t\t<string>a &gt; b &amp; c</string>
+\t\t<string></string>
+\t</array>
+\t<key>Since</key>
+\t<date>2026-12-22T09:30:00Z</date>
+\t<key>Token</key>
+\t<data>
+\tAAH+/w==
+\t</data>
+</dict>
+</plist>
+"""
 
 
 UNDERSTOOD = {
@@ -687,6 +755,18 @@ UNDERSTOOD = {
     "the five named entities": HEAD + plain(b"/private/tmp/.h/a&amp;b&lt;c&gt;d&quot;e&apos;f").replace(
         b"a&amp;b&lt;c&gt;d&quot;e&apos;f", b"a&amp;b&lt;c&gt;d&quot;e&apos;f"),
     "non-ASCII text": HEAD + plain("/private/tmp/.h/café/日本".encode()),
+    "every kind of value, as plistlib writes it": plistlib.dumps(KINDS),
+    "every kind of value, in plistlib's binary": plistlib.dumps(KINDS, fmt=plistlib.FMT_BINARY),
+    "what plutil writes": PLUTIL,
+    "the DOCTYPE of older tools": HEAD + DOCTYPE.replace(b"Apple//", b"Apple Computer//") + plain(IMPLANT.encode()),
+    "a bare '>' in a <string> and in a <key>": item_of(pair(b"x>y", b"a>b") + pair(b"/private/tmp/.h/a>b]]c")),
+    "empty elements": item_of(pair(IMPLANT.encode()) + b"<key>Label</key><string/><key>ProgramArguments</key><array/>"
+                              b"<key>a</key><dict/><key>b</key><string></string><key>c</key><array></array>"),
+    "the same keys in a nested dictionary":
+        item_of(b"<key>Sub</key><dict>" + BENIGN + ARGUMENTS + b"</dict>" + pair(IMPLANT.encode())),
+    "a text named twice in a binary file": binary(ProgramArguments=[IMPLANT, "-v", "x", "-v"], Program=IMPLANT),
+    "long texts and many keys in a binary file":
+        binary(Program=IMPLANT, A="x" * 300, B="é" * 70_000, C=bytes(300), D={f"k{n}": n for n in range(300)}),
 }
 
 NOT_UNDERSTOOD = {
@@ -740,6 +820,90 @@ NOT_UNDERSTOOD = {
     "a document that is not closed": HEAD + b"<plist><dict>" + pair(b"/x"),
     "a <plist> look-alike": HEAD + b"<plistx><dict>" + pair(b"/x") + b"</dict></plistx>",
     "the old plain-text form": b'{ Program = "/usr/bin/true"; }',
+    # the loader ends a start tag at its first '>', and knows an element by the beginning of its name
+    "an attribute value holding '>' on the key Program":
+        item_of(pair(b"x", b"Label") + b'<key a=">">Program</key><string>/usr/bin/true</string>' + ARGUMENTS),
+    "a <dict1> around the key Program": item_of(ARGUMENTS + b"<key></key><dict1>" + BENIGN + b"</dict1>"),
+    "an <array1> around the value of Program":
+        item_of(b"<key>Program</key><array1><string>/usr/bin/true</string></array1>" + ARGUMENTS),
+    # an attribute is never trusted
+    "an attribute on <key>": item_of(b'<key a="b">Program</key><string>/x</string>'),
+    "an attribute on <string>": item_of(b'<key>Program</key><string a="b">/x</string>'),
+    "an attribute on <dict>": item_of(BENIGN).replace(b"<dict>", b'<dict a="b">'),
+    "an attribute on <array>": item_of(ARGUMENTS).replace(b"<array>", b'<array a="b">'),
+    **{f"the opening tag {opening.decode()!r}": item_of(BENIGN, opening) for opening in (
+        b'<plist version="1.0" a="b">', b'<plist a="b" version="1.0">', b'<plist a="b">', b"<plist version='1.0'>",
+        b'<plist version="1.0" >', b'<plist  version="1.0">', b'<plist version = "1.0">', b'<plist\nversion="1.0">',
+        b"<plist >", b'<plist version="1.1">', b'<plist version="">', b'<plist version="1.0>">')},
+    # every other tag is spelled as the tools spell it, and stands where they put it
+    "blank space in <key >": item_of(b"<key >Program</key><string>/x</string>"),
+    "blank space in </key >": item_of(b"<key>Program</key ><string>/x</string>"),
+    "blank space in <true />": item_of(BENIGN + b"<key>RunAtLoad</key><true />"),
+    "names in another letter case": item_of(BENIGN + b"<Key>Program</Key><String>/x</String>"),
+    "an element that is no plist's": item_of(BENIGN + b"<x/>"),
+    "an element with a dot in its name": item_of(BENIGN + b"<a.b>x</a.b>"),
+    "<true></true>": item_of(BENIGN + b"<key>RunAtLoad</key><true></true>"),
+    "<key/>": item_of(b"<key/><string>x</string>" + BENIGN),
+    "<data/>": item_of(BENIGN + b"<key>x</key><data/>"),
+    "an empty key without a value": item_of(b"<key></key>" + BENIGN),
+    "a key without a value": item_of(BENIGN + b"<key>x</key>"),
+    "an element inside a <string>": item_of(b"<key>Program</key><string>/x<x/></string>"),
+    "a <string> inside a <string>": item_of(ARGUMENTS.replace(b"</string>", b"<string>/x</string></string>")),
+    "a <string> around a <string>":
+        item_of(b"<key>ProgramArguments</key><array><string><string>/x</string></string></array>"),
+    "text between two elements": item_of(b"<key>Program</key>x<string>/x</string>"),
+    "']]>' in a text": item_of(pair(b"/x]]>y")),
+    "a date without its time": item_of(BENIGN + b"<key>x</key><date>2026-12-22Z</date>"),
+    "data that is not base64": item_of(BENIGN + b"<key>x</key><data>QU*JD</data>"),
+    "a second document": item_of(BENIGN) + item_of(pair(IMPLANT.encode())),
+    "a tag after the closing tag": item_of(BENIGN) + b"</dict></plist>",
+    "a newline after <?xml": b'<?xml\nversion="1.0"?>' + plain(b"/x"),
+    "a DOCTYPE of another name": b"<!DOCTYPE dict>" + plain(b"/x"),
+    "a newline after <!DOCTYPE": b"<!DOCTYPE\nplist>" + plain(b"/x"),
+    # a binary file is laid out as the tools lay it out: the loader drops a byte-order mark and takes a length of 16
+    # bytes, where plistlib keeps the mark and reads the length as 0
+    "a binary key Program behind a byte-order mark": bplist(
+        [bytes([0xD2, 1, 2, 3, 4]), wide_obj("\ufeffProgram"), ascii_obj(b"ProgramArguments"),
+         ascii_obj(IMPLANT.encode()), bytes([0xA1, 5]), ascii_obj(b"/usr/bin/true")]),
+    "a binary Program behind a byte-order mark": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program"), wide_obj("\ufeff/usr/bin/true")]),
+    "a binary Program behind a swapped byte-order mark": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program"), wide_obj("\ufffe/usr/bin/true")]),
+    "a binary Program with a length of 16 bytes": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program"),
+         b"\x5f\x14" + bytes([0] * 15 + [len(IMPLANT)]) + IMPLANT.encode()]),
+    "a binary dictionary with a length of 16 bytes": bplist(
+        [b"\xdf\x14" + bytes([0] * 15 + [1]) + bytes([1, 2]), ascii_obj(b"Program"), ascii_obj(IMPLANT.encode())]),
+    "a binary length that is no number": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program"), b"\x5f\x50\x02/x"]),
+    "a binary Program that is null": bplist(
+        [bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"ProgramArguments"), b"\0", bytes([0xA1, 5]),
+         ascii_obj(b"/usr/bin/true")]),
+    "a binary object of a kind no tool writes": bplist(
+        [bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"), ascii_obj(b"/usr/bin/true"), b"\x80\x05"]),
+    "a spare byte between two binary objects": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program") + b"\0", ascii_obj(b"/usr/bin/true")]),
+    "a spare byte after the last binary object": bplist(
+        [bytes([0xD1, 1, 2]), ascii_obj(b"Program"), ascii_obj(b"/usr/bin/true") + b"\0"]),
+    "a spare byte before the binary trailer": binary(Program=IMPLANT)[:-32] + b"\0" + binary(Program=IMPLANT)[-32:],
+    "a binary object that the trailer does not count":
+        COUNTED[:-24] + (3).to_bytes(8, "big") + COUNTED[-16:],
+    "a binary trailer that says more": binary(Program=IMPLANT)[:-32] + b"\1" + binary(Program=IMPLANT)[-31:],
+    # no byte of a binary file has two owners, and no list or dictionary two places
+    "a binary list that holds itself": bplist([bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"),
+                                               ascii_obj(b"/usr/bin/true"), bytes([0xA1, 4])]),
+    "a binary dictionary that holds itself": bplist([bytes([0xD2, 1, 2, 3, 0]), ascii_obj(b"Program"),
+                                                     ascii_obj(b"x"), ascii_obj(b"/usr/bin/true")]),
+    "a binary list held twice": bplist([bytes([0xD3, 1, 2, 3, 4, 5, 5]), ascii_obj(b"Program"), ascii_obj(b"x"),
+                                        ascii_obj(b"y"), ascii_obj(b"/usr/bin/true"), bytes([0xA0])]),
+    "a binary file with one text in two objects": bplist([bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"),
+                                                          ascii_obj(b"Label"), ascii_obj(b"/usr/bin/true"), 3]),
+    "a binary key that is no text, in a nested dictionary":
+        bplist([bytes([0xD2, 1, 2, 3, 4]), ascii_obj(b"Program"), ascii_obj(b"x"), ascii_obj(b"/usr/bin/true"),
+                bytes([0xD1, 5, 5]), bytes([0x10, 7])]),
+    "binary arguments that add up to more than the kernel takes":
+        bplist([bytes([0xD1, 1, 2]), ascii_obj(b"ProgramArguments"), sized(0xA0, 600) + bytes([3]) * 600,
+                ascii_obj(b"x" * 2000)]),
 }
 
 
@@ -770,12 +934,12 @@ def test_the_named_entities_are_read(guard, agents):
 
 def test_one_item_costs_one_parse(guard, agents, monkeypatch):
     calls = []
-    real = plistlib.loads
+    real = plistlib.load                                  # loads goes through it too
 
-    def counted(data, **kwargs):
+    def counted(source, **kwargs):
         calls.append(1)
-        return real(data, **kwargs)
-    monkeypatch.setattr(startup.plistlib, "loads", counted)
+        return real(source, **kwargs)
+    monkeypatch.setattr(startup.plistlib, "load", counted)
     for data in (ORDINARY, b"\n" + ORDINARY, binary(Program="/x"), HEAD + plain(b"&e;")):
         calls.clear()
         path = agents / "a.plist"
@@ -938,31 +1102,42 @@ def value(obj, nested):
     if k == "array" and nested:
         return [value(item(obj, i), False) for i in range(count(obj))]
     return {"other": k}
-data = sys.stdin.buffer.read()
-top = create(data, len(data))
-if not top:
-    print("null")
-    sys.exit(0)
-try:
-    if kind(top) != "dict":
-        print(json.dumps({"top": kind(top)}))
-    else:
-        print(json.dumps({"top": "dict", **{k: value(get(top, k.encode()), True)
-                                            for k in ("Label", "Program", "ProgramArguments")}}))
-finally:
-    lib.xpc_release(top)
+def read(data):
+    top = create(data, len(data))
+    if not top:
+        return None
+    try:
+        if kind(top) != "dict":
+            return {"top": kind(top)}
+        return {"top": "dict", **{k: value(get(top, k.encode()), True)
+                                  for k in ("Label", "Program", "ProgramArguments")}}
+    finally:
+        lib.xpc_release(top)
+while size := sys.stdin.buffer.read(4):
+    print(json.dumps(read(sys.stdin.buffer.read(int.from_bytes(size, "big")))))
 '''
 
 
+def loader_reads_many(items: list[bytes]) -> list:
+    """The loader's reader, only in throwaway children with a two-second timeout (killed on timeout by run). It never
+    sees a binary file that plistlib refuses, nor one that holds itself, which plistlib reads: both raise here."""
+    for data in items:
+        if data.startswith(b"bplist"):
+            json.dumps(plistlib.loads(data, fmt=plistlib.FMT_BINARY), default=str)
+    found = []
+    for at in range(0, len(items), 500):
+        batch = b"".join(len(data).to_bytes(4, "big") + data for data in items[at:at + 500])
+        done = subprocess.run([sys.executable, "-I", "-c", CHILD], input=batch, capture_output=True, timeout=2)
+        if done.returncode == 3:
+            pytest.skip("the loader's reader is not on this machine")
+        assert done.returncode == 0, done.stderr[-300:]
+        found += [json.loads(line) for line in done.stdout.splitlines()]
+    assert len(found) == len(items)
+    return found
+
+
 def loader_reads(data: bytes):
-    """The loader's reader, only in a throwaway child with a two-second timeout (killed on timeout by run)."""
-    if data.startswith(b"bplist"):
-        plistlib.loads(data, fmt=plistlib.FMT_BINARY)      # never hand that reader a binary file plistlib refuses
-    done = subprocess.run([sys.executable, "-I", "-c", CHILD], input=data, capture_output=True, timeout=2)
-    if done.returncode == 3:
-        pytest.skip("the loader's reader is not on this machine")
-    assert done.returncode == 0, done.stderr[-300:]
-    return json.loads(done.stdout)
+    return loader_reads_many([data])[0]
 
 
 def organ_values(data: bytes):
@@ -994,9 +1169,9 @@ def ordinary_items():
 @macos
 def test_on_ordinary_items_the_organ_reads_what_the_loader_reads():
     items = ordinary_items()
-    for data in items:
+    for data, loader in zip(items, loader_reads_many(items), strict=True):
         assert organ_values(data) is not None
-        assert organ_values(data) == loader_reads(data), data[:120]
+        assert organ_values(data) == loader, data[:120]
     assert sum(data.startswith(b"bplist00") for data in items) == 20
 
 
@@ -1010,7 +1185,13 @@ def test_on_the_subset_the_organ_reads_what_the_loader_reads(name):
 @macos
 @pytest.mark.parametrize("name", ["a DOCTYPE with a quoted '>' hiding a document", "a hexadecimal character reference",
                                   "a binary key 'Program' + NUL", "a carriage return inside a value",
-                                  "an 8-bit encoding declared over UTF-8 bytes"])
+                                  "an 8-bit encoding declared over UTF-8 bytes",
+                                  "an attribute value holding '>' on the key Program",
+                                  "a <dict1> around the key Program", "an <array1> around the value of Program",
+                                  "a binary key Program behind a byte-order mark",
+                                  "a binary Program behind a byte-order mark",
+                                  "a binary Program with a length of 16 bytes",
+                                  "a binary dictionary with a length of 16 bytes", "a binary Program that is null"])
 def test_where_the_readers_differ_the_organ_does_not_claim_to_understand(name):
     data = NOT_UNDERSTOOD[name]
     loader = loader_reads(data)
@@ -1020,28 +1201,184 @@ def test_where_the_readers_differ_the_organ_does_not_claim_to_understand(name):
     assert organ_values(data) is None
 
 
+def read_alike(items: list[bytes]) -> int:
+    """What the organ understands, the loader reads the same: not another program, and not nothing. How many it was."""
+    understood = [(data, values) for data in items if (values := organ_values(data)) is not None]
+    for (data, ours), loader in zip(understood, loader_reads_many([data for data, _ in understood]), strict=True):
+        assert ours == loader, data
+    return len(understood)
+
+
 @macos
-def test_mutated_items_never_make_the_organ_claim_another_program_than_the_loader():
+def test_items_with_changed_bytes_are_refused_or_read_alike():
     rng = random.Random(62)
-    bases = [ORDINARY, plistlib.dumps({"Label": "x", "ProgramArguments": ["/bin/sh", "/private/tmp/.h/j.sh"]})]
-    checked = 0
-    for _ in range(200):
+    bases = [ORDINARY, plistlib.dumps({"Label": "x", "ProgramArguments": ["/bin/sh", "/private/tmp/.h/j.sh"]}),
+             binary(Label="x", ProgramArguments=["/bin/sh", "/private/tmp/.h/j.sh"], A={"é": 5}),
+             binary(Program=IMPLANT, A=[1.5, True, b"abc", "日本"])]
+    items = []
+    for _ in range(4000):
         data = bytearray(rng.choice(bases))
         for _ in range(rng.randrange(1, 4)):
             at = rng.randrange(len(data))
             op = rng.randrange(3)
             if op == 0:
-                data[at] = rng.choice(b"<>&#;![]?-/\r\n\t\0 xA\xc3\xa9")
+                data[at] = rng.choice(b"<>&#;![]?-/\r\n\t\0 xA\xc3\xa9" + rng.randbytes(1))
             elif op == 1:
                 del data[at]
             else:
                 data.insert(at, rng.choice(b"<>&#;![]?-/\r\n\t\0 xA"))
-        data = bytes(data)
-        ours = organ_values(data)
-        if ours is not None:
-            theirs = loader_reads(data)
-            # the loader refusing what the organ reads is harmless (launchd would not load it); reading another
-            # program is not
-            assert theirs is None or ours == theirs, data
-            checked += theirs is not None
-    assert checked > 20
+        items.append(bytes(data))
+    assert read_alike(items) > 200
+
+
+WORDS = [b"<dict>", b"</dict>", b"<array>", b"</array>", b"<key>", b"</key>", b"<string>", b"</string>", b"<true/>",
+         b"<string/>", b"<dict/>", b"<key/>", b"<data/>", b"<true>", b"</true>", b"<dict1>", b"</dict1>", b"<array1>",
+         b"</array1>", b"<true1/>", b"<Key>", b"</Key>", b"<x/>", b'<key a=">">', b"<string >", b"</plist>", b"Program",
+         b"/usr/bin/true", b"/x>y", b"&gt;", b"]]>", b"junk", b" ", b"<key></key>"]
+
+
+def shaken(rng: random.Random, item: bytes) -> bytes:
+    """The item with a few of its tags and texts dropped, repeated, exchanged, replaced, or wrapped in another element:
+    shapes that changed bytes do not reach."""
+    words = re.findall(rb"<[^>]*>|[^<]+", item)
+    for _ in range(rng.randrange(1, 4)):
+        at, to = sorted(rng.randrange(len(words)) for _ in range(2))
+        op = rng.randrange(5)
+        if op == 0 and len(words) > 1:
+            del words[at]
+        elif op == 1:
+            words.insert(at, words[to])
+        elif op == 2:
+            words[at], words[to] = words[to], words[at]
+        elif op == 3:
+            words[at] = rng.choice(WORDS)
+        else:
+            name = rng.choice([b"dict", b"array", b"dict1", b"array1", b"string", b"key", b"x"])
+            words[at:to] = [b"<" + name + b">", *words[at:to], b"</" + name + b">"]
+    return b"".join(words)
+
+
+@macos
+def test_items_with_changed_tags_are_refused_or_read_alike():
+    rng = random.Random(63)
+    label = pair(b"x", b"Label")
+    bases = [item_of(label + BENIGN + ARGUMENTS), plistlib.dumps(KINDS),
+             item_of(ARGUMENTS + b"<key>Sub</key><dict>" + BENIGN + b"</dict>" + label),
+             item_of(label + b"<key>KeepAlive</key><true/><key>None</key><string/>" + ARGUMENTS)]
+    assert read_alike([shaken(rng, rng.choice(bases)) for _ in range(12_000)]) > 400
+
+
+@macos
+@pytest.mark.parametrize("form", ["xml1", "binary1"])
+def test_what_plutil_writes_is_understood(form):
+    """The subset holds what the tools write: their format is asked here, not remembered."""
+    done = subprocess.run(["/usr/bin/plutil", "-convert", form, "-o", "-", "--", "-"], input=plistlib.dumps(KINDS),
+                          capture_output=True, timeout=20, check=True)
+    assert organ_values(done.stdout) == {"top": "dict", "Label": KINDS["Label"], "Program": KINDS["Program"],
+                                         "ProgramArguments": KINDS["ProgramArguments"]}
+
+
+# --- fix round 3: reading an item costs time linear in its size ------------------------------------------------------
+
+READER = r'''
+import json, pickle, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from tesseract_gate.sense import safety
+from tesseract_gate.sense.organs import startup
+guard, found = safety.Guard(Path("/nonexistent-home")), {}
+for name, data in pickle.load(sys.stdin.buffer).items():
+    print(name, file=sys.stderr, flush=True)
+    safety.Guard.read = lambda self, path, roots: data
+    item = startup.read_item(Path("/x/a.plist"), "daemon", guard)
+    found[name] = [item.readable, item.fingerprint, (item.program or "")[:30]]
+print(json.dumps([startup.__file__, found]))
+'''
+
+
+def read_in_a_child(items: dict[str, bytes], seconds: int = 5) -> dict[str, list]:
+    """`read_item` over all the items in a child Python that is killed when `seconds` have passed."""
+    source, slow = str(Path(startup.__file__).parents[3]), None
+    try:
+        done = subprocess.run([sys.executable, "-c", READER, source], input=pickle.dumps(items), capture_output=True,
+                              timeout=seconds)
+    except subprocess.TimeoutExpired as late:
+        slow = (late.stderr or b"the first one").splitlines()[-1].decode()
+    assert slow is None, f"killed after {seconds} s, while it read: {slow}"
+    assert done.returncode == 0, done.stderr[-500:]
+    module, found = json.loads(done.stdout)
+    assert module == startup.__file__ and len(found) == len(items)
+    return found
+
+
+def filled(piece: bytes, before: bytes = b"", after: bytes = b"") -> bytes:
+    """All the guard hands over: `before`, as many whole pieces as fit, `after`."""
+    return before + piece * ((safety.MAX_READ - len(before) - len(after)) // len(piece)) + after
+
+
+def program_of(text: str) -> bytes:
+    return plistlib.dumps({"Program": text})
+
+
+MANY = safety.MAX_READ - 1000
+COSTLY = {
+    "the ruling's list": lambda: {
+        **{f"{count} blanks": b" " * count for count in (400, 800, 1200, 1600, 2000, 2400)},     # the re-review's own
+        "1 MiB of blanks": filled(b" "),
+        "1 MiB of <?xml": filled(b"<?xml"), "a declaration without an end": filled(b" ", b"<?xml "),
+        "1 MiB of <!DOCTYPE": filled(b"<!DOCTYPE"), "a DOCTYPE without an end": filled(b" ", b"<!DOCTYPE plist"),
+        "1 MiB of <": filled(b"<"), "1 MiB of &": filled(b"&"), "1 MiB of </plist": filled(b"</plist"),
+        "read: one long argument": plistlib.dumps({"ProgramArguments": [IMPLANT, "x" * MANY]}),
+    },
+    "the document": lambda: {
+        **{f"a document of {piece.decode()!r}": filled(piece, b"<plist>", b"</plist>") for piece in (
+            b"<", b">", b"&", b"&amp;", b" ", b"</plist", b"<plist>", b"<key>", b"<key>a", b"<string>", b"<dict>",
+            b"</dict>", b"<string></string>", b"<date>2")},
+        "blanks after a declaration": filled(b" ", b'<?xml version="1.0"?>'),
+        "blanks after a DOCTYPE": filled(b"\n", b"<!DOCTYPE plist>"),
+        "a declaration of encodings": filled(b"encoding= ", b"<?xml ", b"?>" + plain(b"/x")),
+        "a declaration of crossed quotes": filled(b"encoding=\"x encoding='", b"<?xml ", b"?>" + plain(b"/x")),
+        "a <key> without an end": filled(b"a", b"<plist><dict><key>", b"</dict></plist>"),
+        "read: blanks between the elements": filled(b" \n\t", b"<plist><dict>" + pair(IMPLANT.encode()),
+                                                    b"</dict></plist>"),
+        # the wide letter makes every character of the text four bytes long: copying the rest at each piece would show
+        "read: 130,000 elements and a wide letter": filled(
+            b" <true/>", b"<plist><dict>" + pair("/😀".encode()) + b"<key>a</key><array>",
+            b"</array></dict></plist>"),
+        "read: nested arrays": b"<plist><dict>" + pair(IMPLANT.encode()) + b"<key>a</key>" + b"<array>" * 60_000
+                               + b"</array>" * 60_000 + b"</dict></plist>",
+    },
+    "what the item starts": lambda: {
+        "read: a name of digits": program_of("/" + "1" * MANY + "x"),
+        "read: a name of digits and dots": program_of("/" + "1." * (MANY // 2) + "x"),
+        "read: a path of short names": program_of("/a" * (MANY // 2)),
+        "read: a thousand long options": plistlib.dumps(
+            {"ProgramArguments": ["/bin/sh"] + ["-" + "x" * 1000] * 1000}),
+    },
+    "a binary file": lambda: {
+        "38,000 integer keys with one hash": bplist(
+            [sized(0xD0, 38_000) + b"".join(number.to_bytes(3, "big") for number in range(1, 38_001))
+             + (38_001).to_bytes(3, "big") * 38_000,
+             *[b"\x14" + (number * (2**61 - 1)).to_bytes(16, "big") for number in range(1, 38_001)], b"\x09"],
+            offset_size=3, ref_size=3),
+        "one long argument, named half a million times": bplist(
+            [bytes([0xD1, 1, 2]), ascii_obj(b"ProgramArguments"), sized(0xA0, MANY // 2) + bytes([3]) * (MANY // 2),
+             ascii_obj(b"x" * (MANY // 2))], offset_size=4),
+        "one long option, named a million times": bplist(
+            [bytes([0xD1, 1, 2]), ascii_obj(b"ProgramArguments"),
+             sized(0xA0, MANY - 1000) + b"\3" + b"\4" * (MANY - 1001), ascii_obj(b"/bin/sh"),
+             ascii_obj(b"-" + b"x" * 900)], offset_size=4),
+    },
+}
+
+
+@pytest.mark.parametrize("group", list(COSTLY))
+def test_reading_an_item_costs_time_linear_in_its_size(group):
+    """Milliseconds each. Before, one such file took minutes or hours, and stopped every organ of the cell."""
+    items = COSTLY[group]()
+    assert max(map(len, items.values())) > safety.MAX_READ * 0.9 and max(map(len, items.values())) <= safety.MAX_READ
+    for name, (readable, fingerprint, program) in read_in_a_child(items).items():
+        if name.startswith("read: "):
+            assert readable and program, name
+        else:
+            assert not readable and fingerprint == not_a_plist(items[name]), name

@@ -8,6 +8,9 @@ only from `Guard.resolve`. The organ makes no file-system call of its own.
 `plistlib` and the loader's own reader do not read every file alike, and the loader's reader is not safe to call (a
 42-byte binary file that contains itself makes it run without end). So the organ understands only a strict subset on
 which both read the same (`_xml`, `_binary`), and calls everything else "not understood", with the bytes' digest.
+
+The cell's organs run one after another, so one slow file would stop them all: reading an item costs time linear in its
+size, whatever its bytes are.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import plistlib
 import re
+import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,13 +30,27 @@ from tesseract_gate.sense.organs.executions import SCRIPT_EXTS, interpreter_fami
 ORGAN = "organ:startup"
 SUFFIX = ".plist"       # compared through safety.norm: Apple's last published launchctl matched it without case
 NOT_A_PLIST = "not_a_plist"
+_MAX_NAME = 255         # characters in a file's name: macOS takes no more
 _END = "</plist>"
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")       # control characters and surrogates
-# before <plist: an optional byte-order mark, blank space, the declaration, one DOCTYPE without < > [ inside
-_PROLOG = re.compile(r"(?P<lead>\ufeff?[ \t\n]*)(?P<decl><\?xml[ \t\n][^<>]*\?>)?[ \t\n]*"
-                     r"(?:<!DOCTYPE[ \t\n][^<>\[]*>)?[ \t\n]*(?=<plist[ \t\n>])")
-_ENCODING = re.compile(r"""encoding[ \t\n]*=[ \t\n]*(["'])([^"'<>]*)\1""")
+# In the expressions below every run is possessive and ends at a character it cannot hold: it is never given up piece by
+# piece, so matching takes each character once.
+# Before the document: an optional byte-order mark, blank space, the declaration, one DOCTYPE without < > [ inside. The
+# loader takes only a space after <?xml and only the name plist after <!DOCTYPE. Then the opening tag, the only tag that
+# may carry an attribute, and only this one.
+_PROLOG = re.compile(r"(?P<lead>\ufeff?[ \t\n]*+)(?:(?P<decl><\?xml [^<>]*+(?<=\?)>)[ \t\n]*+)?"
+                     r'(?:<!DOCTYPE plist[^<>\[]*+>[ \t\n]*+)?<plist(?: version="1\.0")?>')
+_ENCODING = re.compile(r"""encoding[ \t\n]*+=[ \t\n]*+(["'])([^"'<>]*+)\1""")
 _ENTITY = re.compile(r"&(?!(?:amp|lt|gt|quot|apos);)")
+# Between the opening and the closing tag: blank space and these elements, spelled as the tools that write plists spell
+# them. The names are exact, because the loader takes <dict1> for a <dict> and plistlib steps over it. An empty key is
+# left out, because plistlib accepts one without a value.
+_PIECE = re.compile(r"[ \t\n]++|<key>[^<]++</key>|<(string|integer|real)>[^<]*+</\1>"
+                    r"|<data>[A-Za-z0-9+/= \t\n]*+</data>"
+                    r"|<date>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z</date>"
+                    r"|<(?:true|false|string|dict|array)/>|</?(?:dict|array)>")
+# Objects of a binary file whose first byte alone says how many bytes follow: false, true, numbers, dates.
+_FIXED = {0x08: 0, 0x09: 0, 0x10: 1, 0x11: 2, 0x12: 4, 0x13: 8, 0x14: 16, 0x22: 4, 0x23: 8, 0x33: 8}
 
 
 def FOLDERS(home_dir: Path) -> list[tuple[Path, str]]:     # noqa: N802 - the plan's name, patched by the tests
@@ -99,16 +117,17 @@ def _unreadable(path: str, scope: str, why: str) -> Item:
 
 
 class _Unique(dict):
-    """A plist dictionary that refuses a duplicate key: two readers may keep different copies of it."""
+    """A plist dictionary that refuses a duplicate key: two readers may keep different copies of it. It also refuses a
+    key that is not text: a binary file can hold numbers that share one hash, and each would be compared with all."""
 
     def __setitem__(self, key: object, value: object) -> None:
-        if key in self:
-            raise ValueError("duplicate key")
+        if not isinstance(key, str) or key in self:
+            raise ValueError("a duplicate key, or one that is not text")
         super().__setitem__(key, value)
 
 
 def _xml(data: bytes) -> object:
-    """An XML plist inside the subset, or None. What follows the first `</plist>` is ignored."""
+    """An XML plist inside the subset, or None. The closing tag is the last tag; text after it is ignored."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -123,22 +142,73 @@ def _xml(data: bytes) -> object:
         named = _ENCODING.search(declaration)
         if named is None or named[2].lower() != "utf-8":
             return None
-    end = text.find(_END, prolog.end())
-    if end < 0:
+    at, end = prolog.end(), text.rfind("<")
+    if not text.startswith(_END, end) or _ENTITY.search(text, at, end):
         return None
-    document = text[prolog.end():end + len(_END)]
-    if "<!" in document or "<?" in document or _ENTITY.search(document):
-        return None
+    while at < end:                              # each piece starts where the last one ended
+        piece = _PIECE.match(text, at, end)
+        if piece is None:
+            return None
+        at = piece.end()
     body = text[prolog.end("lead"):end + len(_END)].encode("utf-8")
     return plistlib.loads(body, fmt=plistlib.FMT_XML, dict_type=_Unique)
 
 
+def _laid_out(data: bytes) -> bool:
+    """Whether a binary file is laid out as the tools lay it out: its objects one after another in the table's order,
+    each of a kind they write, then the table, then the trailer. On other files the two readers differ: the loader takes
+    a length of 16 bytes, which plistlib reads as 0, and drops a text's byte-order mark. Here no byte has two owners, so
+    plistlib's work is linear: a loose table could name one long text a hundred thousand times, and it copies each."""
+    head, offset_size, ref_size, count, _, table = struct.unpack(">6sBBQQQ", data[-32:])
+    if any(head) or table + count * offset_size + 32 != len(data):
+        return False
+    widths = {0x40: 1, 0x50: 1, 0x60: 2, 0xA0: ref_size, 0xD0: 2 * ref_size}     # data, texts, lists, dictionaries
+    at = 8
+    for entry in range(table, len(data) - 32, offset_size):
+        if at >= table or int.from_bytes(data[entry:entry + offset_size], "big") != at:
+            return False
+        first = data[at]
+        kind, length, at = first & 0xF0, first & 0x0F, at + 1
+        if first in _FIXED:
+            at += _FIXED[first]
+            continue
+        if kind not in widths:
+            return False
+        if length == 0x0F:                       # the length follows, as a number of 1, 2, 4 or 8 bytes
+            if not 0x10 <= data[at] <= 0x13:
+                return False
+            size = _FIXED[data[at]]
+            length, at = int.from_bytes(data[at + 1:at + 1 + size], "big"), at + 1 + size
+        if kind == 0x60 and data[at:at + 2] in (b"\xfe\xff", b"\xff\xfe"):
+            return False
+        at += length * widths[kind]
+    return at == table
+
+
 def _binary(data: bytes) -> object:
-    """A binary plist inside the subset, or None: the top level's keys are text without a control character."""
+    """A binary plist inside the subset, or None: laid out as the tools lay it out, no list or dictionary in two places,
+    and no control character in the top level's keys."""
+    if not _laid_out(data):
+        return None
     top = plistlib.loads(data, fmt=plistlib.FMT_BINARY, dict_type=_Unique)
-    if isinstance(top, dict) and not all(isinstance(key, str) and not _CONTROL.search(key) for key in top):
+    if not isinstance(top, dict) or not _held_once(top) or any(_CONTROL.search(key) for key in top):
         return None
     return top
+
+
+def _held_once(top: dict) -> bool:
+    """Whether each list and dictionary has one place in the file. plistlib reads a file that holds itself; the loader's
+    reader never comes back from it."""
+    seen: set[int] = set()
+    waiting: list = [top]
+    while waiting:                               # each holder is opened once
+        holder = waiting.pop()
+        if id(holder) in seen:
+            return False
+        seen.add(id(holder))
+        waiting += [value for value in (holder.values() if isinstance(holder, dict) else holder)
+                    if isinstance(value, (dict, list))]
+    return True
 
 
 def _clean(value: object) -> bool:
@@ -158,8 +228,12 @@ def _parse(data: bytes) -> tuple[str | None, str | None, list[str] | None] | Non
         return None
     if program is not None and not _clean(program):
         return None
-    if arguments is not None and not (isinstance(arguments, list) and all(_clean(a) for a in arguments)):
-        return None
+    if arguments is not None:
+        if not isinstance(arguments, list) or not all(isinstance(a, str) for a in arguments):
+            return None
+        # a binary file can name one long text as a million arguments; the kernel takes a megabyte of them at most
+        if sum(map(len, arguments)) > safety.MAX_READ or not all(map(_clean, arguments)):
+            return None
     return label, program, arguments
 
 
@@ -194,6 +268,13 @@ def _script(found: str | None, guard: safety.Guard) -> str | None:
     return None
 
 
+def _family(program: str) -> str | None:
+    """The interpreter family of a program's name. `interpreter_family` costs quadratic time on a long name, so it is
+    asked only for one that a file can have."""
+    name = program.rsplit("/", 1)[-1]
+    return interpreter_family(name) if len(name) <= _MAX_NAME else None
+
+
 def _fingerprint(digest: str, program: str | None, script: str | None, location: str) -> str:
     starts = "\0".join([program or "", script or "", location]).encode("utf-8")
     return f"{digest}:{hashlib.sha256(starts).hexdigest()[:16]}"
@@ -219,7 +300,7 @@ def read_item(path: Path, scope: str, guard: safety.Guard) -> Item:
     stored, location, script, inline = None, "unknown", None, False
     if raw is not None:
         stored, location = _stored_program(raw, guard)
-        family = interpreter_family(raw.rsplit("/", 1)[-1]) or interpreter_family(stored.rsplit("/", 1)[-1])
+        family = _family(raw) or _family(stored)
         if family is not None:
             script = _script(script_argument(family, arguments or []), guard)
             inline = script is None
