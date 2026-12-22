@@ -9,7 +9,7 @@ CLASSES = ("platform", "team", "local", "unsigned", "unknown")
 LOCATIONS = ("system", "applications", "package_store", "downloads", "temporary", "user_writable", "volume", "other",
              "unknown")
 EVENT_KINDS = ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure", "gap",
-               "clock_back")
+               "clock_back", "clock_set")
 FACTS = ("new_identity", "new_code", "user_writable_start", "new_destination", "startup_new", "startup_changed",
          "started_by_startup", "new_signin_source", "gate_file_changed")
 SCRIPT_HOW = ("identifier", "name")

@@ -438,7 +438,7 @@ def test_an_execution_key_is_never_remembered():
 
 # --- events without facts and malformed events -----------------------------------------------------------------------
 
-@pytest.mark.parametrize("kind", ["exec_end", "organ_failure", "gap", "clock_back"])
+@pytest.mark.parametrize("kind", ["exec_end", "organ_failure", "gap", "clock_back", "clock_set"])
 def test_other_kinds_give_nothing(kind):
     assert Engine(R).apply(Event(T0, kind, PROG, {})) == Applied((), ())
 
@@ -807,6 +807,18 @@ def test_a_warm_up_from_each_items_newest_event_equals_one_engine():
         old = [ev for ev in stream if ev.ts < cut][-1:]
         warm = evidence.warmed(only("started_by_startup"), {ITEM: T0}, old, [ev for ev in stream if cut <= ev.ts < at])
         assert warm.apply(live) == one.apply(live) == Applied((), ((PROG, "program"),))
+
+
+def test_warmed_takes_the_state_of_the_older_startup_events_and_not_their_evidence():
+    """After a step back the window's first event can be stamped earlier than an older startup event: no time passes
+    between them, and the older event's points must still not count."""
+    old = [item("new", ts=T0)]
+    eng = evidence.warmed(R, {ITEM: T0}, old, [start(location="downloads", ts=T0 - 7200)])
+    assert ITEM not in eng._windows and eng._item_program == {ITEM: join_key(EXE)}
+    assert eng.apply(item("changed", program=OTHER, ts=T0 - 7100)).verdicts == ()        # 40 points, not 80
+    assert verdicts(eng.apply(conn(ts=T0 - 7000))) == [(PROG, "would_alert", 80)]        # the window's own count
+    eng = evidence.warmed(only("started_by_startup"), {ITEM: T0}, old, [])
+    assert subjects(eng.apply(start(path=EXE, launchd_child=True, ts=T0 - 7200))) == [PROG]     # the state is there
 
 
 def test_every_launchd_start_is_remembered_not_only_the_first():

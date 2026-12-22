@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import stat
@@ -815,7 +816,7 @@ def test_events_round_trip_in_order(folder):
     reopened.close()
 
 
-def test_touch_counts_distinct_days_and_ignores_a_clock_moving_back(folder):
+def test_touch_counts_distinct_days_forward_and_a_lower_stamp_lowers_only_first_seen(folder):
     record = Store.open(folder)
 
     def row():
@@ -827,20 +828,49 @@ def test_touch_counts_distinct_days_and_ignores_a_clock_moving_back(folder):
     assert row() == (start, 10 * DAY + 86_000, 1)
     assert record.touch("program:a", "program", 11 * DAY) is False              # a new UTC day, 400 s later
     assert row() == (start, 11 * DAY, 2)
-    assert record.touch("program:a", "program", 5 * DAY) is False               # the clock moved back
-    assert row() == (start, 11 * DAY, 2)
-    assert record.touch("program:a", "program", 6 * DAY) is False               # still behind
-    assert row() == (start, 11 * DAY, 2)
+    assert record.touch("program:a", "program", 5 * DAY) is False               # stamped earlier: the clock ran ahead
+    assert row() == (5 * DAY, 11 * DAY, 2)
+    assert record.touch("program:a", "program", 6 * DAY) is False               # still behind: nothing moves
+    assert row() == (5 * DAY, 11 * DAY, 2)
     assert record.touch("program:a", "program", 11 * DAY + 5) is False
-    assert row() == (start, 11 * DAY + 5, 2)
+    assert row() == (5 * DAY, 11 * DAY + 5, 2)
     assert record.touch("program:a", "program", 14 * DAY) is False
-    assert row() == (start, 14 * DAY, 3)
+    assert row() == (5 * DAY, 14 * DAY, 3)
     assert record.touch("startup:/x.plist", "startup", 12 * DAY) is True
-    assert record.first_seen("program:a") == start
+    assert record.first_seen("program:a") == 5 * DAY
     assert record.first_seen("program:none") is None
-    assert record.entities_before(start) == {}
-    assert record.entities_before(start + 1) == {"program:a": start}
-    assert record.entities_before(15 * DAY) == {"program:a": start, "startup:/x.plist": 12 * DAY}
+    assert record.entities_before(5 * DAY) == {}
+    assert record.entities_before(5 * DAY + 1) == {"program:a": 5 * DAY}
+    assert record.entities_before(15 * DAY) == {"program:a": 5 * DAY, "startup:/x.plist": 12 * DAY}
+    record.close()
+
+
+def test_a_damaged_number_in_an_entity_stops_no_touch(folder):
+    record = Store.open(folder)
+    record.touch("program:a", "program", 5)
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("UPDATE entities SET last_day = 'x', last_seen = 'y', days_seen = 'z'")
+    conn.close()
+    assert record.touch("program:a", "program", 3 * DAY) is False
+    assert record.first_seen("program:a") == 5
+    record.close()
+
+
+def first_event(folder, key):
+    return peek(folder, "SELECT first_event FROM entities WHERE key = ?", key)[0][0]
+
+
+def test_touch_keeps_the_event_that_first_showed_the_key(folder):
+    record = Store.open(folder)
+    record.touch("program:before", "program", 5)          # a key touched before any event
+    ids = [record.add_event(event(ts)) for ts in (10, 20)]
+    record.touch("program:a", "program", 20)
+    ids.append(record.add_event(event(30)))
+    record.touch("program:a", "program", 30)              # seen again: the first event stays
+    record.touch("program:b", "program", 30)
+    assert first_event(folder, "program:before") == 0
+    assert first_event(folder, "program:a") == ids[1]
+    assert first_event(folder, "program:b") == ids[2]
     record.close()
 
 
@@ -1122,6 +1152,12 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         lambda: record.meta_get(bad_text),
         lambda: record.warmup(bad_int, 10),
         lambda: record.warmup(100, bad_int),
+        lambda: record.tail(bad_int, ["exec_start"]),
+        lambda: record.tail(10, [bad_text]),
+        lambda: record.entities_between(bad_int, 1),
+        lambda: record.entities_between(1, bad_int),
+        lambda: record.record(event(1), [(bad_text, "program")], []),
+        lambda: record.record(event(1), [], [(1, "s", 1, "quiet", [], bad_text)]),
     ]
     not_text = 5                                   # sqlite would store it silently
     calls += [
@@ -1139,6 +1175,7 @@ def test_a_value_that_cannot_be_stored_is_value_error(folder):
         lambda: record.first_seen(not_text),
         lambda: record.snapshot_get(not_text),
         lambda: record.meta_get(not_text),
+        lambda: record.tail(10, [not_text]),
     ]
     for number, call in enumerate(calls):
         with pytest.raises(ValueError):
@@ -1458,8 +1495,8 @@ def test_warmup_skips_an_entity_key_that_is_not_utf8(folder):
     record = Store.open(folder)
     record.touch("program:good", "program", 10)
     conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
-    conn.execute("INSERT INTO entities(key, kind, first_seen, last_seen, days_seen, last_day)"
-                 " VALUES (CAST(X'70726FFF' AS TEXT), 'program', 11, 11, 1, 0)")
+    conn.execute("INSERT INTO entities(key, kind, first_seen, last_seen, days_seen, last_day, first_event)"
+                 " VALUES (CAST(X'70726FFF' AS TEXT), 'program', 11, 11, 1, 0, 0)")
     conn.close()
     entities, startup, recent = record.warmup(100 * DAY, DAY)
     assert entities == {"program:good": 10}
@@ -1479,3 +1516,358 @@ def test_first_ts_is_the_lowest_stamp_of_any_event(folder):
     reader = Store.open_readonly(folder)
     assert reader.first_ts() == 10
     reader.close()
+
+
+# --- one transaction for what belongs together -----------------------------------------------------------------------
+
+VERDICT = (30, "program:a", 80, "would_alert", ("new_code", "new_destination"), "rules-1")
+
+
+def everything(folder):
+    """What the record holds, table by table, read by another connection."""
+    return {table: peek(folder, f"SELECT * FROM {table}")
+            for table in ("events", "entities", "verdicts", "snapshots", "meta")}
+
+
+class FailsOn:
+    """A connection on which the n-th writing statement fails."""
+
+    def __init__(self, conn, n):
+        self._conn, self._left = conn, n
+
+    def _count(self, sql):
+        if sql.startswith(("INSERT", "UPDATE", "DELETE")):
+            self._left -= 1
+            if self._left == 0:
+                raise sqlite3.OperationalError("database or disk is full")
+
+    def execute(self, sql, *args):
+        self._count(sql)
+        return self._conn.execute(sql, *args)
+
+    def executemany(self, sql, *args):
+        self._count(sql)
+        return self._conn.executemany(sql, *args)
+
+
+@contextlib.contextmanager
+def failing_write(record, n):
+    real, record._conn = record._conn, FailsOn(record._conn, n)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="full"):
+            yield
+    finally:
+        record._conn = real
+
+
+def test_record_stores_an_event_with_its_keys_and_verdicts_in_one_transaction(folder):
+    record = Store.open(folder)
+    record.add_event(event(10))
+    seen = event(30, subject="program:a")
+    keys = [("program:a", "program"), ("dest:program:a:203.0.113.7:443", "dest")]
+    said = []
+    record._conn.set_trace_callback(said.append)
+    ident = record.record(seen, keys, [VERDICT])
+    record._conn.set_trace_callback(None)
+    assert [s for s in said if s.startswith(("BEGIN", "COMMIT"))] == ["BEGIN IMMEDIATE", "COMMIT"]
+    assert list(record.events())[-1] == seen
+    assert record.entities_before(31) == {key: 30 for key, _ in keys}          # each at the event's own time
+    assert [first_event(folder, key) for key, _ in keys] == [ident, ident]
+    (row,) = record.verdicts(0, 100)
+    assert tuple(row)[1:] == (30, "program:a", 80, "would_alert", '["new_code","new_destination"]', "rules-1")
+    record.close()
+
+
+def test_record_stores_all_of_it_or_nothing(folder):
+    record = Store.open(folder)
+    record.record(event(10, subject="program:a"), [("program:a", "program")], [])
+    before = everything(folder)
+    second = event(30, subject="program:b")
+    keys = [("program:a", "program"), ("program:b", "program")]
+    for n in range(1, 6):                          # the event, the known key, the new one (two), the verdict
+        with failing_write(record, n):
+            record.record(second, keys, [VERDICT])
+        assert everything(folder) == before, n
+    for bad_keys, bad_verdicts in ((keys + [("program:\ud800", "program")], []), (keys, [(2 ** 63, *VERDICT[1:])])):
+        with pytest.raises(ValueError):
+            record.record(second, bad_keys, bad_verdicts)
+        assert everything(folder) == before
+    record.record(second, keys, [VERDICT])         # and the record is not left inside a transaction
+    assert [e.ts for e in record.events()] == [10, 30] and len(record.verdicts(0, 100)) == 1
+    record.close()
+
+
+def test_a_transaction_holds_what_is_written_inside_together(folder):
+    record = Store.open(folder)
+    record.meta_set("last_tick", "1")
+    before = everything(folder)
+
+    def write(tick):
+        record.add_event(event(5))
+        record.snapshot_set("startup", {"a": "1"})
+        record.meta_set("last_tick", tick)
+
+    with pytest.raises(RuntimeError, match="planted"):
+        with record.transaction():
+            write("2")
+            assert everything(folder) == before    # nobody sees half of it
+            raise RuntimeError("planted")
+    assert everything(folder) == before
+    with record.transaction():
+        write("2")
+    assert (record.meta_get("last_tick"), record.snapshot_get("startup")) == ("2", {"a": "1"})
+    record.meta_set("last_tick", "3")              # a write of its own again
+    assert peek(folder, "SELECT value FROM meta") == [("3",)]
+    record.close()
+
+
+# --- what a start needs, cut by the engine's own clock ---------------------------------------------------------------
+
+USED = ("exec_start", "connection", "startup_item", "signin", "gate_file")
+HOUR = 3600
+
+
+def keep(record, ts, subject, kind="exec_start", **attrs):
+    """One event as the observer stores it: with its own subject as the key it shows."""
+    return record.record(event(ts, kind=kind, subject=subject, **attrs), [(subject, subject.partition(":")[0])], [])
+
+
+def test_tail_is_cut_in_stored_order_by_the_forward_steps(folder):
+    record = Store.open(folder)
+    assert record.tail(DAY, USED) == ({}, [], [])
+    t = 100 * DAY
+    stamps = [t, t + 10 * HOUR, t + 8 * HOUR, t + 20 * HOUR, t + 30 * HOUR]     # a step back of two hours in it
+    for number, ts in enumerate(stamps):
+        keep(record, ts, f"program:{number}")
+    # from the newest back: 10 h, 12 h, nothing for the step back, 10 h
+    for window, first in ((25 * HOUR, 1), (22 * HOUR + 1, 1), (22 * HOUR, 3), (10 * HOUR + 1, 3), (10 * HOUR, 4),
+                          (32 * HOUR, 1), (32 * HOUR + 1, 0)):
+        entities, startup, recent = record.tail(window, USED)
+        assert [e.subject for e in recent] == [f"program:{n}" for n in range(first, 5)], window
+        assert entities == {f"program:{n}": stamps[n] for n in range(first)}, window
+        assert startup == []
+    record.add_event(event(t + 31 * HOUR))         # the read has ended: the store can write again
+    record.close()
+
+
+def test_tail_counts_only_the_steps_the_engine_takes(folder):
+    record = Store.open(folder)
+    t = 100 * DAY
+    keep(record, t, "program:a")
+    record.add_event(event(t + 365 * DAY, kind="gap", subject="observer"))      # one tick a year ahead
+    record.add_event(event(t + 365 * DAY, kind="exec_end", subject="program:a"))
+    keep(record, t + 10, "program:b")
+    entities, _, recent = record.tail(DAY, USED)
+    assert entities == {}
+    assert [(e.kind, e.ts) for e in recent] == [("exec_start", t), ("gap", t + 365 * DAY), ("exec_end", t + 365 * DAY),
+                                                ("exec_start", t + 10)]
+    entities, _, recent = record.tail(DAY, (*USED, "gap"))                      # counted, the year cuts the start off
+    assert entities == {"program:a": t} and [e.ts for e in recent] == [t + 365 * DAY, t + 365 * DAY, t + 10]
+    record.close()
+
+
+def test_tail_takes_the_keys_and_the_startup_items_by_stored_order(folder):
+    record = Store.open(folder)
+    t, year = 100 * DAY, 365 * DAY
+    keep(record, t + year, "program:ahead")        # shown only in a tick stamped a year ahead: known all the same
+    keep(record, t + year, "startup:/c.plist", "startup_item", change="new")
+    keep(record, t, "startup:/a.plist", "startup_item", change="new")
+    keep(record, t - 50, "startup:/a.plist", "startup_item", change="changed")  # stored later, stamped earlier
+    keep(record, t, "startup:/b.plist", "startup_item", change="new")
+    keep(record, t + 2 * DAY, "startup:/b.plist", "startup_item", change="changed")
+    entities, startup, recent = record.tail(DAY, USED)
+    assert set(entities) == {"program:ahead", "startup:/a.plist", "startup:/b.plist", "startup:/c.plist"}
+    assert [(e.subject, e.attrs["change"]) for e in startup] == [
+        ("startup:/c.plist", "new"), ("startup:/a.plist", "changed"), ("startup:/b.plist", "new")]
+    assert [(e.subject, e.attrs["change"]) for e in recent] == [("startup:/b.plist", "changed")]
+    record.close()
+
+
+def test_tail_knows_every_key_when_no_event_the_engine_uses_is_left(folder):
+    record = Store.open(folder)
+    keep(record, 5 * DAY, "program:a")
+    record.add_event(event(100 * DAY, kind="gap", subject="observer"))
+    record.prune(100 * DAY)                        # the start is gone; the key is kept
+    assert [e.kind for e in record.events()] == ["gap"]
+    assert record.tail(DAY, USED) == ({"program:a": 5 * DAY}, [], [])
+    record.close()
+
+
+def test_tail_skips_and_counts_what_cannot_be_read(folder):
+    record = Store.open(folder)
+    keep(record, 10, "program:a")
+    keep(record, 20 + DAY, "program:b")
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, 'exec_start', 'program:c', 'not json')",
+                 (30 + DAY,))
+    conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES ('soon', 'exec_start', 'program:d', '{}')")
+    conn.execute("UPDATE entities SET key = CAST(X'70FF' AS TEXT) WHERE key = 'program:a'")
+    conn.close()
+    entities, startup, recent = record.tail(DAY, USED)
+    assert entities == {} and startup == []
+    assert [e.subject for e in recent] == ["program:b"]
+    assert record.bad_rows == 3                    # one key, two events
+    record.close()
+
+
+# --- values that cannot be read, and words that quote nothing --------------------------------------------------------
+
+def test_a_snapshot_or_meta_value_that_is_not_utf8_is_skipped_and_counted(folder):
+    record = Store.open(folder)
+    record.snapshot_set("startup", {"a": "1", "b": "2", "c": "3", "d": "ü"})
+    record.snapshot_set("self", {"b": "other"})
+    record.meta_set("last_tick", "5")
+    record.meta_set("stretch", "2")
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("UPDATE snapshots SET value = CAST(X'32FF' AS TEXT) WHERE organ = 'startup' AND key = 'b'")
+    conn.execute("UPDATE snapshots SET key = CAST(X'63FF' AS TEXT) WHERE organ = 'startup' AND key = 'c'")
+    conn.execute("UPDATE meta SET value = CAST(X'35FF' AS TEXT) WHERE key = 'last_tick'")
+    conn.close()
+    assert record.snapshot_get("startup") == {"a": "1", "d": "ü"} and record.bad_rows == 2
+    assert record.snapshot_get("self") == {"b": "other"} and record.bad_rows == 2
+    assert record.meta_get("last_tick") is None and record.bad_rows == 3
+    assert record.meta_get("stretch") == "2" and record.bad_rows == 3
+    record.snapshot_set("startup", {"a": "1"})     # written again: the damage is gone
+    record.meta_set("last_tick", "6")
+    assert record.snapshot_get("startup") == {"a": "1"} and record.meta_get("last_tick") == "6"
+    assert record.bad_rows == 3
+    record.close()
+
+
+def test_an_error_in_words_quotes_nothing_of_the_record(folder):
+    full = sqlite3.OperationalError("database or disk is full")
+    assert store.in_words(full) == "OperationalError: database or disk is full"
+    assert store.in_words(sqlite3.OperationalError("Could not decode to UTF-8 column 'value' with text 'MARKER'")) == \
+        "OperationalError"
+    assert store.in_words(sqlite3.IntegrityError("UNIQUE constraint failed: MARKER.key")) == "IntegrityError"
+    Store.open(folder).close()
+    with alarm(5), held(folder / "sense.db"):
+        with pytest.raises(sqlite3.OperationalError) as caught:
+            Store.open(folder, wait=0.1)
+    assert store.in_words(caught.value) == "OperationalError: database is locked"
+    fd = os.open(folder / "create.lock", os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with alarm(5), pytest.raises(sqlite3.OperationalError) as caught:
+            Store.open(folder, wait=0.1)
+    finally:
+        os.close(fd)
+    assert store.in_words(caught.value).startswith("OperationalError: database is locked: another process")
+
+
+def test_a_broken_record_is_reported_without_a_word_of_it(folder):
+    Store.open(folder).close()
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("PRAGMA writable_schema = ON")
+    conn.execute("UPDATE sqlite_master SET name = 'MARKERNAME', sql = 'CREATE TABLE verdicts(MARKERTEXT'"
+                 " WHERE name = 'verdicts'")
+    conn.close()
+    with pytest.raises(StoreBroken) as caught:     # SQLite names the damaged table in its message
+        Store.open(folder)
+    assert "MARKER" not in str(caught.value) and str(caught.value).startswith("the record is broken")
+    (folder / "sense.db").write_bytes(b"MARKER, not a database " * 300)
+    with pytest.raises(StoreBroken) as caught:
+        Store.open(folder)
+    assert str(caught.value) == "the record is broken: DatabaseError: file is not a database"
+
+
+# --- for the reports, and for the observer's look at its own file ----------------------------------------------------
+
+def test_prune_notes_the_cutoff_it_used_and_never_lowers_it(folder):
+    record = Store.open(folder)
+    record.add_event(event(1))
+    assert record.meta_get("pruned_before") is None
+    assert record.prune((RETAIN_DAYS + 9) * DAY) == 1
+    assert record.meta_get("pruned_before") == str(9 * DAY)
+    record.prune((RETAIN_DAYS + 70) * DAY)         # a longer number: compared as numbers, not as text
+    assert record.meta_get("pruned_before") == str(70 * DAY)
+    record.prune((RETAIN_DAYS + 69) * DAY)         # the clock stepped back
+    assert record.meta_get("pruned_before") == str(70 * DAY)
+    record.meta_set("pruned_before", "not a number")
+    record.prune((RETAIN_DAYS + 69) * DAY)
+    assert record.meta_get("pruned_before") == str(69 * DAY)
+    record.close()
+
+
+def test_prune_removes_nothing_when_the_cutoff_cannot_be_noted(folder):
+    record = Store.open(folder)
+    record.add_event(event(1))
+    record.add_verdict(1, "program:a", 1, "quiet", [], "r")
+    before = everything(folder)
+    with failing_write(record, 3):                 # after the two deletions
+        record.prune(100 * DAY)
+    assert everything(folder) == before
+    assert record.prune(100 * DAY) == 2
+    record.close()
+
+
+def test_started_is_the_lowest_first_seen_of_the_entities(folder):
+    record = Store.open(folder)
+    record.add_event(event(3))
+    assert record.started() is None                # without entities there is no start
+    record.touch("program:b", "program", 50)
+    record.touch("program:a", "program", 20)
+    assert record.started() == 20
+    record.touch("program:b", "program", 10)       # a later sighting with a lower stamp
+    record.prune(1000 * DAY)                       # entities are kept
+    assert record.started() == 10
+    record.close()
+    reader = Store.open_readonly(folder)
+    assert reader.started() == 10
+    reader.close()
+
+
+def test_size_bytes_is_the_size_of_the_record(folder):
+    record = Store.open(folder)
+    empty = record.size_bytes()
+    for ts in range(300):
+        record.add_event(event(ts, pad="x" * 200))
+    assert record.size_bytes() > empty > 0         # what is only in the log yet is counted
+    record.close()
+    reader = Store.open_readonly(folder)
+    assert reader.size_bytes() == (folder / "sense.db").stat().st_size
+    reader.close()
+
+
+def test_entities_between_takes_the_start_and_leaves_the_end(folder):
+    record = Store.open(folder)
+    for key, ts in (("program:a", 19), ("program:b", 20), ("program:c", 29), ("program:d", 30)):
+        record.touch(key, "program", ts)
+    assert record.entities_between(20, 30) == {"program:b": 20, "program:c": 29}
+    assert record.entities_between(30, 20) == {}
+    conn = sqlite3.connect(folder / "sense.db", isolation_level=None)
+    conn.execute("UPDATE entities SET key = CAST(X'70FF' AS TEXT) WHERE key = 'program:c'")
+    conn.close()
+    assert record.entities_between(20, 30) == {"program:b": 20}
+    assert record.bad_rows == 1
+    record.close()
+
+
+def test_the_store_says_whether_its_file_is_still_in_its_place(folder, tmp_path):
+    record = Store.open(folder)
+    db, elsewhere = folder / "sense.db", tmp_path / "elsewhere"
+    record.add_event(event(1))
+    record.prune(100 * DAY)
+    assert record.in_place() is True
+    os.rename(db, elsewhere)
+    assert record.in_place() is False
+    db.write_bytes(b"another file at the same name")
+    assert record.in_place() is False
+    db.unlink()
+    db.symlink_to(elsewhere)                       # a link to it is not the file in its place
+    assert record.in_place() is False
+    db.unlink()
+    os.rename(elsewhere, db)
+    assert record.in_place() is True
+    shutil.rmtree(folder)
+    assert record.in_place() is False
+    record.close()
+
+
+def test_newest_aside_is_the_time_of_the_latest_copy(folder):
+    folder.mkdir(mode=0o700)
+    assert store.newest_aside(folder) is None
+    for name in ("sense.db", "sense.db.broken-70", "sense.db.broken-500.1-wal", "sense.db.broken-9000x",
+                 "sense.db.broken-", "xsense.db.broken-8000"):
+        (folder / name).write_bytes(b"x")
+    assert store.newest_aside(folder) == 500

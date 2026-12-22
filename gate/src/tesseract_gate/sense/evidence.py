@@ -266,13 +266,17 @@ class Engine:
 
 def warmed(rules: Rules, seen: Mapping[str, int] | None, old_startup_events: Iterable[Event],
            window_events: Iterable[Event]) -> Engine:
-    """An engine started at `at`, given what the record's `warmup(at, window)` gives: `seen`, the keys first seen
-    before `at - window`; `old_startup_events`, for each startup subject its newest event before `at - window`;
-    `window_events`, every event in `[at - window, at)` in stored order. It applies the two sequences in that order
-    and drops their verdicts. Fed the events from `at` on, it returns what one engine fed everything returns; the
-    observer and replay both start here, so replay equals live. No file is read."""
+    """An engine that goes on where one engine fed everything would stand, given what the record's `warmup(at, window)`
+    or `tail(window, kinds)` gives: `seen`, the keys first seen before the last window; `old_startup_events`, for each
+    startup subject its newest event before it; `window_events`, the window's events in stored order. It applies the
+    two sequences in that order and drops their verdicts. Of the older startup events it keeps the state and not the
+    evidence, which is older than a window even where a clock that stepped back makes it look fresh. Fed the later
+    events, it returns what one engine fed everything returns; the observer and replay both start here, so replay
+    equals live. No file is read."""
     engine = Engine(rules, seen)
-    for events in (old_startup_events, window_events):
-        for event in events:
-            engine.apply(event)
+    for event in old_startup_events:
+        engine.apply(event)
+    engine._windows.clear()                                # their state only
+    for event in window_events:
+        engine.apply(event)
     return engine

@@ -29,12 +29,28 @@ _POLL = 0.05
 _INT_MIN, _INT_MAX = -2 ** 63, 2 ** 63 - 1
 _SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_READONLY, _SQLITE_CORRUPT, _SQLITE_NOTADB = 5, 6, 8, 11, 26
 _ASIDE = re.compile(r"sense\.db\.broken-([0-9]+)(?:\.[0-9]+)?(?:-wal|-shm|-journal)?", re.ASCII)
+_HELD = "database is locked: another process holds the record's lock"
+_NO_WAL = "the record cannot use WAL here"
+# SQLite's own sentence for a whole class of errors quotes nothing. Its other messages can: a value that is not UTF-8,
+# the name of a damaged table.
+_FIXED_WORDS = frozenset((_HELD, "database is locked", "database table is locked", "database or disk is full",
+                          "disk I/O error", "unable to open database file", "attempt to write a readonly database",
+                          "access permission denied", "database disk image is malformed", "file is not a database",
+                          "out of memory", "interrupted"))
 
 
 class StoreBroken(Exception):
     """The file is not a database, is malformed, is not the cell's record, or has a schema this code cannot read.
 
     Never raised for busy or locked."""
+
+
+def in_words(error: sqlite3.Error) -> str:
+    """The error's class, with its message only when that is one of SQLite's fixed sentences or this module's own: no
+    text from the record is ever in it."""
+    text = str(error)
+    return f"{type(error).__name__}: {text}" if text in _FIXED_WORDS or text.startswith(_NO_WAL) \
+        else type(error).__name__
 
 
 def _create_tables(conn: sqlite3.Connection) -> None:
@@ -44,7 +60,8 @@ def _create_tables(conn: sqlite3.Connection) -> None:
                  " subject TEXT NOT NULL, attrs TEXT NOT NULL)")
     conn.execute("CREATE INDEX events_ts ON events(ts, id)")
     conn.execute("CREATE TABLE entities(key TEXT PRIMARY KEY, kind TEXT NOT NULL, first_seen INTEGER NOT NULL,"
-                 " last_seen INTEGER NOT NULL, days_seen INTEGER NOT NULL, last_day INTEGER NOT NULL)")
+                 " last_seen INTEGER NOT NULL, days_seen INTEGER NOT NULL, last_day INTEGER NOT NULL,"
+                 " first_event INTEGER NOT NULL)")         # the id of the event that first showed the key
     conn.execute("CREATE TABLE verdicts(id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,"
                  " subject TEXT NOT NULL, score INTEGER NOT NULL, verdict TEXT NOT NULL, facts TEXT NOT NULL,"
                  " rules_id TEXT NOT NULL)")
@@ -57,8 +74,10 @@ SCHEMA = 1
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _create_tables}
 
 
-# For every subject, its newest startup_item event (by stored order) stamped before a time: the item's state then.
+# For every subject, its newest startup_item event (by stored order) stamped before a time, or stored before an event:
+# the item's state then.
 _STATE_BEFORE = "SELECT max(id) FROM events WHERE kind = 'startup_item' AND ts < ? GROUP BY subject"
+_STATE_BEFORE_ID = "SELECT max(id) FROM events WHERE kind = 'startup_item' AND id < ? GROUP BY subject"
 
 
 def _decode(value: object) -> str:
@@ -82,7 +101,7 @@ def _broken_is_store_broken() -> Iterator[None]:
         yield
     except sqlite3.DatabaseError as error:
         if _code(error) in (_SQLITE_CORRUPT, _SQLITE_NOTADB):
-            raise StoreBroken(f"the record is broken: {error}") from error
+            raise StoreBroken(f"the record is broken: {in_words(error)}") from error
         raise
 
 
@@ -170,8 +189,14 @@ def _take(fd: int, deadline: float) -> None:
             return
         except BlockingIOError:
             if time.monotonic() >= deadline:
-                raise sqlite3.OperationalError("database is locked: another process holds the record's lock") from None
+                raise sqlite3.OperationalError(_HELD) from None
             time.sleep(_POLL)
+
+
+def _file_of(path: Path) -> tuple[int, int]:
+    """Which file stands at the name itself: a link there is another file than the one it leads to."""
+    st = os.lstat(path)
+    return st.st_dev, st.st_ino
 
 
 def _file_is_regular(path: Path) -> os.stat_result | None:
@@ -316,7 +341,7 @@ def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.C
                 _check(conn)
             mode = conn.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if str(mode).lower() != "wal":
-                raise sqlite3.OperationalError(f"the record cannot use WAL here (journal mode {mode})")
+                raise sqlite3.OperationalError(f"{_NO_WAL} (journal mode {mode})")
             conn.execute("BEGIN IMMEDIATE")
             try:
                 if created and _header(conn) == (0, 0):
@@ -342,13 +367,15 @@ def _connect_and_migrate(path: Path, created: bool, timeout: float) -> sqlite3.C
 class Store:
     """An open record. Writes go through short transactions; reads see what is committed.
 
-    `bad_rows` counts the stored rows that could not be read back (events by `events()` and `warmup`, entity keys
-    by `entities_before`) and were skipped, each time one is read: take the difference around one pass."""
+    `bad_rows` counts the stored rows that could not be read back (events, entity keys, snapshot rows and meta values)
+    and were skipped, each time one is read: take the difference around one pass."""
 
-    def __init__(self, conn: sqlite3.Connection, busy: float = WAIT) -> None:
+    def __init__(self, conn: sqlite3.Connection, busy: float = WAIT, path: Path | None = None) -> None:
         conn.row_factory = sqlite3.Row
         self._conn = conn
         self._busy = busy
+        self._writing = False                    # inside `transaction`
+        self._place = None if path is None else (path, _file_of(path))
         self.bad_rows = 0
 
     @classmethod
@@ -376,6 +403,7 @@ class Store:
                             raise
                         time.sleep(_POLL)
                 _settings(conn, wait)
+                record = cls(conn, wait, path)
             except BaseException:
                 if conn is not None:
                     conn.close()
@@ -384,7 +412,7 @@ class Store:
                 raise
         finally:
             os.close(lock)                       # closing the descriptor releases the flock
-        return cls(conn, wait)
+        return record
 
     @classmethod
     def open_readonly(cls, folder: Path) -> Store | None:
@@ -410,10 +438,28 @@ class Store:
     def close(self) -> None:
         self._conn.close()
 
+    def in_place(self) -> bool:
+        """Whether the record's name still leads to the file this Store opened. False once the file was deleted, moved
+        or replaced: what is written after that goes to a file nobody finds. Only a Store that `open` made knows its
+        file; any other says True."""
+        if self._place is None:
+            return True
+        path, opened = self._place
+        try:
+            return _file_of(path) == opened
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+
     @contextlib.contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """What is written inside is stored together or not at all. Every write below is a transaction of its own, and
+        takes part in the open one when there is one."""
+        if self._writing:
+            yield self._conn
+            return
         with _broken_is_store_broken():
             self._conn.execute("BEGIN IMMEDIATE")
+            self._writing = True
             try:
                 yield self._conn
                 self._conn.execute("COMMIT")
@@ -421,6 +467,19 @@ class Store:
                 with contextlib.suppress(sqlite3.Error):
                     self._conn.execute("ROLLBACK")
                 raise
+            finally:
+                self._writing = False
+
+    @contextlib.contextmanager
+    def _one_state(self) -> Iterator[None]:
+        """Several reads that see one state of the record."""
+        with _broken_is_store_broken():
+            self._conn.execute("BEGIN")
+            try:
+                yield
+            finally:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.execute("COMMIT")
 
     def _query(self, sql: str, params: Sequence[object] = ()) -> list[sqlite3.Row]:
         with _broken_is_store_broken():
@@ -428,10 +487,22 @@ class Store:
 
     # events
 
+    def record(self, event: Event, keys: Sequence[tuple[str, str]], verdicts: Sequence[tuple]) -> int:
+        """One event with what the engine made of it: the `(key, kind)` pairs it touched, each seen at the event's own
+        ts, and the verdicts it raised, each the arguments of `add_verdict`. All of it is stored, or none of it.
+        Returns the event's id."""
+        with self.transaction():
+            ident = self.add_event(event)
+            for key, kind in keys:
+                self.touch(key, kind, event.ts)
+            for verdict in verdicts:
+                self.add_verdict(*verdict)
+        return ident
+
     def add_event(self, event: Event) -> int:
         ts = _int(event.ts, "ts")
         attrs = json.dumps(dict(event.attrs), ensure_ascii=False, separators=(",", ":"))
-        with self._transaction() as conn:
+        with self.transaction() as conn:
             cursor = conn.execute("INSERT INTO events(ts, kind, subject, attrs) VALUES (?, ?, ?, ?)",
                                   (ts, event.kind, event.subject, attrs))
             return cursor.lastrowid
@@ -484,48 +555,82 @@ class Store:
         by stored order too); unreadable rows are skipped and counted."""
         at, window = _int(at, "at"), _int(window, "window")
         start = _int(at - window, "at - window")
-        with _broken_is_store_broken():
-            self._conn.execute("BEGIN")
-            try:
-                entities = self.entities_before(start)
-                startup = list(self._read_events(f"id IN ({_STATE_BEFORE})", (start,)))
-                recent = list(self._read_events("ts >= ? AND ts < ?", (start, at)))
-            finally:
-                with contextlib.suppress(sqlite3.Error):
-                    self._conn.execute("COMMIT")
+        with self._one_state():
+            entities = self.entities_before(start)
+            startup = list(self._read_events(f"id IN ({_STATE_BEFORE})", (start,)))
+            recent = list(self._read_events("ts >= ? AND ts < ?", (start, at)))
         return entities, startup, recent
+
+    def tail(self, window: int, kinds: Sequence[str]) -> tuple[dict[str, int], list[Event], list[Event]]:
+        """What an engine needs to go on where the last one stopped, cut in stored order by that engine's own clock and
+        by no other: from the newest event of `kinds` (the kinds the engine uses) back, adding the forward steps
+        between neighbours (a step back adds nothing), until one window is covered. Then the three parts of `warmup`:
+        the entities first shown before the tail, for every subject its newest startup_item event before it, and the
+        tail's events. Unreadable rows are skipped and counted."""
+        window, kinds = _int(window, "window"), [_text(kind, "kind") for kind in kinds]
+        with self._one_state():
+            first = self._tail_start(window, kinds)
+            entities = self._entities("first_event < ?", (first,))
+            startup = list(self._read_events(f"id IN ({_STATE_BEFORE_ID})", (first,)))
+            recent = list(self._read_events("id >= ?", (first,)))
+        return entities, startup, recent
+
+    def _tail_start(self, window: int, kinds: Sequence[str]) -> int:
+        """The id of the tail's first event; without any event of `kinds`, a bound that every stored id is below."""
+        first, later, covered = _INT_MAX, None, 0
+        with contextlib.closing(self._conn.execute(
+                f"SELECT id, ts FROM events WHERE kind IN ({', '.join('?' for _ in kinds)}) ORDER BY id DESC",
+                kinds)) as rows:
+            for ident, ts in rows:
+                if not isinstance(ts, int):      # a damaged stamp is no step; the row is counted when it is read
+                    continue
+                covered += max(0, later - ts) if later is not None else 0
+                if later is not None and covered >= window:
+                    break
+                first, later = ident, ts
+        return first
 
     # entities
 
     def touch(self, key: str, kind: str, ts: int) -> bool:
-        """Record that key was seen at ts; true when it was never seen before.
+        """Record that key was seen at ts, the time of the event that shows it; true when it was never seen before.
+        That event is the newest one stored: a new key keeps its id.
 
-        days_seen counts distinct UTC days moving forward: a day at or before the last counted one adds nothing,
-        so a clock moving back never changes first_seen, last_seen or days_seen downward.
+        days_seen counts distinct UTC days moving forward: a day at or before the last counted one adds nothing. A
+        lower ts than any before lowers first_seen (the clock ran ahead when the key was first seen) and nothing else.
         """
         key, kind, ts = _text(key, "key"), _text(kind, "kind"), _int(ts, "ts")
         day = ts // DAY
-        with self._transaction() as conn:
-            row = conn.execute("SELECT last_seen, days_seen, last_day FROM entities WHERE key = ?", (key,)).fetchone()
-            if row is None:
-                conn.execute("INSERT INTO entities(key, kind, first_seen, last_seen, days_seen, last_day)"
-                             " VALUES (?, ?, ?, ?, 1, ?)", (key, kind, ts, ts, day))
-                return True
-            days_seen, last_day = row["days_seen"], row["last_day"]
-            if day > last_day:
-                days_seen, last_day = days_seen + 1, day
-            conn.execute("UPDATE entities SET last_seen = ?, days_seen = ?, last_day = ? WHERE key = ?",
-                         (max(row["last_seen"], ts), days_seen, last_day, key))
-            return False
+        with self.transaction() as conn:
+            known = conn.execute("UPDATE entities SET first_seen = min(first_seen, ?), last_seen = max(last_seen, ?),"
+                                 " days_seen = days_seen + (last_day < ?), last_day = max(last_day, ?) WHERE key = ?",
+                                 (ts, ts, day, day, key)).rowcount
+            if not known:
+                conn.execute("INSERT INTO entities(key, kind, first_seen, last_seen, days_seen, last_day, first_event)"
+                             " VALUES (?, ?, ?, ?, 1, ?, (SELECT coalesce(max(id), 0) FROM events))",
+                             (key, kind, ts, ts, day))
+            return not known
 
     def first_seen(self, key: str) -> int | None:
         rows = self._query("SELECT first_seen FROM entities WHERE key = ?", (_text(key, "key"),))
         return rows[0]["first_seen"] if rows else None
 
     def entities_before(self, ts: int) -> dict[str, int]:
-        """Every entity first seen before ts, with its first_seen. A key that cannot be read as text is skipped and
-        counted in bad_rows."""
-        rows = self._query("SELECT CAST(key AS BLOB), first_seen FROM entities WHERE first_seen < ?", (_int(ts, "ts"),))
+        """Every entity first seen before ts, with its first_seen."""
+        return self._entities("first_seen < ?", (_int(ts, "ts"),))
+
+    def entities_between(self, start: int, end: int) -> dict[str, int]:
+        """Every entity first seen in [start, end), with its first_seen."""
+        return self._entities("first_seen >= ? AND first_seen < ?", (_int(start, "start"), _int(end, "end")))
+
+    def started(self) -> int | None:
+        """The record's true start: the lowest first_seen of its entities, which are never pruned. None without any."""
+        lowest = self._query("SELECT min(first_seen) FROM entities")[0][0]
+        return lowest if isinstance(lowest, int) else None
+
+    def _entities(self, where: str, params: Sequence[object]) -> dict[str, int]:
+        """A key that cannot be read as text is skipped and counted in bad_rows."""
+        rows = self._query(f"SELECT CAST(key AS BLOB), first_seen FROM entities WHERE {where}", params)
         entities = {}
         for key, first_seen in rows:
             try:
@@ -546,7 +651,7 @@ class Store:
         values = (_int(ts, "ts"), _text(subject, "subject"), _int(score, "score"), _text(verdict, "verdict"),
                   json.dumps([_text(fact, "a fact") for fact in facts], separators=(",", ":")),
                   _text(rules_id, "rules_id"))
-        with self._transaction() as conn:
+        with self.transaction() as conn:
             conn.execute("INSERT INTO verdicts(ts, subject, score, verdict, facts, rules_id) VALUES (?, ?, ?, ?, ?, ?)",
                          values)
 
@@ -558,39 +663,61 @@ class Store:
     # snapshots and meta
 
     def snapshot_get(self, organ: str) -> dict[str, str]:
-        rows = self._query("SELECT key, value FROM snapshots WHERE organ = ?", (_text(organ, "organ"),))
-        return {row["key"]: row["value"] for row in rows}
+        """An organ's rows. One that cannot be read as text is skipped and counted in bad_rows: to the organ it is then
+        something new, which is the loud side."""
+        rows = self._query("SELECT CAST(key AS BLOB), CAST(value AS BLOB) FROM snapshots WHERE organ = ?",
+                           (_text(organ, "organ"),))
+        values = {}
+        for key, value in rows:
+            try:
+                values[_decode(key)] = _decode(value)
+            except ValueError:
+                self.bad_rows += 1
+        return values
 
     def snapshot_set(self, organ: str, values: Mapping[str, str]) -> None:
         """Replace this organ's rows, and only this organ's, in one transaction."""
         organ = _text(organ, "organ")
         rows = [(organ, _text(key, "a snapshot key"), _text(value, "a snapshot value"))
                 for key, value in values.items()]
-        with self._transaction() as conn:
+        with self.transaction() as conn:
             conn.execute("DELETE FROM snapshots WHERE organ = ?", (organ,))
             conn.executemany("INSERT INTO snapshots(organ, key, value) VALUES (?, ?, ?)", rows)
 
     def meta_get(self, key: str) -> str | None:
-        rows = self._query("SELECT value FROM meta WHERE key = ?", (_text(key, "key"),))
-        return rows[0]["value"] if rows else None
+        """The value, or None without one. One that cannot be read as text counts in bad_rows and is None too."""
+        rows = self._query("SELECT CAST(value AS BLOB) FROM meta WHERE key = ?", (_text(key, "key"),))
+        try:
+            return _decode(rows[0][0]) if rows else None
+        except ValueError:
+            self.bad_rows += 1
+            return None
 
     def meta_set(self, key: str, value: str) -> None:
         values = (_text(key, "key"), _text(value, "value"))
-        with self._transaction() as conn:
+        with self.transaction() as conn:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", values)
+
+    def size_bytes(self) -> int:
+        """The record's size, with what is still in its log: its pages times their size."""
+        return self._query("PRAGMA page_count")[0][0] * self._query("PRAGMA page_size")[0][0]
 
     def prune(self, now: int) -> int:
         """Delete events and verdicts older than RETAIN_DAYS, except, for every subject, the newest startup_item event
         among those older than the cutoff: the item's state at the cutoff (the startup map is rebuilt from the record).
-        Entities are kept. Returns the number of rows removed.
+        Entities are kept. The cutoff goes into meta `pruned_before`, in the same transaction and never downward: every
+        event stamped from there on is still in the record. Returns the number of rows removed.
 
         Ends with a truncating checkpoint, so pruned text does not stay in the log; when a reader holds the log the
         checkpoint cannot truncate, and that is not an error."""
         cutoff = max(_INT_MIN, _int(now, "now") - RETAIN_DAYS * DAY)
-        with self._transaction() as conn:
+        with self.transaction() as conn:
             removed = conn.execute(f"DELETE FROM events WHERE ts < ? AND id NOT IN ({_STATE_BEFORE})",
                                    (cutoff, cutoff)).rowcount
             removed += conn.execute("DELETE FROM verdicts WHERE ts < ?", (cutoff,)).rowcount
+            conn.execute("INSERT INTO meta(key, value) VALUES ('pruned_before', ?) ON CONFLICT(key) DO UPDATE"
+                         " SET value = excluded.value"
+                         " WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)", (str(cutoff),))
         self._checkpoint()
         return removed
 
@@ -667,6 +794,13 @@ def move_aside(folder: Path, now: int) -> Path | None:
     finally:
         os.close(lock)
     return folder / name
+
+
+def newest_aside(folder: Path) -> int | None:
+    """The <t> of the newest moved-aside copy in the folder, or None without one."""
+    folder = Path(folder)
+    _folder_is_real(folder)
+    return max((int(match.group(1)) for match in map(_ASIDE.fullmatch, os.listdir(folder)) if match), default=None)
 
 
 def drop_old_aside(folder: Path, now: int) -> int:

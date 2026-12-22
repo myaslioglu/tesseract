@@ -64,6 +64,12 @@ def test_event_attrs_are_checked():
     assert "organ_failure" in EVENT_KINDS
 
 
+def test_the_kinds_of_events():
+    assert EVENT_KINDS == ("exec_start", "exec_end", "connection", "startup_item", "signin", "gate_file", "organ_failure",
+                           "gap", "clock_back", "clock_set")
+    assert dict(Event(1, "clock_set", "observer", {"by": 86_401}).attrs) == {"by": 86_401}
+
+
 def test_event_attrs_are_a_copy():
     source = {"l": ["a"]}
     e = Event(1, "gap", "self", source)
