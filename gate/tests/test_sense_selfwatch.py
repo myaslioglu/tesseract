@@ -1,13 +1,14 @@
 """The self organ: the gate's own files and its installed code, read only through the guard, never through a link."""
 
 import builtins
+import contextlib
 import hashlib
 import io
 import os
 import re
 import signal
+import sqlite3
 import types
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from tesseract_gate import release
 from tesseract_gate.home import Home
 from tesseract_gate.sense import safety
 from tesseract_gate.sense.organs import selfwatch
+from tesseract_gate.sense.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +74,9 @@ def _organ(g, previous=None, package_root=None):
     return selfwatch.SelfOrgan(g.home, g.guard, previous or {}, package_root=package_root or g.package)
 
 
+MARKER = "(baseline)"            # the snapshot's own row: a baseline was taken
+
+
 def _changes(events):
     return sorted((e.subject, e.attrs["change"]) for e in events if e.kind == "gate_file")
 
@@ -80,7 +85,7 @@ def _failures(events):
     return [e.attrs["why"] for e in events if e.kind == "organ_failure" and e.subject == "organ:self"]
 
 
-@contextmanager
+@contextlib.contextmanager
 def _bounded(seconds=5):
     def alarm(signum, frame):
         raise AssertionError(f"the organ did not return within {seconds} s")
@@ -111,7 +116,7 @@ def test_no_gate_home_means_no_events(tmp_path, gate_home):
     organ = selfwatch.SelfOrgan(home, guard, {}, package_root=gate_home.package)
     assert organ.poll(100) == []
     assert organ.poll(200) == []
-    assert set(organ.snapshot()) == {"package"}
+    assert set(organ.snapshot()) == {"package", MARKER}
 
 
 def test_first_poll_is_a_baseline(gate_home):
@@ -123,7 +128,7 @@ def test_first_poll_is_a_baseline(gate_home):
     assert snap["trust/certs/a.json"] == _sha(b"{\"a\": 1}")
     assert snap["package"] == _expected_package(gate_home.package)
     assert set(snap) == {"config.toml", "keys/sign.key", "trust/root.json", "trust/certs/a.json",
-                         "trust/certs/b.json", "package"}
+                         "trust/certs/b.json", "package", MARKER}
 
 
 def test_changed_new_and_removed_gate_files(gate_home):
@@ -425,6 +430,63 @@ def test_a_change_while_down_is_seen_at_start(gate_home):
     (gate_home.home.config_file).write_text("machine = 'other'\n")
     after = _organ(gate_home, previous=before.snapshot())
     assert _changes(after.poll(200)) == [("gatefile:config.toml", "changed")]
+
+
+# --- the marker: only a first start gives an empty snapshot ----------------------------------------------------------
+
+def test_with_the_marker_every_file_without_a_row_is_new(gate_home):
+    events = _organ(gate_home, previous={MARKER: "taken"}).poll(100)
+    assert _changes(events) == [(f"gatefile:{name}", "new") for name in (
+        "config.toml", "keys/sign.key", "package", "trust/certs/a.json", "trust/certs/b.json", "trust/root.json")]
+    assert len(events) == 6                                       # and no word about the marker
+
+
+def test_a_snapshot_without_the_marker_is_read_as_before(gate_home):
+    first = _organ(gate_home)
+    first.poll(100)
+    old = {name: value for name, value in first.snapshot().items() if name != MARKER}
+    (gate_home.package / "new.py").write_text("y = 1\n")
+    (gate_home.home.keys / "sign.key").unlink()
+    organ = _organ(gate_home, previous=old)
+    events = organ.poll(200)
+    assert _changes(events) == [("gatefile:keys/sign.key", "removed"), ("gatefile:package", "changed")]
+    assert len(events) == 2 and MARKER in organ.snapshot()        # from now on it has the marker
+    assert organ.poll(300) == []
+
+
+def test_an_organ_that_never_polled_took_no_baseline(gate_home):
+    """The observer saves an organ's snapshot also when it was built and not polled yet."""
+    first = _organ(gate_home)
+    assert first.snapshot() == {}
+    first.poll(100)
+    old = {name: value for name, value in first.snapshot().items() if name != MARKER}
+    assert _organ(gate_home, previous=first.snapshot()).snapshot() == first.snapshot()
+    assert _organ(gate_home, previous=old).snapshot() == first.snapshot()
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["with the marker", "written before it"])
+@pytest.mark.parametrize("damage", ["key", "value"])
+def test_a_change_behind_a_row_that_the_record_cannot_read(tmp_path, gate_home, marked, damage):
+    """The package is the only thing watched, and its row in the record is damaged while the cell is down."""
+    stand_in = tmp_path / "other"
+    stand_in.mkdir()
+    home, guard = Home(stand_in / ".tesseract-gate"), safety.Guard(stand_in)
+    before = selfwatch.SelfOrgan(home, guard, {}, package_root=gate_home.package)
+    assert before.poll(100) == []
+    record = Store.open(tmp_path / "cell")
+    try:
+        rows = {name: value for name, value in before.snapshot().items() if marked or name != MARKER}
+        record.snapshot_set("self", rows)
+        with contextlib.closing(sqlite3.connect(tmp_path / "cell" / "sense.db", isolation_level=None)) as conn:
+            conn.execute(f"UPDATE snapshots SET {damage} = CAST(X'32FF' AS TEXT) WHERE key = 'package'")
+        (gate_home.package / "planted.py").write_text("y = 1\n")
+        previous = record.snapshot_get("self")
+        assert previous == ({MARKER: "taken"} if marked else {}) and record.bad_rows == 1
+        after = selfwatch.SelfOrgan(home, guard, previous, package_root=gate_home.package)
+        assert _changes(after.poll(200)) == ([("gatefile:package", "new")] if marked else [])
+        assert after.poll(300) == []
+    finally:
+        record.close()
 
 
 def test_gate_files_are_read_only_through_the_guard(gate_home, monkeypatch):
@@ -776,7 +838,6 @@ def test_package_value_is_what_the_organ_stores(gate_home, prepare, where, expec
     organ = _organ(gate_home, package_root=root)
     organ.poll(100)
     assert organ.snapshot()["package"] == value
-    assert organ._package() == value                              # what the installer still calls
 
 
 def test_package_value_reads_nothing_in_a_guarded_folder(gate_home, monkeypatch):

@@ -9,6 +9,10 @@ the digest as `unreadable:<why>`, and the value is then `unreadable:<why>:<diges
 first such file in sorted order of the names: the owner sees that the package cannot be read in full, and the other
 files stay watched. A fully readable package's value is the plain digest. When the package as a whole cannot be
 walked the value is `unreadable:guarded`, `unreadable:too_large`, `unreadable:<reason>` or `unreadable:io`.
+
+The first poll of a first start is a baseline: it tells nothing. From then on the snapshot holds one row of its own, so
+an empty snapshot means a first start, and not a record that had to skip the only row because it could not read it. A
+file whose row was skipped is new to the next start, and is told.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from tesseract_gate.sense import safety
 from tesseract_gate.sense.model import Event
 
 ORGAN = "organ:self"
+BASELINE = "(baseline)"                  # the snapshot's own row, no watched name: a baseline was taken
 PACKAGE = "package"
 PACKAGE_NAME = "tesseract_gate"          # release.PACKAGE: the prefix of every name in the digest
 PACKAGE_MAX_NAMES = 2000          # files and folders together
@@ -137,19 +142,16 @@ def package_value(guard: safety.Guard, package_root: Path | None = None) -> str:
 
 
 class SelfOrgan:
-    """Reports each new, changed or removed gate file once; the first poll with nothing known is a baseline."""
+    """Reports each new, changed or removed gate file once; the first poll after an empty snapshot is a baseline. A
+    snapshot from before it had a row of its own is read as it was then."""
 
     def __init__(self, home: Home, guard: safety.Guard, previous: Mapping[str, str],
                  package_root: Path | None = None) -> None:
         self._home = home
         self._guard = guard
-        self._known = dict(previous)
+        self._known = {name: value for name, value in previous.items() if name != BASELINE}
         self._baseline = not previous
         self._package_root = package_root
-
-    def _package(self) -> str:
-        """Only for the installer, until it calls `package_value` itself."""
-        return package_value(self._guard, self._package_root)
 
     def poll(self, now: int) -> list[Event]:
         found, failed = _scan(self._home, self._guard)
@@ -176,4 +178,5 @@ class SelfOrgan:
         return events
 
     def snapshot(self) -> dict[str, str]:
-        return dict(self._known)
+        """Empty until the baseline is taken, also when it is saved before the first poll."""
+        return {} if self._baseline else {BASELINE: "taken", **self._known}
