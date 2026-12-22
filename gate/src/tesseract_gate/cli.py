@@ -934,7 +934,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--once", action="store_true",
                    help="one look, then stop; one look can miss a program that is just starting")
     p.add_argument("--agent", action="store_true", help="started by launchd")
-    p.set_defaults(handler=cmd_sense_run, errands=False)
+    p.set_defaults(handler=cmd_sense_run, mode_check=False, errands=False)
     p = sense_sub.add_parser("status", help="is the observer alive, and what has it seen")
     p.set_defaults(handler=cmd_sense_status)
     p = sense_sub.add_parser("report", help="what was new on one day, and what would have alerted")
@@ -992,7 +992,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
     home = Home.locate()
-    if selfcheck.current_mode(home) == "dev":
+    # `sense run` opens nothing of a gate home before it knows that no guarded folder holds it.
+    if getattr(args, "mode_check", True) and selfcheck.current_mode(home) == "dev":
         prompts.say(f"tesseract-gate: dev mode (no release statement for {__version__})")
     try:
         return args.handler(args, home)

@@ -36,7 +36,7 @@ from .safety import MAX_PATH
 from .store import Store, StoreBroken
 
 HOUR, DAY = 3600, 86_400
-SHORT_LOOK = 600                                               # seconds: two gaps with less between them are told as one
+SHORT_LOOK = 600                                              # seconds: two gaps with less between them are told as one
 UNREADABLE = "unreadable:"
 FIRST_EVENT = "the record's first event"
 _EVER = 2 ** 62                                                # later than any stamp

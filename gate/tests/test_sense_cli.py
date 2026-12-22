@@ -11,6 +11,7 @@ import sys
 import time
 
 import pytest
+import sense_touch
 from sense_helpers import D0, DAY, build, code, day_text, exec_start, gate_file, rules_text, signin, unfolded
 
 from tesseract_gate import cli
@@ -249,6 +250,27 @@ def test_cli_run_ends_without_the_cores_last_errands(monkeypatch, tmp_path):
     assert main(["sense", "run"]) == 20 and errands == []
     assert main(["sense", "status"]) == 0 and len(errands) == 1
     assert main(["sense", "report", "--day", "never"]) == 2 and len(errands) == 2
+
+
+def test_cli_run_opens_no_gate_home_before_the_observer_has_judged_it(tmp_path, monkeypatch, capsys):
+    """How the gate runs, dev or release, stands in its configuration and its trust. For a home that has moved into a
+    guarded folder the system would ask the owner at every login, for a cell that then refuses to run there. The other
+    commands say it as before."""
+    documents = tmp_path.resolve() / "Documents"
+    (documents / "gate" / "trust").mkdir(parents=True)
+    (documents / "gate" / "config.toml").write_text('machine = "laptop"\n')
+    monkeypatch.setenv("HOME", str(tmp_path.resolve()))
+    monkeypatch.setenv("GATE_HOME", str(documents / "gate"))
+    ids, seen = sense_touch.guarded_ids([documents]), []
+
+    def lead(*argv):
+        with pytest.MonkeyPatch.context() as patch:
+            touched = sense_touch.record(patch, seen, ids)
+            return main(["sense", *argv]), bool(touched), "dev mode" in capsys.readouterr().err
+
+    refused = (20, 0) if sys.platform == "darwin" else (2, 2)
+    assert [lead("run"), lead("run", "--once", "--agent")] == [(code, False, False) for code in refused]
+    assert lead("status") == (0, True, True)
 
 
 def test_cli_help_says_what_the_commands_cannot_do(capsys):
