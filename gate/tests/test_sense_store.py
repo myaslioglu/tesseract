@@ -1908,10 +1908,9 @@ def test_the_tail_is_one_state_of_the_record_and_ends_with_its_block(folder):
     record, other = Store.open(folder), Store.open(folder)
     ids = [keep(record, 10 + n, f"program:{n}") for n in range(600)]
     with record.tail(DAY, USED) as (entities, startup, recent):
-        first = next(recent)
-        other.prune(40 * DAY)                      # all of it is deleted
+        other.prune(40 * DAY)                      # all of it is deleted, before the first event is read
         keep(other, 40 * DAY, "program:later")
-        assert [first.subject, *(e.subject for e in recent)] == [f"program:{n}" for n in range(600)]
+        assert [e.subject for e in recent] == [f"program:{n}" for n in range(600)]
         assert list(startup) == [] and entities == {}
     assert [e.subject for e in record.events()] == ["program:later"] and record.last_id() == ids[-1] + 1
     with record.tail(DAY, USED) as (_, _, recent):
