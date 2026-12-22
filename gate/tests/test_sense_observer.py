@@ -107,6 +107,11 @@ class FakeClock:
     def set_by(self, seconds: float) -> None:
         self.wall += seconds
 
+    def off(self, seconds: float) -> None:
+        """The Mac was shut down and is started again: only the wall clock went on."""
+        self.wall += seconds
+        self.mono, self.asleep = 20.0, 0.0
+
 
 class Scripted:
     """An organ that replays prepared polls. Each poll is a list of events or event makers (`now -> Event`), or an
@@ -877,10 +882,10 @@ class ByStep:
 
 def play(folder, walls, plan, restarts=(), passed=None):
     """One tick per wall time; the cell is started again before each tick in `restarts`. `passed`: the time that truly
-    went by before each tick. Without it ten seconds do, too little for a prune in any of these stories: what is
-    compared then is the warm-up alone. Returns the verdicts in stored order."""
+    went by before each tick; without it ten seconds do. Returns the verdicts in the order in which they were raised,
+    for a prune may delete one later."""
     folder.mkdir(mode=0o700)
-    fake, organ = FakeClock(wall=walls[0]), ByStep()
+    fake, organ, found, known = FakeClock(wall=walls[0]), ByStep(), [], 0
     st = obs = None
     for number, (wall, events) in enumerate(zip(walls, plan, strict=True)):
         fake.step(10 if passed is None else max(2, passed[number]))      # the organ is due at every tick
@@ -890,9 +895,11 @@ def play(folder, walls, plan, restarts=(), passed=None):
                 st.close()
             st, obs = make(folder, {"executions": organ}, fake)
         obs.tick()
-    found = all_verdicts(st)
+        new = [row for row in st.verdicts(-2 ** 62, 2 ** 62) if row["id"] > known]
+        found += sorted((r["id"], r["ts"], r["subject"], r["score"], r["verdict"], r["facts"]) for r in new)
+        known = max([known, *(row["id"] for row in new)])
     st.close()
-    return found
+    return [verdict[1:] for verdict in found]
 
 
 @pytest.mark.parametrize("name", SEQUENCES)
@@ -924,12 +931,11 @@ def any_event(rng):
 
 def a_story(rng, clock):
     """Random ticks hours or seconds apart under a clock that is right, that steps back a little, or that somebody sets
-    at will. Returns the wall times, the events, the restarts, the true time between ticks, and the ticks at which the
-    clock had been set since the tick before."""
-    wall, shift, walls, plan, passed, was_set = T0, 0, [T0], [[]], [0], set()
-    for number in range(1, rng.randrange(9, 23)):
+    at will. Returns the wall times, the events, the restarts, and the true time between ticks."""
+    wall, shift, walls, plan, passed = T0, 0, [T0], [[]], [0]
+    for _ in range(1, rng.randrange(9, 23)):
         passed.append(0 if rng.random() < 0.1 else rng.choice((1, 2, 30, 300, HOUR, 5 * HOUR, 11 * HOUR, 26 * HOUR)))
-        wall, before = wall + passed[-1], shift
+        wall += passed[-1]
         if clock == "small steps back" and rng.random() < 0.2:
             shift -= rng.choice((5, 600, HOUR, 2 * HOUR))
         if clock == "set at will":
@@ -940,24 +946,69 @@ def a_story(rng, clock):
                 shift -= rng.choice((2 * HOUR, 30 * HOUR, 31 * DAY))
             elif roll < 0.35:
                 shift = 0                   # put right
-        if shift != before:
-            was_set.add(number)
         walls.append(wall + shift)
         plan.append([any_event(rng) for _ in range(rng.choice((0, 1, 1, 2)))])
-    return walls, plan, {n for n in range(1, len(walls)) if rng.random() < 0.25}, passed, was_set
+    return walls, plan, {n for n in range(1, len(walls)) if rng.random() < 0.25}, passed
 
 
 @pytest.mark.parametrize("clock", ["right", "small steps back", "set at will"])
 def test_random_stories_give_the_verdicts_of_an_observer_that_never_stopped(tmp_path, clock):
     rng, told_any = random.Random(20261222), 0
     for number in range(40):
-        walls, plan, restarts, passed, was_set = a_story(rng, clock)
+        walls, plan, restarts, passed = a_story(rng, clock)
         one = play(tmp_path / f"one{number}", walls, plan)
         told_any += bool(one)
         assert play(tmp_path / f"cut{number}", walls, plan, restarts) == one, number
-        # and with the prune at work, for a clock that is set while the cell runs
-        assert play(tmp_path / f"pruned{number}", walls, plan, restarts - was_set, passed) == one, number
+        assert play(tmp_path / f"timed{number}", walls, plan, restarts, passed) == one, number
     assert told_any > 25
+
+
+# --- the record's start ----------------------------------------------------------------------------------------------
+
+def test_the_record_begins_with_the_first_complete_tick(folder, monkeypatch):
+    fake, organs = FakeClock(), {"executions": Scripted()}
+    st, obs = make(folder, organs, fake)
+    with monkeypatch.context() as patch:
+        refuse(patch, "meta_set", when=lambda key, value: key == "stretch")
+        with pytest.raises(sqlite3.OperationalError):
+            obs.tick()
+    assert st.started() is None             # a tick that failed did not begin anything
+    fake.step(5)
+    obs.rebuild(organs)
+    obs.tick()
+    assert st.meta_get("started_at") == str(T0 + 5) and st.started() == T0 + 5
+    for restart in (False, True):
+        fake.step(3 * DAY)
+        if restart:
+            st.close()
+            st, obs = make(folder, {"executions": Scripted([[exec_start()]])}, fake)
+        obs.tick()
+        assert st.started() == T0 + 5
+
+
+def test_one_tick_under_a_clock_that_is_behind_moves_neither_the_start_nor_what_was_new(folder):
+    fake, both = FakeClock(), [exec_start(), exec_start(OTHER)]
+    st, obs = make(folder, {"executions": Scripted([both[:1], both[1:], both])}, fake)
+    obs.tick()
+    fake.step(2 * DAY)
+    obs.tick()                              # another program, two days later
+    fake.set_by(-26 * YEAR)
+    fake.step(10)
+    obs.tick()                              # both again, in 2001
+    fake.set_by(26 * YEAR)
+    fake.step(10)
+    obs.tick()
+    assert st.started() == T0
+    assert st.first_seen(PROGRAM) == T0 and st.first_seen(OTHER) == T0 + 2 * DAY
+
+
+def test_a_record_without_a_noted_start_begins_with_its_first_key(folder):
+    fake = FakeClock()
+    st = open_store(folder)
+    st.touch(PROGRAM, "program", T0 - 9 * DAY)
+    st.meta_set("last_tick", str(T0 - DAY))
+    Observer(folder, st, {"executions": Scripted([[exec_start(OTHER)]])}, RULES, fake.clock()).tick()
+    assert st.meta_get("started_at") == str(T0 - 9 * DAY)
 
 
 # --- time ------------------------------------------------------------------------------------------------------------
@@ -1033,19 +1084,20 @@ def test_time_passed_to_the_store_is_whole(folder):
             seen.append(ts)
             return super().add_verdict(ts, *args)
 
-        def prune(self, now):
-            seen.append(now)
-            return super().prune(now)
+        def prune(self, now, keep_from):
+            seen.extend((now, keep_from))
+            return super().prune(now, keep_from)
 
     st = Checking(open_store(folder)._conn)
     obs = Observer(folder, st, {"executions": Scripted([[exec_start(), connection()]])}, RULES, fake.clock())
     obs.tick()
     fake.set_by(2 * DAY + 0.5)
-    fake.step(700.25)
+    fake.step(DAY + 700.25)
     obs.tick()
-    assert len(seen) == 5 and all(type(t) is int for t in seen)
-    assert st.meta_get("last_tick") == str(T0 + 2 * DAY + 701)
+    assert len(seen) == 8 and all(type(t) is int for t in seen)        # two keys twice, a verdict, two prunes
+    assert st.meta_get("last_tick") == str(T0 + 3 * DAY + 701)
     assert [type(v) for _, attrs in told(st) for v in attrs.values()] == [int] * 3
+    assert all(type(v) is int for step in json.loads(st.meta_get("clock_steps")) for v in step)
 
 
 def test_a_clock_set_ahead_is_told_as_such_and_is_no_gap(folder):
@@ -1183,21 +1235,42 @@ def test_a_clock_a_month_ahead_for_a_week_costs_only_what_is_old(folder, restart
     assert min(left) >= fake.wall - (RETAIN_DAYS + 1) * DAY            # what is old by its true age did go
 
 
-@pytest.mark.parametrize("down", ["asleep", "shut down"])
-@pytest.mark.parametrize("awake, away", [(9 * HOUR, 39 * HOUR), (40 * MIN, DAY + MIN), (8 * HOUR, 6 * DAY + 16 * HOUR)])
+@pytest.mark.parametrize("down", ["asleep", "the cell stopped", "shut down"])
+@pytest.mark.parametrize("awake, away", [(9 * HOUR, 39 * HOUR), (40 * MIN, DAY + MIN), (8 * HOUR, 6 * DAY + 16 * HOUR),
+                                         (9 * MIN, DAY - 9 * MIN), (9 * MIN, 3 * HOUR)])
 def test_a_mac_used_now_and_then_keeps_thirty_days(folder, down, awake, away):
     fake = FakeClock(wall=T0 + 5 * HOUR)
     st, obs = busy(folder, fake)
-    for _ in range(130 * DAY // (awake + away)):
+    for _ in range(int(130 * DAY // (awake + away)) if away > DAY / 2 else 270):
         for _ in range(8):
             obs.tick()
             fake.step(awake / 8)
         last = fake.wall
-        fake.sleep(away)
-        if down == "shut down":
+        if down != "asleep":
             st.close()
+        (fake.off if down == "shut down" else fake.sleep)(away)
+        if down != "asleep":
             st, obs = busy(folder, fake)
     assert 22 * DAY < last - min(times(st)) <= (RETAIN_DAYS + 1) * DAY
+    assert st.meta_get("clock_offset") is None and told(st, "clock_set") == []
+
+
+@pytest.mark.parametrize("every, off, most", [
+    (DAY, False, 31), (DAY, True, 31), (DAY + 7, False, 32), (2 * DAY, False, 33), (7 * DAY, False, 38),
+    (2 * DAY, True, 64), (7 * DAY, True, 80)])
+def test_a_record_that_only_single_looks_fill_is_pruned_too(folder, every, off, most):
+    """`run --once` now and then: no look runs for ten minutes. On a Mac that was not started again in between, its
+    other clock tells the time that passed. Else what a start saw go by is time when it is 30 days old."""
+    fake = FakeClock()
+    for number in range(int(150 * DAY // every)):
+        if number == 5:
+            fake.set_by(2 * HOUR)           # summer time by hand: from the next look on the clocks agree again
+        st, obs = busy(folder, fake)
+        obs.tick()
+        st.close()
+        (fake.off if off else fake.sleep)(every)
+    kept = times(open_store(folder))
+    assert 28 * DAY <= fake.wall - every - min(kept) <= most * DAY and len(kept) >= RETAIN_DAYS * DAY // every
 
 
 def test_the_first_prune_waits_for_ten_minutes_of_running(folder):
@@ -1222,6 +1295,44 @@ def test_the_first_prune_waits_for_ten_minutes_of_running(folder):
     fake.step(5)
     obs.tick()
     assert real <= times(st) and st.meta_get("pruned_before") == str(int(fake.wall) - RETAIN_DAYS * DAY)
+
+
+@pytest.mark.parametrize("away, waits", [(DAY - 6 * HOUR, False), (DAY - 6 * HOUR + 1, True)])
+def test_a_start_waits_only_when_it_sees_more_than_a_day_go_by(folder, away, waits):
+    fake = FakeClock()
+    st, obs, _ = filled(folder, fake, 40)                  # its last tick was six hours ago
+    st.close()
+    fake.off(away)
+    at_the_start = int(fake.wall)
+    st, obs = busy(folder, fake)
+    for second in range(0, 601, 60):
+        obs.tick()
+        by = int(fake.wall) if waits and second == 600 else T0 - 6 * HOUR if waits else at_the_start
+        assert (int(st.meta_get("pruned_before")) + RETAIN_DAYS * DAY) // DAY == by // DAY, second
+        fake.step(60)
+
+
+def test_another_start_does_not_end_the_wait(folder):
+    """The clock is 400 days ahead, and the cell is started again and again until the system puts it right."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    st.close()
+    fake.off(MIN)
+    fake.set_by(400 * DAY)
+    for _ in range(12):                     # twelve minutes, but never ten in a row
+        st, obs = busy(folder, fake)
+        for _ in range(4):
+            obs.tick()
+            fake.step(15)
+        assert real <= times(st)
+        st.close()
+    fake.off(MIN)
+    fake.set_by(-400 * DAY)
+    st, obs = busy(folder, fake)
+    for _ in range(40):
+        obs.tick()
+        fake.step(MIN)
+    assert real <= times(st) and int(st.meta_get("pruned_before")) < fake.wall - RETAIN_DAYS * DAY
 
 
 def test_a_start_whose_clock_stays_wrong_prunes_by_it(folder):
@@ -1313,16 +1424,504 @@ def test_what_was_stored_under_a_clock_behind_outlives_its_correction(folder):
     assert len(behind) == 24 and behind <= times(st)       # stamped a month ago, and hours old
 
 
+Y2001 = 978_307_200                         # where a Mac's clock begins when its battery is dead
+
+
+def dead_clock_starts(folder, on, off, behind=None):
+    """Months of a Mac whose clock begins in 2001 at every start, or so far behind, and is put right by the system a
+    minute later. Yields the record and the true time after each tick."""
+    fake = FakeClock()
+    st, obs = busy(folder, fake)
+    while fake.wall < T0 + 100 * DAY + 2 * off:
+        for _ in range(int(on // (6 * HOUR)) + 1):
+            obs.tick()
+            yield st, fake.wall
+            fake.step(on / (on // (6 * HOUR) + 1))
+        st.close()
+        fake.off(off)
+        right, fake.wall = fake.wall, Y2001 + 20 if behind is None else fake.wall - behind
+        st, obs = busy(folder, fake)
+        obs.tick()
+        yield st, right
+        fake.step(MIN)
+        fake.wall = right + MIN
+
+
+@pytest.mark.parametrize("on, off, behind, most", [
+    (16 * HOUR, 8 * HOUR, None, 32), (7 * DAY, 8 * HOUR, None, 32), (DAY, 3 * DAY, None, 35),
+    (20 * DAY, 60 * DAY, None, 111), (16 * HOUR, 8 * HOUR, 30 * HOUR, 32), (16 * HOUR, 8 * HOUR, 20 * HOUR, 32),
+    (7 * DAY, 8 * HOUR, 12 * DAY, 32)])
+def test_a_clock_that_is_behind_at_every_start_keeps_thirty_days(folder, on, off, behind, most):
+    """A dead battery. Neither more is kept nor less, also of what was stored in the minute in 2001, and nobody says
+    that the clock is ahead."""
+    born, longest = {}, 0
+    for st, now in dead_clock_starts(folder, on, off, behind):
+        left = {row["id"] for row in st._query("SELECT id FROM events")}
+        for gone in born.keys() - left:
+            assert now - born[gone] >= (RETAIN_DAYS - (behind == 20 * HOUR)) * DAY            # a day or less is time
+        born = {ident: born.get(ident, now) for ident in left}
+        longest = max(longest, now - min(born.values()))
+        assert st.meta_get("clock_offset") is None
+    assert 30 * DAY <= longest <= most * DAY and len(json.loads(st.meta_get("clock_steps"))) <= 35
+
+
+def test_a_dead_clock_battery_and_a_few_minutes_every_third_day_are_pruned_too(folder):
+    """The right time comes after the start's first tick, and no session is long enough for the wait."""
+    fake, right = FakeClock(), T0
+    for _ in range(50):
+        st, obs = busy(folder, fake)
+        obs.tick()
+        fake.step(MIN)
+        fake.wall = right + MIN
+        for _ in range(4):
+            obs.tick()
+            fake.step(MIN)
+        st.close()
+        right, now = right + 3 * DAY, fake.wall
+        fake.off(3 * DAY)
+        fake.wall = Y2001 + 20
+    assert 30 * DAY <= now - min(ts for ts in times(open_store(folder)) if ts > Y2001 + DAY) <= 70 * DAY
+
+
+def test_what_a_dead_clock_has_stamped_is_kept_with_its_verdicts(folder):
+    """What starts at the login is seen in that minute."""
+    fake = FakeClock()
+    st, obs = make(folder, {"executions": Scripted()}, fake)
+    obs.tick()
+    st.close()
+    fake.off(8 * HOUR)
+    right, fake.wall = fake.wall, Y2001 + 20
+    st, obs = make(folder, {"executions": Scripted([[exec_start(), connection()]], rest=[exec_start(OTHER)])}, fake)
+    obs.tick()
+    fake.step(MIN)
+    fake.wall = right + MIN
+    for hour in range(0, 32 * 24, 6):
+        obs.tick()
+        if hour <= 30 * 24:
+            assert [v[:2] for v in all_verdicts(st)] == [(Y2001 + 20, PROGRAM)] and stored(st)[0].ts == Y2001 + 20, hour
+        fake.step(6 * HOUR)
+    assert all_verdicts(st) == [] and Y2001 + 20 not in times(st)
+
+
+def test_a_record_that_begins_under_a_dead_clock_comes_right(folder):
+    """The first step ahead looks like a clock that is set ahead. It ends after 30 days, whatever each start does."""
+    fake, right = FakeClock(wall=Y2001), T0
+    for day in range(70):
+        fake.wall = Y2001 + 20
+        st, obs = busy(folder, fake)
+        obs.tick()
+        fake.step(MIN)
+        fake.wall = right + MIN
+        for _ in range(4):
+            obs.tick()
+            fake.step(4 * HOUR)
+        st.close()
+        right, now = right + DAY, fake.wall
+        fake.off(8 * HOUR)
+    st = open_store(folder)
+    assert now - min(ts for ts in times(st) if ts > Y2001 + DAY) <= 32 * DAY and st.meta_get("clock_offset") == "0"
+
+
+def test_a_virtual_mac_suspended_every_weekend_is_pruned(folder):
+    """For 60 hours neither of its other clocks goes on. Then its wall clock is moved ahead, as if somebody set it."""
+    fake, longest = FakeClock(), 0
+    st, obs = busy(folder, fake)
+    for _ in range(40):                     # weeks
+        for _ in range(18):
+            obs.tick()
+            longest = max(longest, fake.wall - min(times(st)))
+            fake.step(6 * HOUR)
+        fake.set_by(60 * HOUR)
+    assert 40 * DAY < longest <= 45 * DAY
+
+
+def test_each_step_ahead_ends_when_it_is_thirty_days_old(folder):
+    fake = FakeClock()
+    st, obs, _ = filled(folder, fake, 5)
+    offsets = {}
+    for day in range(45):
+        if day in (0, 1, 20):
+            fake.set_by({0: 31 * DAY, 1: YEAR, 20: 40 * DAY}[day])
+        fake.step(DAY)
+        obs.tick()
+        offsets[day] = int(st.meta_get("clock_offset")) // DAY
+    assert [offsets[day] for day in (0, 1, 19, 20, 30, 31, 32, 44)] == [31, 396, 396, 436, 436, 405, 40, 40]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_two_steps_ahead_lose_nothing_young(folder, restart):
+    """The second one makes the first look a year old. It is not."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    ahead = 0
+    for by in (31 * DAY, 31 * DAY, YEAR):
+        fake.set_by(by)
+        ahead += by
+        for _ in range(4):
+            obs.tick()
+            fake.step(6 * HOUR)
+        if restart:
+            st.close()
+            st, obs = busy(folder, fake)
+            obs.tick()
+    assert real <= times(st) and st.meta_get("clock_offset") == str(ahead)
+    fake.set_by(-ahead)
+    obs.tick()
+    assert real <= times(st) and st.meta_get("clock_offset") == "0"
+
+
+def test_a_step_back_is_undone_only_by_as_much(folder):
+    """A clock that was set back for an hour and is then put right is right. One that goes far beyond is ahead."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    for by, offset in ((-31, None), (31, None), (-31, None), (400, 400 * DAY), (-369, 0)):
+        fake.set_by(by * DAY)
+        for _ in range(3):
+            fake.step(HOUR)
+            obs.tick()
+            assert st.meta_get("clock_offset") == (offset if offset is None else str(offset)), by
+        assert real <= times(st)
+
+
+def test_a_wrong_start_ends_no_earlier_step(folder):
+    """The clock was set a month ahead 15 days ago. A start sees it another 20 days ahead, for five minutes: that must
+    not make the first step 35 days old."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 14)
+    fake.set_by(31 * DAY)
+    for _ in range(30):
+        obs.tick()
+        fake.step(DAY / 2)
+    st.close()
+    fake.off(MIN)
+    fake.set_by(20 * DAY)
+    st, obs = busy(folder, fake)
+    for _ in range(5):
+        obs.tick()
+        fake.step(MIN)
+    fake.set_by(-20 * DAY)
+    for _ in range(20):
+        obs.tick()
+        fake.step(MIN)
+    assert real <= times(st) and st.meta_get("clock_offset") == str(31 * DAY)
+
+
+def go_on(obs, fake, minutes) -> None:
+    for _ in range(minutes):
+        obs.tick()
+        fake.step(MIN)
+
+
+def test_a_clock_put_right_beyond_a_day_waits_like_a_start(folder):
+    """A start's clock is two hours behind. A minute later it goes 20 days ahead, for five minutes: time that passed
+    before that start, or a clock that is wrong."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 28)
+    st.close()
+    fake.off(HOUR)
+    fake.set_by(-9 * HOUR)
+    st, obs = busy(folder, fake)
+    go_on(obs, fake, 1)
+    fake.set_by(20 * DAY)
+    go_on(obs, fake, 5)
+    assert real <= times(st)
+    fake.set_by(-20 * DAY + 9 * HOUR)
+    go_on(obs, fake, 20)
+    assert real <= times(st) and st.meta_get("clock_offset") is None
+
+
+def test_a_gap_that_the_clock_went_back_from_is_not_believed(folder):
+    """A start's clock is 400 days ahead. Somebody sets it, but only a month back, and leaves it so."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    st.close()
+    fake.off(HOUR)
+    fake.set_by(400 * DAY)
+    st, obs = busy(folder, fake)
+    go_on(obs, fake, 2)
+    fake.set_by(-31 * DAY)
+    go_on(obs, fake, 60)
+    assert real <= times(st)
+
+
+def test_a_month_that_a_start_saw_go_by_makes_no_step_old(folder):
+    """The clock was set a month ahead. Then two starts, a day apart, meet it another 400 days ahead, each for a few
+    minutes."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    fake.set_by(31 * DAY)
+    go_on(obs, fake, 1)
+    st.close()
+    fake.set_by(400 * DAY)
+    for _ in range(2):
+        fake.off(25 * HOUR)
+        st, obs = busy(folder, fake)
+        go_on(obs, fake, 5)
+        st.close()
+    fake.set_by(-400 * DAY)
+    fake.off(MIN)
+    st, obs = busy(folder, fake)
+    go_on(obs, fake, 20)
+    assert real <= times(st) and st.meta_get("clock_offset") == str(31 * DAY)
+
+
+def test_what_a_dead_clock_has_stamped_outlives_a_later_step(folder):
+    """The clock was five days ahead when the Mac was started in 2001, and it was set right only after that."""
+    fake = FakeClock()
+    st, obs, _ = filled(folder, fake, 40)
+    fake.set_by(5 * DAY)
+    go_on(obs, fake, 1)
+    st.close()
+    fake.off(HOUR)
+    before, fake.wall = fake.wall, Y2001 + 20
+    st, obs = busy(folder, fake)
+    go_on(obs, fake, 1)
+    fake.wall = before + MIN                               # still five days ahead
+    go_on(obs, fake, 5)
+    fake.set_by(-5 * DAY)
+    for _ in range(12):                                    # three days: the next start needs that event no more
+        obs.tick()
+        fake.step(6 * HOUR)
+    assert Y2001 + 20 in times(st) and st.meta_get("clock_offset") == "0"
+    assert int(st.meta_get("pruned_before")) >= fake.wall - RETAIN_DAYS * DAY - DAY
+
+
+def test_a_start_whose_clock_catches_up_is_behind_no_more(folder):
+    """At every start it is six hours before the last tick and is put right by less than a day, which counts as time.
+    That must not make other steps older than they are."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 2)
+    fake.set_by(31 * DAY)
+    for _ in range(27):
+        go_on(obs, fake, 1)
+        fake.step(16 * HOUR)
+        obs.tick()
+        st.close()
+        fake.off(8 * HOUR)
+        fake.set_by(-14 * HOUR)
+        st, obs = busy(folder, fake)
+        go_on(obs, fake, 1)
+        fake.set_by(14 * HOUR)
+    go_on(obs, fake, 2)
+    assert real <= times(st) and st.meta_get("clock_offset") == str(31 * DAY)
+    assert len(json.loads(st.meta_get("clock_steps"))) <= 2
+
+
+def test_a_clock_that_is_behind_vouches_for_nothing(folder):
+    """A start's clock is twelve days behind, that of the next one three, and two days later it is right. No nine days
+    passed between the two starts, however long the cell runs by that clock: what was stored at the first is young."""
+    fake = FakeClock()
+    st, obs, _ = filled(folder, fake, 28)
+    st.close()
+    fake.off(HOUR)
+    fake.set_by(-12 * DAY)
+    st, obs = busy(folder, fake)
+    before = times(st)
+    for _ in range(4):
+        obs.tick()
+        fake.step(5 * MIN)
+    behind = times(st) - before
+    st.close()
+    fake.off(MIN)
+    fake.set_by(9 * DAY)
+    st, obs = busy(folder, fake)
+    for day in range(30):
+        if day == 2:
+            fake.set_by(3 * DAY)
+        obs.tick()
+        assert behind <= times(st), day
+        fake.step(DAY)
+    assert len(behind) == 4
+
+
+def test_a_short_lag_at_a_start_makes_no_step_ahead_into_time(folder):
+    """The clock began an hour behind the last tick. Then somebody sets it 400 days ahead: no time that passed."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    st.close()
+    fake.off(HOUR)
+    fake.set_by(-8 * HOUR)
+    st, obs = busy(folder, fake)
+    obs.tick()
+    fake.step(MIN)
+    fake.set_by(400 * DAY)
+    for _ in range(30):
+        obs.tick()
+        fake.step(MIN)
+    assert real <= times(st) and st.meta_get("clock_offset") == str(400 * DAY)
+
+
+def test_a_prune_spares_what_the_next_start_needs(folder):
+    """A start's clock is 400 days ahead for a quarter of an hour in which nothing happens: what is deleted by it must
+    not be the evidence of the last day."""
+    fake = FakeClock()
+    st, obs = make(folder, {"executions": Scripted([[exec_start(OTHER)], [exec_start()]])}, fake)
+    obs.tick()
+    fake.step(2 * DAY)
+    obs.tick()
+    st.close()
+    fake.off(MIN)
+    fake.set_by(400 * DAY)
+    st, obs = make(folder, {"executions": Scripted()}, fake)
+    for _ in range(15):
+        obs.tick()
+        fake.step(MIN)
+    assert [e.subject for e in stored(st, "exec_start")] == [PROGRAM]                # the older start is gone
+    fake.set_by(-400 * DAY)
+    obs.tick()
+    st.close()
+    st, obs = make(folder, {"connections": Scripted([[connection()]])}, fake)
+    obs.tick()
+    assert [v[1:4] for v in all_verdicts(st)] == [(PROGRAM, 80, "would_alert")]
+
+
+def test_two_programs_that_fight_over_the_clock_do_not_fill_the_record(folder):
+    """A virtual Mac's host sets the clock ten days back each minute, and the system puts it right each minute."""
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    longest = 0
+    for _ in range(300):
+        for by in (-10 * DAY, 10 * DAY):
+            fake.set_by(by)
+            fake.step(30)
+            obs.tick()
+            longest = max(longest, len(st.meta_get("clock_steps")))
+    assert longest < 400 and real <= times(st) and st.meta_get("clock_offset") is None
+    assert len(times(st)) == 80 + 600       # and of what was stamped ten days early nothing is gone
+
+
+@pytest.mark.parametrize("damaged", ["", "x", "[1]", "[[1,2,3]]", '[[1,2,"3",0]]', "[[1,2,3.0,0]]", "null", "{\"a\":1}",
+                                     "[[1,2,true,0]]", f"[[1,2,{10 ** 30},0]]", None])
+def test_a_list_of_steps_that_cannot_be_read_is_held_by_its_sum(folder, damaged):
+    fake = FakeClock()
+    st, obs, real = filled(folder, fake, 20)
+    fake.set_by(YEAR)
+    obs.tick()
+    if damaged is None:
+        st._conn.execute("DELETE FROM meta WHERE key = 'clock_steps'")
+    else:
+        st.meta_set("clock_steps", damaged)
+    st.close()
+    fake.step(HOUR)
+    st, obs = busy(folder, fake)
+    for _ in range(3):
+        obs.tick()
+        fake.step(DAY)
+    assert real <= times(st) and st.meta_get("clock_offset") == str(YEAR)
+    fake.set_by(-YEAR)
+    obs.tick()
+    assert real <= times(st) and st.meta_get("clock_offset") == "0" and st.meta_get("clock_steps") == "[]"
+
+
+# Random weeks of a Mac: what happens before a tick, and how likely.
+
+def set_while_it_runs(rng, mac):
+    roll = rng.random()
+    if roll < 0.10:
+        mac.set_to(mac.shift + rng.choice((4 * DAY, 31 * DAY, YEAR)))
+    elif roll < 0.20:
+        mac.set_to(mac.shift - rng.choice((4 * DAY, 31 * DAY, 400 * DAY)))
+    elif roll < 0.40:
+        mac.set_to(0)                       # put right
+    elif roll < 0.50:
+        mac.stop(rng.choice((MIN, 8 * HOUR)))              # the cell, not the Mac
+    mac.go_on(rng.choice((HOUR, 6 * HOUR, 14 * HOUR, DAY)))
+
+
+def off_and_on(rng, mac):
+    if rng.random() < 0.4:
+        mac.stop(rng.choice((MIN, 8 * HOUR, 20 * HOUR, 3 * DAY, 9 * DAY)), off=True)
+    mac.go_on(rng.choice((MIN, 5 * MIN, HOUR, 8 * HOUR)))
+
+
+def dead_battery(rng, mac):
+    if rng.random() < 0.3:
+        mac.stop(rng.choice((MIN, 8 * HOUR, 20 * HOUR, 3 * DAY)), off=True)
+        mac.set_to(Y2001 + 20 - mac.true)
+    elif mac.shift and rng.random() < 0.8:
+        mac.set_to(0)
+    mac.go_on(rng.choice((MIN, MIN, HOUR, 8 * HOUR)))
+
+
+def wrong_starts(rng, mac):
+    """Every fifth start or so meets a clock that is far ahead, and is put right before the cell has run for ten
+    minutes, or while it is down."""
+    if mac.shift:
+        if rng.random() < 0.3:
+            mac.stop(rng.choice((MIN, 8 * HOUR)), off=rng.random() < 0.5)
+        if rng.random() < 0.5 or mac.wrong_for > 5 * MIN:
+            mac.set_to(0)
+    elif rng.random() < 0.4:
+        mac.stop(rng.choice((MIN, 8 * HOUR, 20 * HOUR)), off=True)
+        if rng.random() < 0.3:
+            mac.set_to(rng.choice((31 * DAY, 400 * DAY)))
+    mac.go_on(rng.choice((MIN, 2 * MIN)) if mac.shift else rng.choice((MIN, HOUR, 8 * HOUR, 20 * HOUR)))
+
+
+class Mac:
+    """The true time, and how far the wall clock is from it. After every tick each event that is gone must have been
+    stored 30 days ago or more."""
+
+    def __init__(self, folder, rng) -> None:
+        self.folder, self.rng, self.fake = folder, rng, FakeClock()
+        self.true, self.shift, self.wrong_for = float(T0), 0, 0
+        self.st, self.obs, self.born, self.oldest, self.stored = None, None, {}, 0, 0
+        folder.mkdir(mode=0o700)
+
+    def set_to(self, shift) -> None:
+        self.fake.set_by(shift - self.shift)
+        self.shift, self.wrong_for = shift, 0
+
+    def stop(self, seconds, off=False) -> None:
+        if self.st is not None:
+            self.st.close()
+        self.st = None
+        (self.fake.off if off else self.fake.sleep)(seconds)
+        self.true += seconds
+
+    def go_on(self, seconds) -> None:
+        self.fake.step(seconds)
+        self.true += seconds
+        self.wrong_for += seconds
+        if self.st is None:
+            self.st, self.obs = busy(self.folder, self.fake)
+        self.obs.tick()
+        left = [row["id"] for row in self.st._query("SELECT id FROM events ORDER BY id")]
+        for gone in self.born.keys() - set(left):
+            assert self.true - self.born[gone] >= RETAIN_DAYS * DAY, (gone, self.true - self.born[gone])
+        self.stored += len(set(left) - self.born.keys())
+        self.born = {ident: self.born.get(ident, self.true) for ident in left}
+        self.oldest = max(self.oldest, self.true - self.born[left[0]])
+
+
+@pytest.mark.parametrize("life, most", [(set_while_it_runs, 75), (off_and_on, 75), (dead_battery, 50),
+                                        (wrong_starts, 75)])
+def test_no_event_is_deleted_before_it_is_thirty_days_old(tmp_path, life, most):
+    rng, deleted = random.Random(f"20261222 {life.__name__}"), 0
+    for number in range(10):
+        mac = Mac(tmp_path / str(number), rng)
+        for _ in range(130):
+            life(rng, mac)
+        deleted += mac.stored - len(mac.born)
+        mac.st.close()
+        assert mac.oldest <= most * DAY, number
+    assert deleted > 100
+
+
 def test_pruning_runs_once_a_day(folder, monkeypatch):
     fake = FakeClock()
     calls = []
     real_drop, real_prune = store.drop_old_aside, Store.prune
     monkeypatch.setattr(store, "drop_old_aside", lambda f, now: calls.append(("drop", now)) or real_drop(f, now))
-    monkeypatch.setattr(Store, "prune", lambda self, now: calls.append(("prune", now)) or real_prune(self, now))
+    monkeypatch.setattr(Store, "prune",
+                        lambda self, now, *more: calls.append(("prune", now)) or real_prune(self, now, *more))
     old = folder / f"sense.db.broken-{T0 - 5 * DAY}"
     old.write_bytes(b"x")
     st, obs = busy(folder, fake)
-    for _ in range(2 * (RETAIN_DAYS + 2)):  # two ticks a day
+    for number in range(2 * (RETAIN_DAYS + 2)):            # two ticks a day
+        if number % 7 == 0:
+            st.close()                      # and the cell is started again now and then
+            st, obs = busy(folder, fake)
         obs.tick()
         fake.step(DAY // 2)
     assert min(times(st)) > T0
@@ -1498,8 +2097,9 @@ def test_a_quiet_mac_writes_the_time_twice_a_minute_and_nothing_else(folder):
     fake = FakeClock()
     st, obs = counting(folder, quiet_organs(), fake)
     obs.tick()
-    assert sorted(name for name, _ in st.writes) == ["last_count", "last_tick"] + ["snapshot"] * 5 + ["stretch"]
-    assert st.transactions() == 1
+    assert sorted(name for name, _ in st.writes) == ["clock_zero", "last_count", "last_tick"] + ["snapshot"] * 5 + [
+        "started_at", "stretch"]
+    assert st.transactions() == 2           # the day's prune is one of its own
     st.clear()
     for _ in range(300):                    # five minutes, a tick a second, organs polled at their intervals
         fake.step(1)

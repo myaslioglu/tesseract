@@ -1810,7 +1810,8 @@ def test_the_tails_start_is_the_id_of_its_first_event(folder):
         first = record.tail(window, USED)[2][0]
         assert ids[int(first.subject[-1])] == record.tail_start(window, USED), window
     assert [record.tail_start(window, USED) for window in (HOUR, 32 * HOUR + 1)] == [ids[3], ids[0]]
-    record.add_event(event(t + 32 * HOUR))         # the read has ended: the store can write again
+    last = record.add_event(event(t + 32 * HOUR))  # the read has ended: the store can write again
+    assert record.prune(t + 30 * DAY + 20 * HOUR) == 3 and record.last_id() == last
     record.close()
 
 

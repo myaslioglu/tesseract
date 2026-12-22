@@ -17,6 +17,8 @@ no file-system call of its own: the folder comes from `safety.cell_folder`, the 
 from __future__ import annotations
 
 import contextlib
+import json
+import math
 import os
 import resource
 import signal
@@ -26,7 +28,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from tesseract_gate.home import Home
 from tesseract_gate.prompts import say, visible
@@ -36,13 +38,15 @@ from .model import Event
 from .rules import Rules
 from .store import Store, StoreBroken
 
-DAY = 86_400
+HOUR, DAY = 3600, 86_400
+RETAIN = RETAIN_DAYS * DAY
+WEEKEND = 3 * DAY           # a clock that is set ahead by less may be that of a virtual Mac which was suspended
 GAP = 120                   # seconds of wall time between ticks beyond which a gap is recorded
 FAILURE_EVERY = 3600        # one organ_failure per organ, reason and scope per hour; one word on failing ticks per hour
 COST_EVERY = 600            # seconds between two measurements of the cell's own cost
 RELAX_AFTER = 1800          # seconds below half the budget before the stretch halves
 MAX_STRETCH = 4
-PRUNE_AFTER = 600           # seconds of running before a prune by a wall clock that nothing confirms
+PRUNE_AFTER = 600           # seconds of running before a start's clock is believed that is more than a day ahead
 NOTE_EVERY = 30             # seconds between two writes of `last_tick`
 MAX_FAILING_TICKS = 10      # in a row
 MAX_FAILING_TIME = 600      # seconds without a complete tick
@@ -50,7 +54,8 @@ OPEN_ROUNDS = 3             # moves aside of a broken record before the start gi
 SLEEP = 1.0
 SUBJECT = "observer"        # the subject of gap, clock_back and clock_set events
 REFUSED_EVENT = "refused event"
-META = ("last_tick", "last_count", "stretch", "clock_offset", "clock_offset_at", "cost_permille", "cost_at")
+META = ("last_tick", "last_count", "stretch", "clock_offset", "clock_steps", "clock_zero", "cost_permille", "cost_at",
+        "started_at")
 REFUSED, BROKEN, OFF_MACOS = 20, 23, 2
 
 
@@ -93,6 +98,13 @@ def live_organs(home: Home, store: Store, guard: safety.Guard) -> Organs:
             "signins": SigninOrgan(store.snapshot_get("signins"))}
 
 
+def _whole(text: str | None) -> int | None:
+    try:
+        return int(text) if text is not None else None
+    except ValueError:
+        return None
+
+
 def _cpu() -> float:
     """CPU seconds of this process and its children together."""
     used = 0.0
@@ -106,6 +118,92 @@ class RecordGone(Exception):
     """The record's file is no longer in its place: what is stored now goes where nobody finds it."""
 
 
+# --- what the wall clock did -----------------------------------------------------------------------------------------
+#
+# A stamp tells how old an event is only while nobody sets the clock. What was stored before a step ahead is younger
+# than its stamp says, by as much; so is what was stored under a clock that was behind, once that is put right. So the
+# prune needs the steps of the last 30 days: it holds back by their sum, and it leaves alone what was stored since the
+# oldest of them, for that is younger than 30 days whatever its stamp says.
+
+class _Step(NamedTuple):
+    """The wall clock was set by more than a day while the cell ran (`down` 0). Or a start saw it more than a day ahead
+    of the last tick, or behind it (`down` 1): then time that passed is in `by`, and nobody knows how much. With `by` 0
+    the clock was behind from the event `first` on, and was put right at `at`."""
+    first: int                                            # the id of the first event stored after it
+    at: int                                               # the wall clock after it
+    by: int                                               # seconds ahead, below 0 back
+    down: int
+
+
+Steps = tuple[_Step, ...]                                 # in the order in which they happened
+
+
+def _stepped(steps: Steps, new: _Step) -> Steps:
+    """The clock moved. When that brings it back to where it was before an earlier step, those since then are over: to a
+    day, or at a start to the time that passed, which is all that is left then. It never leads back behind the last time
+    the clock was put right. And a start's clock that is earlier than before those steps is not put right but dead: the
+    next step ahead shows where it belongs."""
+    since, left, by, down = len(steps), abs(new.by), new.by, new.down
+    for n in reversed(range(len(steps))):
+        if steps[n].by == 0:
+            break
+        by, down = by + steps[n].by, down or steps[n].down
+        returned = -(GAP if new.down and new.by < 0 else DAY) <= by <= DAY
+        time_passed = down and by > 0 and (by < RETAIN or 2 * by <= abs(new.by))         # not years after a small lag
+        if (returned or time_passed) and abs(by) < left:
+            since, left = n, abs(by)
+    if since == len(steps):
+        return (*steps, new)
+    kept, over = steps[:since], steps[since:]
+    if left > DAY:
+        kept = (*kept, _Step(over[0].first, new.at, left, 1))
+    behind = next((step.first for step in over if step.by < 0), None)
+    if behind is not None and not any(step.by == 0 and 0 <= new.at - step.at < HOUR for step in kept):
+        kept = (*kept, _Step(behind, new.at, 0, 0))       # one an hour will do, where two programs fight over the clock
+    return kept
+
+
+def _is_time(steps: Steps, n: int) -> bool:
+    """Whether what a start saw go by at `n` may be time that passed: the clock did not go back after it, and no start's
+    clock is behind, for such a clock tells nothing."""
+    return steps[n].down == 1 and steps[n].by > 0 and not any(
+        step.by < 0 and (step.down or m > n) for m, step in enumerate(steps))
+
+
+def _lasting(steps: Steps, now: int) -> Steps:
+    """The steps that are younger than 30 days. For the age of a step a later one ahead is no time, except where it may
+    well be: less than a weekend, or what a start saw go by, unless that was a month or came within the last day."""
+    left, no_time, in_doubt = [], 0, 0
+    for n in reversed(range(len(steps))):
+        step = steps[n]
+        age = now - step.at - no_time
+        if age - in_doubt <= RETAIN:
+            left.append(step)
+        if step.by < RETAIN and _is_time(steps, n):
+            in_doubt += step.by if age <= DAY else 0
+        elif step.down or not 0 < step.by < WEEKEND:
+            no_time += step.by
+    return tuple(reversed(left))
+
+
+def _sum_ahead(steps: Steps) -> int:
+    """By how much an event may be younger than its stamp says, at the most: the largest sum of the steps since any."""
+    most = by = 0
+    for step in reversed(steps):
+        by += step.by
+        most = max(most, by)
+    return most
+
+
+def _read_steps(text: str | None) -> Steps | None:
+    """The list as `_complete` writes it; None for anything else."""
+    with contextlib.suppress(TypeError, ValueError, RecursionError):
+        steps = tuple(_Step(*row) for row in json.loads(text))
+        if all(type(value) is int and abs(value) < 2 ** 50 for step in steps for value in step):
+            return steps
+    return None
+
+
 @dataclass(frozen=True)
 class _Look:
     """The clocks at the start of a tick, and what the wall clock did since the last complete one. It counts only when
@@ -113,10 +211,14 @@ class _Look:
     now: int
     mono: float
     steady: float | None
-    offset: int                                           # seconds by which the wall clock was set ahead
-    since: int                                            # the corrected time at which the offset became that
-    doubtful: bool                                        # a step ahead of more than a day that may be time or not
+    steps: Steps
+    unsure_at: float                                      # since when it runs by a clock that may be days ahead
     events: tuple[Event, ...]                             # gap, clock_back, clock_set
+
+    @property
+    def offset(self) -> int:
+        """Seconds by which the prune holds back."""
+        return _sum_ahead(self.steps)
 
 
 class Observer:
@@ -131,21 +233,25 @@ class Observer:
         self._store = store
         self._rules = rules
         self._clock = clock
-        self._doubt_at = clock.mono()                     # a start is one: the prune waits
+        self._watched = False                             # whether a tick has completed
         self._told: dict[tuple[str, str, str], float] = {}     # organ, reason, scope -> when that failure was stored
         self._raised: set[str] = set()                    # organs that raised since they were built
         self._renewed: float | None = None                # when they were last built again for that reason
-        self._pruned: int | None = None                   # the UTC day of the last prune
         self._cost: tuple[int, int] | None = None         # the last measured share in thousandths, and its time
-        self._cost_at, self._cost_cpu, self._low_since = self._doubt_at, _cpu(), None
+        self._cost_at, self._cost_cpu, self._low_since = clock.mono(), _cpu(), None
         self.rebuild(organs)
-        last, stretch, offset = self._number("last_tick"), self._number("stretch"), self._number("clock_offset")
-        self._last: tuple[int, float | None] | None = None if last is None else (last, None)       # wall, steady
+        last, stretch, zero = self._number("last_tick"), self._number("stretch"), self._number("clock_zero")
+        self._last: tuple[int, float | None] | None = None if last is None else (              # wall, steady
+            last, None if zero is None else last - zero)
         self._last_count = self._number("last_count")
         self._stretch = stretch if stretch in (1, 2, 4) else 1
-        self._offset = max(0, offset or 0)
-        since = self._number("clock_offset_at")
-        self._since = since if since is not None else int(clock.wall()) - self._offset
+        steps, offset = _read_steps(self._meta["clock_steps"]), self._number("clock_offset")
+        if steps is None:                                 # without the list, what it summed up to is held anew
+            steps = (_Step(store.last_id() + 1, last, offset, 0),) if last is not None and (offset or 0) > DAY else ()
+        self._steps = steps
+        self._unsure_at = math.inf if any(step.down and step.by > 0 for step in steps) else -math.inf
+        cutoff = _whole(store.meta_get("pruned_before"))
+        self._pruned = None if cutoff is None else (cutoff + RETAIN) // DAY        # the UTC day of the last prune
 
     # --- beginning from the record -------------------------------------------------------------------------------
 
@@ -174,11 +280,7 @@ class Observer:
                                                                       tuple(evidence.SUBJECT_KINDS)))
 
     def _number(self, key: str) -> int | None:
-        value = self._meta[key]
-        try:
-            return int(value) if value is not None else None
-        except ValueError:
-            return None
+        return _whole(self._meta[key])
 
     # --- the tick ------------------------------------------------------------------------------------------------
 
@@ -208,16 +310,17 @@ class Observer:
 
     def _look(self) -> _Look:
         """Read the clocks. What the wall clock moved beyond the steady one since the last complete tick, when it is
-        more than a day, is the clock being set; the rest is time that passed. Without an earlier reading to compare
-        with, as at a start, every step ahead is taken for time that passed. The sum of what the clock was set ahead
-        ends when the clock is put right, and when it is as old as the events that it keeps."""
+        more than a day, is the clock being set; the rest is time that passed. At a start the steady clock tells only
+        when both went on together. Else the Mac was started again, or its clock was set, and every step ahead is told
+        as time that passed."""
         now, mono = int(self._clock.wall()), self._clock.mono()
         steady = self._clock.steady() if self._clock.steady is not None else None
-        offset, since = self._offset, self._since
         if self._last is None:                            # the record's first tick
-            return _Look(now, mono, steady, offset, since, False, ())
+            return _Look(now, mono, steady, self._steps, self._unsure_at, ())
         last, before = self._last
-        moved, known = now - last, steady is not None and before is not None
+        moved = now - last
+        known = steady is not None and before is not None and (
+            self._watched or abs(moved - (steady - before)) <= GAP)
         passed = max(0, int(steady - before) if known else moved)
         set_by = moved - passed
         events, watched_until = [], last
@@ -229,12 +332,22 @@ class Observer:
             watched_until = now - passed
         if now - watched_until > GAP:
             events.append(Event(now, "gap", SUBJECT, {"from": watched_until, "to": now}))
-        if abs(set_by) > DAY:
-            offset = offset + set_by if offset + set_by > DAY else 0
-            since = now - offset
-        elif now - offset - since > RETAIN_DAYS * DAY:
-            offset = 0
-        return _Look(now, mono, steady, offset, since, not known and moved > DAY, tuple(events))
+        steps, unsure_at = self._clock_steps(now, mono, set_by if known else moved, known)
+        return _Look(now, mono, steady, steps, unsure_at, tuple(events))
+
+    def _clock_steps(self, now: int, mono: float, by: int, known: bool) -> tuple[Steps, float]:
+        """The steps of the clock with this one: it moved by `by`, beyond the time that passed, or with it when that is
+        not known. And since when the cell runs by a clock that may be days ahead."""
+        steps = tuple(step for step in self._steps        # a start's clock that has caught up is not behind any more
+                      if step.by >= 0 or not step.down or now - by - step.at < -step.by)
+        unsure_at = min(self._unsure_at, mono)            # a start that finds a doubt in the record begins its wait
+        if abs(by) > DAY or by < -GAP and not known:
+            before, steps = steps, _stepped(steps, _Step(self._store.last_id() + 1, now, by, int(not known)))
+            if any(step.down and step.by > 0 and step not in before for step in steps):
+                unsure_at = mono
+        if mono - unsure_at >= PRUNE_AFTER:               # nobody has put it right: that was time
+            steps = tuple(step for n, step in enumerate(steps) if not _is_time(steps, n))
+        return _lasting(steps, now), unsure_at
 
     def _poll(self, name: str, organ: Organ, now: int) -> list[Event]:
         try:
@@ -313,16 +426,17 @@ class Observer:
         self._cost_at, self._cost_cpu = look.mono, cpu
 
     def _prune(self, look: _Look) -> None:
-        """Once per UTC day by the corrected time. A start cannot tell time that passed from a clock that was set while
-        the cell was down, so its first prune waits: such a clock is usually put right within minutes. No events()
-        iterator is open here."""
-        if look.doubtful:
-            self._doubt_at = look.mono
+        """Once per UTC day by the corrected time. A start that sees more than a day go by cannot tell time that passed
+        from a clock that was set while the cell was down. Such a clock is usually put right within minutes. So the tick
+        that sees it prunes by the last one before, and then no other does until the cell has run for ten minutes.
+        Whatever the stamps say, what the next start warms its engine with is kept, and what was stored since the oldest
+        step of the clock in the list. No events() iterator is open here."""
         at = look.now - look.offset
-        if look.mono - self._doubt_at < PRUNE_AFTER or at // DAY == self._pruned:
+        if at // DAY == self._pruned or 0 < look.mono - look.unsure_at < PRUNE_AFTER:
             return
         self._pruned = at // DAY                          # before it is tried: a prune that fails costs one tick a day
-        self._store.prune(at)
+        tail = self._store.tail_start(self._rules.window, tuple(evidence.SUBJECT_KINDS))
+        self._store.prune(at, min([tail, *(step.first for step in look.steps)]))
         store.drop_old_aside(self._folder, max(0, at))
 
     # --- the last write of a tick --------------------------------------------------------------------------------
@@ -333,16 +447,23 @@ class Observer:
             rows["last_count"] = str(self._last_count)
         if self._cost is not None:
             rows["cost_permille"], rows["cost_at"] = map(str, self._cost)
-        if look.offset:
-            rows["clock_offset"], rows["clock_offset_at"] = str(look.offset), str(look.since)
-        elif self._meta["clock_offset"] is not None:      # absent for a clock that was never set ahead
-            rows["clock_offset"] = "0"
+        ahead = _sum_ahead(tuple(step for step in look.steps if not step.down or step.by < 0))      # known to be set
+        if ahead or self._meta["clock_offset"] is not None:            # absent for a clock that was never set ahead
+            rows["clock_offset"] = str(ahead)
+        if look.steps or self._meta["clock_steps"] is not None:
+            rows["clock_steps"] = json.dumps(look.steps, separators=(",", ":"))
+        zero = self._number("clock_zero")
+        if look.steady is not None and (zero is None or abs(look.now - look.steady - zero) > GAP):
+            rows["clock_zero"] = str(int(look.now - look.steady))      # when the steady clock began, by the wall clock
+        if self._meta["started_at"] is None:
+            began = self._store.started()                 # of a record that has begun without this key
+            rows["started_at"] = str(look.now if began is None else began)
         noted = self._number("last_tick")
         if noted is None or not 0 <= look.now - noted < NOTE_EVERY:
             rows["last_tick"] = str(look.now)
         self._write(look.events, snapshots, rows)
         self._last = look.now, look.steady
-        self._offset, self._since = look.offset, look.since
+        self._steps, self._unsure_at, self._watched = look.steps, look.unsure_at, True
 
     def _write(self, events: tuple[Event, ...], snapshots: Mapping[str, dict[str, str]],
                rows: Mapping[str, str]) -> None:
