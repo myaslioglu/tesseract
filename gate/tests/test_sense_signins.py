@@ -1,13 +1,15 @@
 """The sign-in organ: `last` in the C locale and UTC, each sign-in reported once, across restarts, failures kept apart."""
 
+import hashlib
 import sys
+import unicodedata
 from pathlib import Path
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tesseract_gate.sense import safety
+from tesseract_gate.sense import evidence, rules, safety
 from tesseract_gate.sense.organs import signins
 from tesseract_gate.sense.organs.signins import SignIn
 
@@ -117,20 +119,57 @@ def test_a_host_with_a_space_is_read_from_its_column():
         [SignIn("alice", "ttys003", "my host", "Mon Dec 21 09:14")], 0)
 
 
-def _printed(host: bytes) -> str:
-    """A line of mallory's as the organ sees it: the tool cuts the host at 22 bytes and pads it to 22 bytes."""
-    raw = b"mallory    ttys009  " + host[:22].ljust(22) + b" Mon Dec 21 13:00   still logged in\n"
-    return raw.decode("utf-8", "surrogateescape")
+# --- a host that cannot be read: still a sign-in, from a source of its own ------------------------------------------
+
+def _printed(host: bytes, when: str = "Mon Dec 21 13:00") -> bytes:
+    """A line of mallory's as the tool prints it: the host cut at 22 bytes and padded to 22 bytes."""
+    return b"mallory    ttys009  " + host[:22].ljust(22) + f" {when}   still logged in\n".encode()
 
 
-@pytest.mark.parametrize("host", ["x@(local)", "@(local)", "a b@(local)", "(local)@(local)", "me@host.example", "@"])
-def test_a_host_that_holds_an_at_sign_is_not_understood(monkeypatch, host):
-    text = _printed(host.encode())
-    assert signins.read_last(text) == ([], 1)
-    _fake(monkeypatch, (0, OPEN + text))
-    events = signins.SigninOrgan({}).poll(100)
-    assert sorted(s for s, _tty, _when in _signins(events)) == ["signin:alice@(local)", "signin:alice@192.0.2.17"]
-    assert _failures(events) == ["last output not understood"]
+def _marker(host: bytes) -> str:
+    return f"(unreadable {hashlib.sha256(host).hexdigest()[:8]})"
+
+
+UNREADABLE_HOSTS = {
+    "an at sign": b"me@host.example", "nothing but an at sign": b"@", "x@(local)": b"x@(local)",
+    "@(local)": b"@(local)", "(local) itself": b"(local)", "(local) behind a blank": b" (local)",
+    "the marker of another such host": _marker(b"@").encode(), "a marker without its end": b"(unreadable",
+    "a tab": b"my\thost", "nothing but a tab": b"\t", "a carriage return": b"a\rb", "U+0085": "my\x85host".encode(),
+    "a no-break space": "my\xa0host".encode(), "U+2028": "my\u2028host".encode(),
+    "nothing but U+3000": "\u3000".encode(), "an escape": b"\x1b[2K(local)", "NUL": b"a\0b", "BEL": b"a\x07b",
+    "DEL": b"a\x7fb", "U+009B": "\x9b2K".encode(),
+    # a newline splits the tool's line: the halves belong together
+    "a newline": b"my\nhost", "a newline first": b"\nhost", "a newline last": b"x" * 21 + b"\n",
+    "nothing but newlines": b"\n" * 22, "a newline and a line that is passed over": b"\nreboot time",
+    "a newline and the end of the listing": b"\n\nwtmp begins", "a newline and a sign-in": b"\nalice      console",
+}
+
+
+@pytest.mark.parametrize("host", UNREADABLE_HOSTS.values(), ids=UNREADABLE_HOSTS)
+def test_a_signin_from_a_host_that_cannot_be_read_is_a_signin(monkeypatch, host):
+    listing = _printed(host) + OPEN.encode()
+    _fake(monkeypatch, (0, OPEN), (0, listing), (0, listing), (0, listing))
+    organ = signins.SigninOrgan({})
+    organ.poll(100)
+    (event,) = organ.poll(200)                             # one sign-in, and no failure
+    assert (event.kind, event.subject) == ("signin", f"signin:mallory@{_marker(host)}")
+    assert dict(event.attrs) == {"tty": "ttys009", "when": "Mon Dec 21 13:00"}
+    assert organ.poll(300) == []
+    assert signins.SigninOrgan(organ.snapshot()).poll(400) == []
+
+
+def test_each_unreadable_host_is_a_new_source_to_the_engine_once(monkeypatch):
+    hosts = list(UNREADABLE_HOSTS.values())
+    first = b"".join(_printed(host) for host in hosts)
+    again = b"".join(_printed(host, "Mon Dec 21 14:30") for host in hosts)
+    _fake(monkeypatch, (0, first), (0, again + first))
+    organ, engine = signins.SigninOrgan({}), evidence.Engine(rules.load(None))
+    alerts = {event.subject: engine.apply(event).verdicts for event in organ.poll(100)}
+    assert set(alerts) == {f"signin:mallory@{_marker(host)}" for host in hosts} and len(alerts) == len(hosts)
+    assert all([v.facts for v in verdicts] == [("new_signin_source",)] for verdicts in alerts.values())
+    second = organ.poll(200)                               # the same hosts an hour later: each sign-in is told,
+    assert {event.subject for event in second} == set(alerts) and len(second) == len(hosts)
+    assert [engine.apply(event).verdicts for event in second] == [()] * len(hosts)       # and none is a new source
 
 
 def test_an_at_sign_in_the_user_leaves_the_empty_host_local():
@@ -138,25 +177,34 @@ def test_an_at_sign_in_the_user_leaves_the_empty_host_local():
     assert (signin.user, signin.source, unreadable) == ("a@b", "(local)", 0)
 
 
-_HOST_PIECES = st.sampled_from(["(local)", "@", " ", "x", "(", ")", "\t", "\u2028", "\xa0", "192.0.2.17", "\udcff"])
+_HOST_PIECES = st.sampled_from(["(local)", "@", " ", "x", "(", ")", "\t", "\n", "\x1b", "\u2028", "\xa0", "\udcff",
+                                "192.0.2.17"])
 
 
 @given(st.lists(_HOST_PIECES, max_size=6).map("".join) | st.text(max_size=22))
-def test_local_stands_only_for_an_empty_host_column(host):
-    column = host.replace("\n", "").encode("utf-8", "surrogatepass")[:22]
-    found, unreadable = signins.read_last(_printed(column))
-    assert len(found) + unreadable == 1
-    for signin in found:
-        assert (signin.user, signin.tty, signin.when) == ("mallory", "ttys009", "Mon Dec 21 13:00")
-        assert (signin.source == "(local)") == (column.strip(b" ") == b"")
-        assert "@" not in signin.source           # so a subject splits at its last "@" into the user and the source
+def test_every_host_gives_one_signin_and_only_an_empty_column_is_local(host):
+    column = host.encode("utf-8", "surrogatepass")[:22]
+    listing = OPEN.encode() + _printed(column) + LATER.encode()
+    found, not_understood = signins.read_last(listing.decode("utf-8", "surrogateescape"))
+    assert not_understood == 0 and found[:2] + found[3:] == signins.parse_last(OPEN + LATER)   # no other line changes
+    signin = found[2]
+    assert (signin.user, signin.tty, signin.when) == ("mallory", "ttys009", "Mon Dec 21 13:00")
+    text = column.strip(b" ").decode("utf-8", "backslashreplace")
+    odd = "@" in text or text == "(local)" or text.startswith("(unreadable") or any(
+        unicodedata.category(c) == "Cc" or c.isspace() and c != " " for c in text)
+    assert signin.source == ("(local)" if not text else _marker(column.rstrip(b" ")) if odd else text)
+    assert "@" not in signin.source               # so a subject splits at its last "@" into the user and the source
 
 
 @pytest.mark.parametrize("space", ["\t", "\x0b", "\x0c", "\r", "\x1c", "\x85", "\xa0", "\u2028", "\u3000"],
                          ids=lambda c: f"U+{ord(c):04X}")
-def test_other_white_space_in_the_host_is_not_understood(space):
-    assert signins.read_last(_printed(f"my{space}host".encode())) == ([], 1)
-    assert signins.read_last(_printed(b"my-host"))[1] == 0          # the same line is read without it
+def test_white_space_other_than_a_blank_makes_the_host_unreadable(space):
+    def source(host: str) -> str:
+        (signin,), unreadable = signins.read_last(_printed(host.encode()).decode())
+        assert unreadable == 0
+        return signin.source
+    assert source(f"my{space}host") == _marker(f"my{space}host".encode())
+    assert source("my host") == "my host"
 
 
 def test_the_end_of_a_session_is_not_a_second_signin(monkeypatch):
@@ -333,15 +381,26 @@ def test_lines_that_are_not_signins_are_passed_over(text):
 
 @pytest.mark.parametrize("text", [
     "alice               192.0.2.17             Mon Dec 21 09:14   still logged in",      # empty terminal column
-    "alice      ttys003  (local)                Mon Dec 21 09:14   still logged in",      # the marker itself
     DAY_FIRST.rstrip("\n"),
     "alice      ttys003  192.0.2.17             Mon Dec 21 2026 09:14",                   # with the year
+    "alice      ttys003  me@host.example        Mon Dec 21 2026 09:14",                   # and an unreadable host
+    "alice               me@host.example        Mon Dec 21 09:14",
+    "al\tce      ttys003  192.0.2.17             Mon Dec 21 09:14",                        # white space in the user
+    "alice      ttys\t03  192.0.2.17             Mon Dec 21 09:14",                        # and in the terminal
     " alice     ttys003  192.0.2.17             Mon Dec 21 09:14",
     "alice                                      Mon Dec 21 09:14",
     "garbage",
 ])
 def test_lines_of_another_shape_are_unreadable(text):
     assert signins.read_last(text + "\n") == ([], 1)
+
+
+@pytest.mark.parametrize("half", ["alice      ttys003", "alice      ttys003  ", "alice      ttys003  x", "alice"])
+def test_a_line_that_ends_early_takes_no_other_line_with_it(half):
+    bob = line("bob", "ttys001", "host7.example.net", "Mon Dec 21 11:00")
+    for between in ("", "\n", "reboot time                                Sun Dec 20 08:00\n"):
+        assert signins.read_last(half + "\n" + between + bob + bob) == (signins.parse_last(bob + bob), 1)
+    assert signins.read_last(half) == signins.read_last(half + "\n") == ([], 1)
 
 
 @pytest.mark.parametrize("separator", [" ", "\x85", "\x0b", "\x1c"])
