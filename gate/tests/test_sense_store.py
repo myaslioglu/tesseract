@@ -727,6 +727,39 @@ def test_a_record_malformed_below_its_first_page_is_moved_aside(folder):
     record.close()
 
 
+def test_check_finds_damage_that_opening_does_not_see(folder):
+    record = Store.open(folder)
+    record.check()
+    for ts in range(300):
+        record.add_event(event(ts, path=f"/usr/bin/tool-{ts:05d}"))
+    record.touch("program:a", "program", 1)
+    record.check()                                 # a sound record passes, also with its newest pages in the log
+    record.close()
+    db = folder / "sense.db"
+    sound = db.read_bytes()
+    (sequence,), = peek(folder, "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_sequence'")
+    middle = len(sound) // 4096 // 2
+    zeros = bytes(4096)
+    for title, data in (("the page that numbers new events", sound[:(sequence - 1) * 4096] + b"\xff" * 4096
+                         + sound[sequence * 4096:]),
+                        ("a page of zeros", sound[:middle * 4096] + zeros + sound[(middle + 1) * 4096:]),
+                        ("its last page cut in half", sound[:-2048])):
+        db.write_bytes(data)
+        record = Store.open(folder)                # the schema page is fine, so it opens
+        with pytest.raises(StoreBroken, match="damaged inside"):
+            record.check()
+        record.close()
+    db.write_bytes(sound)
+    record = Store.open(folder)
+    record.check()
+    conn = sqlite3.connect(db, isolation_level=None)
+    conn.execute("UPDATE events SET attrs = 'not json' WHERE id = 1")
+    conn.execute("UPDATE events SET subject = CAST(X'41FF' AS TEXT) WHERE id = 2")
+    conn.close()
+    record.check()                                 # one value that cannot be read is no damage: it is skipped
+    record.close()
+
+
 def test_move_aside_holds_the_creation_lock(folder, monkeypatch):
     folder.mkdir(mode=0o700)
     (folder / "sense.db").write_bytes(b"not a database")
@@ -908,6 +941,33 @@ def test_snapshot_replaces_one_organ_only(folder):
     record.snapshot_set("startup", {})
     assert record.snapshot_get("startup") == {}
     assert record.snapshot_get("self") == {"a": "x"}
+    record.close()
+
+
+def test_snapshot_set_writes_only_the_rows_that_differ(folder):
+    record = Store.open(folder)
+    values = {f"{n}.1.1": f"program:platform:com.example.tool{n}" for n in range(700)}
+    record.snapshot_set("executions", values)
+    record.snapshot_set("startup", {"0.1.1": "of another organ"})
+
+    def written_by(new):
+        before = record._conn.total_changes
+        record.snapshot_set("executions", new)
+        assert record.snapshot_get("executions") == new
+        assert record.snapshot_get("startup") == {"0.1.1": "of another organ"}
+        return record._conn.total_changes - before
+
+    assert written_by(dict(reversed(values.items()))) == 0
+    del values["5.1.1"]
+    values["701.1.1"] = "a program that started"
+    assert written_by(dict(values)) == 2                    # one row out, one in
+    values["7.1.1"] = "ü"
+    assert written_by(dict(values)) == 2                    # the old value out, the new one in
+    record._conn.execute("UPDATE snapshots SET value = CAST(X'FF' AS TEXT) WHERE organ = 'executions' AND key = '9.1.1'")
+    record._conn.execute("UPDATE snapshots SET key = CAST(X'FE' AS TEXT) WHERE organ = 'executions' AND key = '11.1.1'")
+    assert written_by(dict(values)) == 4                    # two damaged rows out, two sound ones in
+    assert record.bad_rows == 0
+    assert written_by({}) == 700
     record.close()
 
 

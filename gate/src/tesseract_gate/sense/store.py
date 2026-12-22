@@ -438,6 +438,12 @@ class Store:
     def close(self) -> None:
         self._conn.close()
 
+    def check(self) -> None:
+        """Look at every page once: StoreBroken when one inside is damaged. Opening reads the first page only, and a
+        page that nothing reads at a start would fail the first write that needs it."""
+        if [tuple(row) for row in self._query("PRAGMA quick_check(1)")] != [("ok",)]:
+            raise StoreBroken("the record is damaged inside")
+
     def in_place(self) -> bool:
         """Whether the record's name still leads to the file this Store opened. False once the file was deleted, moved
         or replaced: what is written after that goes to a file nobody finds. Only a Store that `open` made knows its
@@ -676,13 +682,22 @@ class Store:
         return values
 
     def snapshot_set(self, organ: str, values: Mapping[str, str]) -> None:
-        """Replace this organ's rows, and only this organ's, in one transaction."""
+        """Make this organ's rows, and only this organ's, exactly these, in one transaction. Only the rows that differ
+        are written: the open executions are hundreds, and on a busy machine a few of them change at every poll."""
         organ = _text(organ, "organ")
-        rows = [(organ, _text(key, "a snapshot key"), _text(value, "a snapshot value"))
-                for key, value in values.items()]
+        missing = {_text(key, "a snapshot key").encode(): (organ, key, _text(value, "a snapshot value"))
+                   for key, value in values.items()}
         with self.transaction() as conn:
-            conn.execute("DELETE FROM snapshots WHERE organ = ?", (organ,))
-            conn.executemany("INSERT INTO snapshots(organ, key, value) VALUES (?, ?, ?)", rows)
+            stored = conn.execute("SELECT rowid, CAST(key AS BLOB), CAST(value AS BLOB) FROM snapshots WHERE organ = ?",
+                                  (organ,)).fetchall()
+            outdated = []
+            for row, key, value in stored:
+                if key in missing and missing[key][2].encode() == value:
+                    del missing[key]
+                else:
+                    outdated.append((row,))
+            conn.executemany("DELETE FROM snapshots WHERE rowid = ?", outdated)
+            conn.executemany("INSERT INTO snapshots(organ, key, value) VALUES (?, ?, ?)", list(missing.values()))
 
     def meta_get(self, key: str) -> str | None:
         """The value, or None without one. One that cannot be read as text counts in bad_rows and is None too."""
