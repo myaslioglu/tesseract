@@ -1,0 +1,226 @@
+"""The diary: a run told as a page, from what the beings recorded and nothing else."""
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import diary                                              # noqa: E402
+import beings                                             # noqa: E402
+from beings import ARMS, World                            # noqa: E402
+from mind import CHOICES, DRIVES, SENSES                   # noqa: E402
+
+
+def Params(**changed):
+    """The numbers of the world, with founders that studied one day and not twelve: a world is made ten times faster."""
+    return beings.Params(**dict(dict(founder_blocks=1), **changed))
+
+
+def entry(day, choice="feed", by="instinct", drive="hunger", lesson=None, energy=20.0, kept=None, came=None, **senses):
+    base = dict.fromkeys(SENSES, 0.0)
+    base.update({"seal": 1.0}, **senses)
+    return {"day": day, "id": "b0001", "choice": choice, "by": by, "drive": drive, "lesson": lesson, "energy": energy,
+            "wellbeing": 0.0, "kept": kept, "came": came, "senses": base, "drives": [0] * 7, "margin": 0.1}
+
+
+LIFE = {"id": "b0001", "name": "Ada", "parent": "", "generation": 1, "born": 0, "died": 50, "cause": "old age",
+        "children": ["b0002"], "skills": {}}
+
+
+class Words(unittest.TestCase):
+    def test_both_languages_have_every_word(self):
+        for lang in ("tr", "en"):
+            words = diary.WORDS[lang]
+            for table, names in (("choice", CHOICES), ("doing", CHOICES), ("noun", CHOICES), ("drive", DRIVES), ("meets", DRIVES),
+                                 ("a_little", DRIVES), ("better", DRIVES), ("less", DRIVES), ("fails", DRIVES), ("cause", ("old age", "starved", "killed", "alive")), ("arm", ARMS),
+                                 ("by", ("rule", "rota", "lot"))):
+                for name in names:
+                    self.assertTrue(words[table].get(name, "").strip(), "%s %s %s" % (lang, table, name))
+        self.assertEqual(set(diary.WORDS["tr"]), set(diary.WORDS["en"]))
+
+
+class Days(unittest.TestCase):
+    def tell(self, *entries, lang="en"):
+        return [text for _, text in diary.tell(LIFE, list(entries), {"b0002": "Lale"}, lang)]
+
+    def test_a_day_is_told_as_it_was_recorded(self):
+        cases = [
+            (entry(3), "I feed: I am hungry", "besleniyorum: açım"),
+            (entry(3, "rest", "judgement", "danger", ["rest", "danger", True, False, 0.9]),
+             "I rest: there is danger; I have learned that here resting keeps me safe",
+             "dinleniyorum: tehlike var; öğrendim, burada dinlenmek koruyor"),
+            (entry(3, "rest", "judgement", "danger", ["rest", "danger", True, True, 0.3]),
+             "I rest: there is danger; my line knows that here resting keeps me a little safer",
+             "dinleniyorum: tehlike var; soyumdan biliyorum, burada dinlenmek biraz koruyor"),
+            (entry(3, "feed", "judgement", "hunger", ["feed", "hunger", True, False, 1.3]),
+             "I feed: I am hungry; I have learned that here feeding fills me better than instinct says",
+             "besleniyorum: açım; öğrendim, burada beslenmek içgüdümün dediğinden iyi doyuruyor"),
+            (entry(3, "feed", "judgement", "hunger", ["guard", "danger", False, False, 0.1]),
+             "I feed: I am hungry; I have learned that here standing guard hardly keeps me safe",
+             "besleniyorum: açım; öğrendim, burada nöbet tutmak pek korumuyor"),
+            (entry(3, "feed", "judgement", "hunger", ["rest", "weary", False, True, 0.75]),
+             "I feed: I am hungry; my line knows that here resting restores me less than instinct says",
+             "besleniyorum: açım; soyumdan biliyorum, burada dinlenmek içgüdümün dediğinden az dinlendiriyor"),
+            (entry(3, "study", "idle", ""), "I study: nothing presses me", "çalışıyorum: beni zorlayan bir şey yok"),
+            (entry(3, "rest", "whim", "weary"), "I rest: a whim", "dinleniyorum: içimden öyle geldi"),
+            (entry(3, "feed", "rule", "hunger"), "I feed: the rule says so", "besleniyorum: kural böyle"),
+        ]
+        for row, en, tr in cases:
+            self.assertEqual(self.tell(row)[0], en)
+            self.assertEqual(self.tell(row, lang="tr")[0], tr)
+
+    def test_what_came_to_nothing_is_not_told_as_done(self):
+        cases = [(entry(3, "breed", drive="urge", came="b0002"), "I have a child: I want a child", "çocuk yapıyorum: çocuk istiyorum"),
+                 (entry(3, "breed", drive="urge"), "I went to have a child, but the hive has no place left",
+                  "çocuk yapacaktım ama kovanda yer kalmamış"),
+                 (entry(3, "breed", "idle", ""), "I went to have a child, but the hive has no place left: nothing presses me",
+                  "çocuk yapacaktım ama kovanda yer kalmamış: beni zorlayan bir şey yok"),
+                 (entry(3, "help", drive="care", came="b0002"), "I help: someone is in need", "yardım ediyorum: birinin derdi var"),
+                 (entry(3, "help", drive="care"), "I went to help, but the need was met already",
+                  "yardıma gittim ama ihtiyaç çoktan karşılanmış")]
+        for row, en, tr in cases:
+            self.assertEqual((self.tell(row)[0], self.tell(row, lang="tr")[0]), (en, tr))
+
+    def test_the_same_days_are_told_once(self):
+        lines = diary.tell(LIFE, [entry(3), entry(4), entry(5), entry(6, "rest", drive="weary")], {}, "en")
+        self.assertEqual([d for d, _ in lines][:2], ["3–5", "6"])
+
+    def test_what_happened_to_it_is_told(self):
+        days = [entry(3), entry(4, "repair", drive="hurt", seal=0.0, attacked=1.0, kept=False), entry(5)]
+        text = " | ".join(self.tell(*days))
+        self.assertIn("I was attacked, and my seal is broken", text)
+        self.assertIn("I was attacked, but it was kept out", " | ".join(self.tell(entry(3, attacked=1.0, kept=True))))
+        self.assertIn("I was attacked, but it was kept out", " | ".join(self.tell(entry(3, seal=0.0, attacked=1.0, kept=True))))
+        life = dict(LIFE, births={5: "Lale"})
+        self.assertIn("a child is born to me: Lale", " | ".join(t for _, t in diary.tell(life, days, {"b0002": "Lale"}, "en")))
+        self.assertIn("I die of old age", self.tell(entry(50))[-1])
+        wise = dict(LIFE, knows="rest")
+        self.assertEqual(diary.tell(wise, [entry(50)], {}, "en")[-2][1], "what I believed: here resting shelters best from a storm")
+        child = dict(LIFE, born=2, parent="b0009")
+        self.assertEqual(diary.tell(child, [entry(3)], {"b0009": "Umut"}, "en")[0], ("2", "I am born, child of Umut"))
+        self.assertEqual(diary.tell(child, [entry(3)], {"b0009": "Umut"}, "tr")[0], ("2", "doğdum, beni Umut dünyaya getirdi"))
+
+
+class Page(unittest.TestCase):
+    def page(self, days=30, lang=None, **params):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        World(Params(**params), 7, "whole").run(days, Path(tmp.name), choices=True)
+        return diary.write(Path(tmp.name), lang).read_text(encoding="utf-8")
+
+    def test_the_page_needs_nothing_from_outside(self):
+        html = self.page()
+        self.assertFalse(re.search(r"(?i)https?:|src\s*=|@import|url\(|<link", html))
+        self.assertIn('data-lang="tr"', html)
+        self.assertIn('data-lang="en"', html)
+
+    def test_the_page_can_be_told_which_language_to_open_in(self):
+        self.assertTrue('"lang":null' in self.page(days=5))      # then the reader's browser says
+        self.assertTrue('"lang":"tr"' in self.page(days=5, lang="tr"))
+
+    def test_the_page_lives_where_nothing_can_be_remembered(self):
+        # a page shown inside another one may not touch localStorage: every use of it has to be guarded
+        for line in self.page(days=5).splitlines():
+            if "localStorage" in line:
+                self.assertRegex(line, r"try \{[^}]*localStorage")
+
+    def test_every_attack_of_a_real_run_is_told(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(storm_start=0.5, attack=0.5), 7, "whole").run(20, Path(tmp), choices=True)
+            _, days, lives, by_being = diary.read(tmp)
+        felt = sum(r["senses"]["attacked"] == 1 for rows in by_being.values() for r in rows)
+        words = diary.WORDS["en"]
+        told = sum(text in (words["attacked"], words["hurt"]) for life in lives
+                   for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
+        hurt = sum(text == words["hurt"] for life in lives for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
+        self.assertGreater(felt, 2)
+        self.assertEqual(told, felt)
+        self.assertLessEqual(felt, sum(d["attacks"] for d in days))
+        lost = sum(d["attacks"] for d in days) - felt                         # of those who did not live to tell, or on the last day
+        self.assertTrue(0 < hurt <= sum(d["breaches"] for d in days) <= hurt + lost)
+
+    def test_every_child_told_was_born(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(founder_blocks=12, most=14, income=20.0, supply=30.0), 7, "fixed").run(60, Path(tmp), choices=True)
+            _, days, lives, by_being = diary.read(tmp)
+        chose = [r for rows in by_being.values() for r in rows if r["choice"] == "breed"]
+        births = sum(d["births"] for d in days)
+        self.assertTrue(0 < births < len(chose), (births, len(chose)))                       # some found no place
+        told = [text for life in lives for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en")]
+        self.assertEqual(sum(t.startswith("I have a child") for t in told), births)
+
+    def data(self, folder):
+        text = diary.write(folder).read_text(encoding="utf-8")
+        return json.loads(re.search(r"const DATA = (.*), WORDS = ", text).group(1).replace("<\\/", "</"))
+
+    def test_the_page_says_what_is_true_in_this_hive(self):
+        nouns, said = {"guard": "standing guard", "study": "studying"}, set()
+        for seed in range(1, 12):
+            with tempfile.TemporaryDirectory() as tmp:
+                w = World(Params(), seed, "whole" if seed % 2 else "told").run(3, Path(tmp), choices=True)
+                here = self.data(Path(tmp))["here"]["en"]
+            self.assertTrue(here[0].startswith("In this hive %s shelters from a storm. Rest mends %s and study pays %s." % (
+                nouns[w.ways.shelter], "quickly" if w.ways.mends > 0.5 else "slowly", "well" if w.ways.pace > 1 else "poorly")), here[0])
+            self.assertEqual(here[0].endswith("Nobody tells the beings."), w.arm == "whole")
+            self.assertIn("shelter: %s)" % nouns[w.ways.shelter], here[1])
+            said.add((w.ways.shelter, w.ways.mends, w.ways.pace))
+        self.assertGreater(len(said), 4)
+
+    def test_the_alarm_chart_counts_the_unhurt_in_an_alarm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(storm_start=0.3), 7, "whole").run(40, Path(tmp), choices=True)
+            _, days, _, by_being = diary.read(tmp)
+            data = self.data(Path(tmp))
+        want = [[0] * 7 for _ in range(8)]
+        for rows in by_being.values():
+            for r in rows:
+                if r["senses"]["alarm"] > 0.3 and r["senses"]["seal"] == 1:
+                    want[(r["day"] - 1) * 8 // days[-1]["day"]][CHOICES.index(r["choice"])] += 1
+        self.assertEqual(data["alarm"], want)
+        self.assertGreater(sum(map(sum, want)), 5)
+        self.assertEqual([d[5] for d in data["days"]], [int(d["alarm"] > 0.3) for d in days])
+
+    def test_the_closing_line_is_what_it_believed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(), 7, "whole").run(70, Path(tmp), choices=True)
+            _, _, lives, _ = diary.read(tmp)
+            told = self.data(Path(tmp))["beings"]
+        lives.sort(key=lambda life: (life["born"], life["id"]))                      # as on the page; two may share a name
+        self.assertEqual([b["n"] for b in told], [life["name"] for life in lives])
+        for life, being in zip(lives, told):
+            best = max(life["beliefs"]["danger"], key=life["beliefs"]["danger"].get)
+            lines = [text for _, text in being["t"]["en"]]
+            self.assertTrue(any("here %s shelters best" % diary.WORDS["en"]["noun"][best] in t for t in lines), lines[-2:])
+
+    def test_a_colony_that_died_out_is_told(self):
+        html = self.page(days=60, upkeep=20.0)
+        self.assertTrue(re.search(r"died out on day \d+", html))
+        self.assertTrue(re.search(r"\d+\. günde yok oldu", html))
+
+    def test_a_long_run_stays_small(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "config.json").write_text(json.dumps({"arm": "whole", "seed": 1, "days": 400,
+                                                         "ways": {"shelter": "rest", "mends": 0.8, "pace": 0.6}}), encoding="utf-8")
+            with open(out / "days.jsonl", "w", encoding="utf-8") as fh:
+                for d in range(1, 401):
+                    fh.write(json.dumps({"day": d, "storm": d % 40 < 8, "richness": [1.0, 0.5, 1.2], "alarm": 0.0,
+                                         "choices": dict.fromkeys(CHOICES, 5), "alive": 40, "energy": 20, "births": 0,
+                                         "deaths": {}, "breaches": 0, "attacks": 0, "wellbeing": -0.5,
+                                         "skill": {"lore": 0.5, "count": 0.5, "recall": 0.5}}) + "\n")
+            import gzip
+            with gzip.open(out / "choices.jsonl.gz", "wt", encoding="utf-8") as fh, \
+                    open(out / "lives.jsonl", "w", encoding="utf-8") as lives:
+                for k in range(300):
+                    born = (k * 7) % 340
+                    for d in range(born + 1, born + 54):
+                        fh.write(json.dumps(dict(entry(d, CHOICES[(k + d) % 7], "judgement", DRIVES[(k + d) % 7],
+                                                       [CHOICES[(k * d) % 7], DRIVES[d % 7], bool(d % 2), False, 0.5]), id="b%04d" % k)) + "\n")
+                    lives.write(json.dumps(dict(LIFE, id="b%04d" % k, born=born, died=born + 53, children=[])) + "\n")
+            self.assertLess(diary.write(out).stat().st_size, 20_000_000)
+
+
+if __name__ == "__main__":
+    unittest.main()
