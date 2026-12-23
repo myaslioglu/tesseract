@@ -103,6 +103,7 @@ class NoLeak(unittest.TestCase):
             self.assertEqual(w.possible(b), before)
 
 
+ANCESTORS = json.loads((Path(__file__).resolve().parent.parent / "data" / "evolve6" / "ancestors.json").read_text(encoding="utf-8"))["genes"]
 SURE = Doubt(answers=0.2, trouble=0.4, keeps=1.0, w=1.5, theta=0.2, mends=1.0)
 
 
@@ -310,7 +311,7 @@ class Deceived(unittest.TestCase):
         deceive(b)
         self.assertEqual(set(b.mind.foreign()), {("rest", "weary"), ("guard", "weary")})
         self.assertEqual(b.mind.believes("rest", "weary"), 0.0)
-        self.assertGreater(b.mind.believes("guard", "weary"), 1.0)
+        self.assertEqual(b.mind.believes("guard", "weary"), selves.FALSELY)
         b.mind.notice(("rest",), "weary", 1.0)
         self.assertEqual(b.mind.believes("rest", "weary"), 0.0)                   # life does not move it while it stands
 
@@ -355,6 +356,19 @@ class Deceived(unittest.TestCase):
             w.evening()
         self.assertAlmostEqual(b.me.by_trouble, 2 * SURE.trouble)
         self.assertEqual(c.me.by_trouble, 0.0)
+
+    def test_doubt_can_outweigh_a_lie(self):
+        looks = {}
+        for w_ in (2.0, 0.4):
+            w = Selves(Numbers(**{**QUIET, "founder_blocks": 12, "storm_start": 0.0}), 7, "whole", ancestors=ANCESTORS)
+            for b in w.alive:
+                deceive(b, "guard")
+                b.doubt, b.tired, b.me.weary_run, b.me.by_trouble = dataclasses.replace(SURE, w=w_), 0.95, 6, 1.0
+            w.today = 0
+            w.run(1)
+            looks[w_] = sum(b.counts.get("look", 0) for b in w.alive + w.dead)
+        self.assertGreaterEqual(looks[2.0], 11)                                   # though it is sure that guarding would help
+        self.assertLessEqual(looks[0.4], 4)
 
     def test_a_child_of_the_deceived_begins_again(self):
         w = able()

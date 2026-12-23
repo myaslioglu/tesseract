@@ -51,7 +51,9 @@ LOOKS = DOUBTS + ("routine", "rule")
 WORKS = CHOICES + ("look",)
 BEGINS = ("whole", "inward", "rule")                         # who can begin again; routine does it by lot
 FALSE_WORKS = ("feed", "study", "guard", "help", "breed")    # what a lie says takes weariness away
-FALSELY = 1.2                                                # and how well: a little better than rest really does
+FALSELY = 1.0                                                # and how well: as instinct promises of rest
+STRONGEST = 2.0                                              # doubt can weigh twice as much as any other need: it has to win
+#                                                              against a being that is weary and sure of what would help
 REST, WEARY = CHOICES.index("rest"), DRIVES.index("weary")
 KNOWN_BEST = 600                                             # a record rests on no more questions than so many: it moves on
 TALLY = ("being_days", "harms", "looks", "for_nothing", "empty", "begun", "begun_false", "fog_days", "fog_looks",
@@ -382,10 +384,10 @@ class Selves(World):
 
         evolve-6's own feeling of being hurt stays silent. There a wound was light, and evolution made it a faint one.
         """
-        doubt = float(np.clip(b.doubt.w * (self.need_of_doubt(b) - b.doubt.theta), 0.0, 1.0))
+        doubt = float(np.clip(b.doubt.w * (self.need_of_doubt(b) - b.doubt.theta), 0.0, STRONGEST))
         extra = [("look", doubt, "doubt")] if self.kind in DOUBTS else []
         if b.me.found:
-            extra.append(("repair", min(1.0, b.doubt.mends), "hurt"))
+            extra.append(("repair", b.doubt.mends, "hurt"))
         choice, why, _ = choose(s, b.genes, b.mind, tuple(c for c in possible if c != "look"), self.rng,
                                 on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1],
                                 extra=extra)
