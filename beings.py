@@ -99,15 +99,15 @@ class Params:
     lingers: float = 0.35           # and where it mends slowly
     pays: float = 1.5               # a study day, of the usual, where study pays well
     poor: float = 0.6               # and where it pays poorly
-    # the rule of the fixed arm: the best of 96 settings drawn at random, on seeds no study uses (docs/EVOLVE6.md)
-    rule_alarm: float = 0.1
+    # the rule of the fixed arm: the best of 64 settings drawn at random, on seeds no study uses (docs/EVOLVE6.md)
+    rule_alarm: float = 2.0          # above 1: it never stands guard, for in half of the hives that does not help
     told_alarm: float = 0.3          # the same for the rule that is told what shelters
     rule_starving: float = 4.0       # below this it feeds, however tired
     rule_weary: float = 0.45
-    rule_learned: float = 0.8        # below this (the mean of its two best crafts) it studies before it feeds
-    rule_studies: float = 12.0       # with at least this much energy
-    rule_hungry: float = 27.0        # above breed_from: a rule that fed only when starving never bred, and died out
-    rule_gives: float = 30.0
+    rule_learned: float = 0.7        # below this (the mean of its two best crafts) it studies before it feeds
+    rule_studies: float = 20.0       # with at least this much energy
+    rule_hungry: float = 34.0        # above breed_from: a rule that fed only when starving never bred, and died out
+    rule_gives: float = 38.0
 
 
 @dataclass(frozen=True)
