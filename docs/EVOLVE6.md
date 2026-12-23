@@ -3,22 +3,24 @@
 Stage 1 of [the design](superpowers/specs/2026-12-23-tesseract-beings-design.md): a hive of small beings that choose
 each day what to do. This file tells the pilot. The study has no plan yet; it will be added below, before its runs.
 
-The programs: `crafts.py` (what a being can learn), `mind.py` (needs, drives, a mind that learns, a choice and its
+The programs: `crafts.py` (what a being can learn), `mind.py` (needs, drives, a mind that learns what helps, a choice and its
 reason), `beings.py` (the hive, its days and storms), `diary.py` (a run as one page to read, in Turkish and English),
 `docs/evolve_ancestors.py` (the instincts the beings start from), `docs/pilot_evolve6.py` (this pilot).
 
 ## What the pilot asked
 
 Does this world reward a being that reads its own state? If a colony that does the same amounts of each work in a
-blind order lives as well, there is nothing in the world to choose about, and no study of choosing means anything.
+blind order lives as well, there is nothing in the world to choose about, and no study of choosing means anything. And,
+since round 3: is there anything in it to learn?
 
-Four conditions, set before the first run:
+Four conditions, set before the first run, and a fifth, set before round 3:
 
 1. *fixed*, one good rule that reads the being's state, beats the rota that does its amounts of work blindly, in at
    least 5 of 6 seeds;
 2. in *whole*, no choice takes more than 60 % or less than 1 % of the days;
 3. *fixed* colonies live to day 400 in at least 5 of 6 seeds, *lottery* ones not always;
-4. a run takes less than ten minutes.
+4. a run takes less than ten minutes;
+5. where guarding does not shelter, *told*, the same rule told what does, beats *fixed* in at least 5 of 6 hives.
 
 The main number is the days lived by all beings together from day 201 to day 400. At most 40 live at once, so it is
 8000 at most.
@@ -61,11 +63,8 @@ Tried on seeds 1-26, which no later round and no study uses.
   settings drawn at random. It is meant to be as strong an opponent as we can make.
 - The ancestors come from 12 rounds of 16 colonies of 400 days in a world that hardens over the first five rounds, not
   from 8 colonies of 3000 days: put into the full world at once, 7 of 8 colonies of random genes died out.
-- **The mind** learns differently from the plan. The plan's learner made beings worse off than instinct alone, in every
-  setting tried. Now it keeps the worth of a state apart from what a choice adds to it, moves from what it was born
-  believing only as far as its days speak for it, and its judgement counts as far as it has foreseen the being's own
-  days (the design: as many days as it has lived). The choice was made by the beings' own wellbeing, not by the main
-  number.
+- **The mind** learned differently from the plan in this round: the plan's learner of values made beings worse off than
+  instinct alone in every setting tried. (Round 3 replaced it altogether.)
 
 ## Round 2 (seeds 201-206)
 
@@ -114,16 +113,80 @@ What it shows, six seeds, not yet a study:
   them. Learning should pay where a being meets what its instincts cannot know: a world whose ways differ from hive to
   hive, or change within a life.
 
-For the study this means: asked in this world, "does a learned mind make a colony live better" would most likely
-be answered "no", for a reason that lies in the world and not in minds.
+For the study this meant: asked in this world, "does a learned mind make a colony live better" would most likely
+be answered "no", for a reason that lies in the world and not in minds. Shown this, the owner chose that hives should
+differ.
+
+## What was changed after round 2, and why
+
+Tried on seeds 1-26 again.
+
+- **Every hive has ways of its own,** drawn from its seed and told to no being: what shelters from a storm (standing
+  guard, or studying), how rest mends, how study pays. Attacks come a little more often (0.4 a day in a storm) and cost
+  less (5), so that a hive that does not know better can still live. Tried and dropped: four ways at once (13 of 16
+  hives died out), and resting or feeding as the shelter (a rule that ignored storms lived better than one that knew,
+  because sheltering cost more than the storm, and feeding happens anyway).
+- **A mind learns which work meets which need here,** in place of a learner of values. The learner of values never
+  found the shelter. One mind taught by every day of a whole hive did find it, and then its hives died out: taught to
+  feel well, it stopped having children. Now the drives say what matters and experience says only what helps.
+- **An alarm says what its author had done and whether it kept the attack out.** One being sees some seven attacks in
+  its life; a hive sees that many in a day of storm. *alone* is the same being without this.
+- **The opponents were made strong again** for this world: the ancestors are the best of 16 draws from the living of the
+  last round, each tried in 12 hives; the fixed rule is the best of 64 settings, and it never stands guard. Evolution came
+  to the same: the drive to heed danger fell to less than half of where it began.
+
+## Round 3 (seeds 301-312, half of them hives where studying shelters)
+
+| arm | main number, mean (least to most) | where guarding shelters | where studying shelters | alive at the end |
+|---|---|---|---|---|
+| told | 7098 (5839-7863) | 6774 | 7422 | 12 of 12 |
+| alone | 6484 (5140-7688) | 6562 | 6407 | 12 of 12 |
+| whole | 6466 (4455-7546) | 6258 | 6675 | 12 of 12 |
+| deaf | 6308 (4565-7500) | 6288 | 6328 | 12 of 12 |
+| instinct | 6096 (3227-7629) | 6521 | 5670 | 12 of 12 |
+| fixed | 5223 (846-7418) | 5080 | 5365 | 11 of 12 |
+| rota of whole | 3539 (0-6841) | 3608 | 3470 | 9 of 12 |
+| rota of fixed | 3169 (0-6497) | 2783 | 3555 | 9 of 12 |
+| lottery | 0 | 0 | 0 | 0 of 12 |
+
+How often the unhurt were sheltered while an alarm stood, in the first third of the run and in the last:
+
+| | where guarding shelters | where studying shelters |
+|---|---|---|
+| whole | 0.31, 0.40 | 0.60, 0.62 |
+| alone | 0.36, 0.45 | 0.33, 0.45 |
+| instinct | 0.41, 0.50 | 0.36, 0.17 |
+
+All five conditions hold: *fixed* beat its blind rota in 11 of 12 hives and lived to the end in 11, no *lottery* hive did,
+*whole* fed on 54.2 % and helped on 1.2 % of its days, a run took 60 seconds at most, and *told* beat *fixed* in all 6
+hives where guarding does not shelter.
+
+What it shows, twelve hives, not yet a study:
+- **There is something to learn, and beings learn it.** Where instinct is wrong about what shelters, *whole* lived 1005
+  days more than *instinct* (standard deviation between hives 803), a sixth of all its days, and was sheltered more than
+  three times as often in the end. Judgement now moves 14 % of the choices.
+- **Told by others, a hive knows early; alone, its lines learn slowly.** Where studying shelters, *whole* is sheltered on
+  0.60 of the alarmed days in the first third of the run already; *alone* rises from 0.33 to 0.45. On the main number
+  the two do not differ (-18, standard deviation 818).
+- **Learning costs a little where instinct is right.** Where guarding shelters, *whole* lived 263 days less than
+  *instinct* (standard deviation 500): it doubts what it need not doubt.
+- **Over all hives** *whole* less *instinct* is +371 days (standard deviation 918, better in 7 of 12). That is a promise and
+  not a result.
+- **Knowing is worth more than what was learned:** *told* lived 632 days more than *whole*.
+
+## For the study
+
+- By this spread, some 50 hives would show a difference of this size four times in five, if it is there.
+- Seeds already used: 1-26 for tuning, 101-106, 201-206 and 301-312 for the pilot, 10000-11115 and 20000-20011 for the
+  ancestors. The study takes others.
 
 ## To see it
 
 ```
-python3 beings.py --seed 204 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-204
-python3 diary.py runs/whole-204
+python3 beings.py --seed 309 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-309
+python3 diary.py runs/whole-309
 ```
 
-This is the pilot's *whole* colony with the third lowest main number of six; add `--arm fixed` for the rule's colony on
-the same seed. `data/evolve6/pilot/` holds what was measured in every run of both rounds. Round 1 needs the program as
-it was before the changes; its file names the versions.
+A hive of *whole* where studying shelters, the third lowest main number of six; add `--arm instinct` for the same hive
+without learning. `data/evolve6/pilot/` holds what was measured in every run of the three rounds; rounds 1 and 2 need
+the programs as they were then, and their files name the versions.
