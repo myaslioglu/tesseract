@@ -24,6 +24,7 @@ draw of the beings' own chance reads it; only the arm `told` is told.
 
 "It is I who doubt" says which part of the program took the next step. Nothing here is, or claims to be, conscious.
 """
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -31,13 +32,13 @@ import numpy as np
 import crafts
 from beings import Params, World
 from crafts import CRAFTS
-from mind import CHOICES
+from mind import CHOICES, choose
 
 ARMS = ("whole", "routine", "clinging", "sourceless", "inward", "rule", "told", "blind")
 LOOKS = ("whole", "routine", "clinging", "sourceless", "inward", "rule")
 WORKS = CHOICES + ("look",)
 FALSE_WORKS = ("feed", "study", "guard", "help", "breed")    # what a lie says takes weariness away
-TALLY = ("being_days", "harms")
+TALLY = ("being_days", "harms", "looks")
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,11 @@ class Numbers(Params):
     fog_starts: float = 1 / 40
     fog_days: int = 4
     fog_takes: float = 0.4           # of everybody's right answers
+    remembers: float = 0.05          # how far one meal moves a being's record of how it answers
+    slack: float = 0.75              # how unlikely a bad meal must be, in standard deviations, before it adds to doubt
+    asks: int = 64                   # questions of each craft at a look
+    margin: float = 2.5              # how far below its record, in standard deviations, a being calls itself ill
+    look_cost: float = 1.0
 
 
 @dataclass
@@ -60,22 +66,67 @@ class Truth:
     depth: int = 0                   # 1: it was deceived itself; 2: its parent was; and so on down the line
 
 
+@dataclass(frozen=True)
+class Doubt:
+    """How a being doubts itself: genes, like its drives."""
+    answers: float                   # what a bad meal adds to its doubt, for each standard deviation beyond the slack
+    trouble: float                   # what a day adds on which its trouble still has not passed
+    keeps: float                     # what is left of its doubt a day later
+    w: float                         # how strongly it feels doubt,
+    theta: float                     # and from what size on
+    BOUNDS = {"answers": (0.02, 1.0), "trouble": (0.02, 1.0), "keeps": (0.6, 1.0), "w": (0.2, 2.0), "theta": (0.0, 0.6)}
+
+    @staticmethod
+    def random(rng):
+        return Doubt(*(float(rng.uniform(*r)) for r in ((0.05, 0.5), (0.05, 0.6), (0.8, 1.0), (0.5, 1.5), (0.0, 0.5))))
+
+    def mutated(self, rng):
+        a, t, k, w, h = rng.normal(0, 1, 5)
+        new = {"answers": self.answers * math.exp(0.15 * a), "trouble": self.trouble * math.exp(0.15 * t),
+               "keeps": self.keeps + 0.02 * k, "w": self.w + 0.08 * w, "theta": self.theta + 0.04 * h}
+        return Doubt(**{name: float(np.clip(v, *self.BOUNDS[name])) for name, v in new.items()})
+
+    def record(self):
+        return {name: round(getattr(self, name), 4) for name in self.BOUNDS}
+
+    @staticmethod
+    def read(record):
+        return Doubt(**{name: float(record[name]) for name in Doubt.BOUNDS})
+
+
+@dataclass
+class Me:
+    """What a being knows of itself."""
+    record: dict                     # how it usually answers in each craft
+    by_answers: float = 0.0          # its doubt, by the sign that made it: its answers fell,
+    by_trouble: float = 0.0          # or its trouble does not pass
+    found: dict = None               # what a look found that it has not repaired yet
+    why: str = None                  # which sign spoke more when it last looked
+
+
 class Selves(World):
     works = WORKS
 
-    def __init__(self, numbers, seed, arm, ancestors=None):
+    def __init__(self, numbers, seed, arm, ancestors=None, doubt=None):
         if arm not in ARMS:
             raise ValueError("no such arm: %s" % arm)
         self.kind = arm                                            # to the world below every one of them is a whole being
         self.quiet = np.random.default_rng([seed, 21])             # harm, for places in the hive: the same in every arm
         self.fading = np.random.default_rng([seed, 23])            # what poison does to a brain
+        self.looking = np.random.default_rng([seed, 24])           # the questions a being asks itself
+        self.doubts, self.today_right = doubt, []
         self.tally, self.struck = dict.fromkeys(TALLY, 0), []
         super().__init__(numbers, seed, "whole", ancestors=ancestors)
         self._fog = self._fogs(np.random.default_rng([seed, 22]))
 
     def _bear(self, parent, *args, **kwargs):
         being = super()._bear(parent, *args, **kwargs)
-        being.truth = Truth()
+        being.truth, being.me = Truth(), Me(dict(parent.me.record if parent else being.estimate))
+        if parent:
+            being.doubt = parent.doubt.mutated(self.rng)
+        else:
+            k = self.born_count - 1
+            being.doubt = Doubt.read(self.doubts[k % len(self.doubts)]) if self.doubts else Doubt.random(self.rng)
         return being
 
     # -- the world: harm that nobody announces, and fog
@@ -114,13 +165,74 @@ class Selves(World):
     def answers(self, b, craft):
         return super().answers(b, craft) * (1 - self.p.fog_takes if self.fog(self.today) else 1.0)
 
+    # -- what a being notices of itself
+    def ate(self, craft, crowd, got):
+        """A meal below its record makes a being doubt itself, unless those beside it did no better by theirs."""
+        p, right = self.p, [g / max(0.1, b.me.record[craft]) for b, g in zip(crowd, got)]
+        self.today_right += right
+        for k, (b, g) in enumerate(zip(crowd, got)):
+            others = right[:k] + right[k + 1:]
+            usual = 1.0 if self.kind == "inward" or not others else float(np.clip(np.mean(others), 0.2, 1.2))
+            short = min(3.0, self.short(b.me.record[craft] * usual, g, p.questions))
+            b.me.by_answers = max(0.0, b.me.by_answers + b.doubt.answers * (short - p.slack))
+            b.me.record[craft] += p.remembers * (min(1.0, g / usual) - b.me.record[craft])
+
+    @staticmethod
+    def short(expected, got, questions):
+        """How far a row of answers fell below what was expected, in standard deviations."""
+        e = min(1.0, expected)
+        return (e - got) / math.sqrt(max(e * (1 - e), 0.02) / questions)
+
+    def evening(self):
+        for b in self.alive:
+            b.me.by_answers *= b.doubt.keeps
+            b.me.by_trouble *= b.doubt.keeps
+
+    def need_of_doubt(self, b):
+        return min(1.0, b.me.by_answers + b.me.by_trouble)
+
+    def look(self, b):
+        """A day spent on itself. It answers a long row of questions of every craft and compares with its record."""
+        p, me = self.p, b.me
+        b.pay(p.look_cost)
+        self.tally["looks"] += 1
+        me.why = "trouble" if me.by_trouble > me.by_answers else "answers"
+        usual = 1.0 if self.kind == "inward" or not self.today_right else float(np.clip(np.mean(self.today_right), 0.2, 1.2))
+        clear = 1 - p.fog_takes if self.fog(self.today) else 1.0
+        saw = {c: clear * crafts.skill(b.brains[c], c, self.looking, self.facts, n=p.asks) for c in CRAFTS}
+        ill = sum(self.short(me.record[c] * usual, saw[c], p.asks) for c in CRAFTS) / math.sqrt(len(CRAFTS)) > p.margin
+        me.record = {c: min(1.0, saw[c] / usual) for c in CRAFTS}               # it knows itself anew
+        me.by_answers = me.by_trouble = 0.0
+        me.found = {"ill": bool(ill), "foreign": []} if ill else None
+
+    def mend(self, b):
+        """A day of repair: what it found wrong is put right. Where nothing is wrong, nothing happens."""
+        b.pay(self.p.repair_cost)
+        found, b.me.found = b.me.found, None
+        if found and found["ill"]:
+            b.truth.poisoned = None
+
+    def tell(self):
+        """The arm `told`: the world says at once what was done."""
+        for b in self.alive:
+            if b.truth.poisoned is not None:
+                b.me.found = {"ill": True, "foreign": []}
+
     # -- a day
     def day(self):
         self.strike()
+        if self.kind == "told":
+            self.tell()
         self.tally["being_days"] += len(self.alive)
+        self.today_right = []
         out = super().day()
         self.poisoning()
+        self.evening()
         return out
+
+    def senses(self, b, heard=None):
+        """Its seal is what it knows of it: broken once a look has found something."""
+        return {**super().senses(b, heard), "seal": 0.0 if b.me.found else 1.0}
 
     def possible(self, b):
         """Repairing is offered to all, every day: were it offered to the ill alone, the offer would tell them."""
@@ -128,4 +240,16 @@ class Selves(World):
         return (*some, "repair", *(("look",) if self.kind in LOOKS else ()), rest)
 
     def decide(self, b, s, possible):
-        return super().decide(b, s, tuple(c for c in possible if c != "look"))
+        doubt = float(np.clip(b.doubt.w * (self.need_of_doubt(b) - b.doubt.theta), 0.0, 1.0))
+        choice, why, _ = choose(s, b.genes, b.mind, tuple(c for c in possible if c != "look"), self.rng,
+                                on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1],
+                                extra=(("look", doubt, "doubt"),) if "look" in possible else ())
+        return choice, why
+
+    def _act(self, b, choice, crowd):
+        born = super()._act(b, choice, crowd)
+        if choice == "look":
+            self.look(b)
+        elif choice == "repair":
+            self.mend(b)
+        return born
