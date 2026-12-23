@@ -1,7 +1,8 @@
 # evolve-6: beings that choose
 
 Stage 1 of [the design](superpowers/specs/2026-12-23-tesseract-beings-design.md): a hive of small beings that choose
-each day what to do. This file tells the pilot. The study has no plan yet; it will be added below, before its runs.
+each day what to do. This file tells the pilot, and then the plan of the study. The plan was committed before the study's
+first run; its results stand below it.
 
 The programs: `crafts.py` (what a being can learn), `mind.py` (needs, drives, a mind that learns what helps, a choice and its
 reason), `beings.py` (the hive, its days and storms), `diary.py` (a run as one page to read, in Turkish and English),
@@ -11,7 +12,7 @@ reason), `beings.py` (the hive, its days and storms), `diary.py` (a run as one p
 
 Does this world reward a being that reads its own state? If a colony that does the same amounts of each work in a
 blind order lives as well, there is nothing in the world to choose about, and no study of choosing means anything. And,
-since round 3: is there anything in it to learn? It took four rounds; the last one stands, the others tell how it came.
+since round 3: is there anything in it to learn? It took five rounds; the last one stands, the others tell how it came.
 
 Four conditions, set before the first run, and a fifth, set before round 3:
 
@@ -50,7 +51,7 @@ Tried on seeds 1-26, which no later round and no study uses.
   with 0.8 (0.6), a guarded one with 0.1 (0.15), at a cost of 9 (5). A day on guard now saves more than it costs in a
   storm, and is still wasted in calm.
 - Food for fewer: 5 full meals of each food a day (was 10), upkeep 2.0 (1.6). Food, not the limit of 40, bounded the hive in
-  round 2; in round 4 the limit does again, see there.
+  round 2; in round 4 the limit did again, and in round 5 it is gone.
 - A full body takes no more food, tiredness costs up to 0.8 of a meal (0.5), and a being remembers what a meal brought
   it, its share included, so that a crowd spreads over the foods.
 - Need shows below 12 energy (8), and a gift is up to 6 (4).
@@ -243,27 +244,110 @@ what happens to a being, to what it believes, does, and tells the others, in a w
 about a world found. Instinct is wrong by definition where studying shelters, and right by definition where guarding
 does. The ancestors' genes were chosen among beings that cannot learn, which leans against *whole*.
 
-## For the study
+## Round 5 (seeds 501-540): no limit
 
-- By the 80 hives of the two samples (+325, standard deviation 1154), a test by ranks finds the difference over all hives
-  seven times in ten with 60 hives and nine times in ten with 100. Where studying shelters 30 hives are enough. The number
-  is 0 for a hive that dies out, so the test should go by ranks.
-- What kind a hive is can be read from its seed before any run (`beings.Ways.of`), so the study can take as many of each
-  kind as it wants without having seen a result.
-- Seeds already used: 1-58 for tuning, 101-106, 201-206, 301-312 and 401-440 for the pilot, 9000-9200 and 9300-9339 by the
-  two reviews, 10000-11115 and 20000-20011 for the ancestors. The study takes others.
+Told that the limit of 40 cut the best hives off, the owner chose to take it away. Changed for this round:
+- **No number bounds a hive** (`most` is 400, and no hive came near); food does. With the seasons as they were, hives then
+  grew to 90 or more in rich times and crashed in lean ones, so food now swings less, from 0.5 to 1.3 and not from 0.2 to 1.6.
+- **A being that nothing presses rests.** It used to act by lot. **Luck is never less than nothing:** when guarding failed, a
+  being used to put half of the blame on bad luck.
+- Ancestors and rule were made anew for this world. The rule still never stands guard.
 
-## To see it
+Studying shelters in 24 of these hives, guarding in 16. The main number has no upper end now.
+
+| arm | main number, mean (least to most) | where guarding shelters | where studying shelters | alive at the end | killed or starved |
+|---|---|---|---|---|---|
+| told | 11199 (8284-14077) | 10643 | 11570 | 40 of 40 | 14 % |
+| whole | 10037 (6954-14250) | 9660 | 10288 | 40 of 40 | 24 % |
+| fixed | 9541 (0-14492) | 8334 | 10346 | 37 of 40 | 44 % |
+| alone | 9016 (5135-13651) | 9267 | 8848 | 40 of 40 | 29 % |
+| deaf | 8753 (471-13801) | 8049 | 9223 | 39 of 40 | 30 % |
+| instinct | 8487 (4199-12172) | 8999 | 8145 | 40 of 40 | 30 % |
+| rota of fixed | 5643 (0-11944) | 3240 | 7245 | 31 of 40 | |
+| rota of whole | 5210 (0-10078) | 3853 | 6116 | 36 of 40 | |
+| lottery | 0 | 0 | 0 | 0 of 40 | |
+
+| | all 40 | where guarding shelters | where studying shelters |
+|---|---|---|---|
+| whole - instinct | +1550 (+1166 to +1917), better in 36 | +661 (+77 to +1238), better in 12 of 16 | +2143 (+1808 to +2464), better in 24 of 24 |
+| alone - instinct | +529 (+243 to +824), better in 28 | +268 (-146 to +718) | +703 (+320 to +1091) |
+| whole - alone | +1021 (+715 to +1331), better in 33 | +393 (-44 to +839) | +1440 (+1104 to +1778) |
+| whole - fixed | +495 (-24 to +1137), better in 24 | +1326 (+217 to +2699) | -58 (-416 to +303) |
+
+**Four of the five conditions hold, and one does not.** *fixed* beat its blind rota in 39 of 40 hives and lived to the last
+day in 37; a run took 124 seconds at most; *told* beat *fixed* in 23 of the 24 hives where guarding does not shelter. But
+*whole* fed on 60.1 % of its days, where the second condition allows 60 (it helped on 1.0 %). The plan gave the pilot five
+rounds, so this went to the owner, who took it as it is (2026-12-23): the condition was there to catch beings that do one
+thing for ever, and these do not; a hive that only food bounds has to eat more.
+
+Without the limit the differences stand out more, and learning is no longer seen to cost anything where instinct is right.
+
+# The study: its plan
+
+Written after round 5 and committed before the first run. World, ancestors, rule and programs are those of round 5 as
+committed; from here on no number is changed.
+
+**The hives.** A hundred fresh ones, fifty of each kind: the first fifty seeds from 1001 up in which guarding shelters and
+the first fifty in which studying does. What kind a hive is follows from its seed alone, before anything has run.
+
+Guarding shelters:
 
 ```
-python3 beings.py --seed 417 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-417
-python3 diary.py runs/whole-417
+1003 1004 1005 1006 1012 1015 1016 1019 1020 1024 1025 1026 1027 1028 1031 1034 1038 1039 1040 1042 1046 1051
+1052 1053 1055 1056 1058 1060 1061 1062 1063 1066 1071 1073 1074 1076 1077 1079 1080 1083 1084 1085 1086 1092
+1094 1099 1100 1103 1104 1105
 ```
 
-A hive of *whole* where studying shelters, the middle one of nineteen by its main number (7016); with `--arm instinct` the
-same hive never learns (5385). On one kind of machine a command gives the same bytes every time. On another the last
-digits of the arithmetic differ, a choice may turn on them, and the hive then takes another course from the same start;
-all runs told here were made on one machine (Apple M4, NumPy 2.5). `data/evolve6/pilot/` holds what was measured in every run of the four rounds.
-`data/evolve6/ancestors.json` are the ancestors of round 4. The earlier rounds need the programs and the ancestors of
-their time. Their files name each program by its hash (round 2 was run just before its code was committed); the
-ancestors of round 1 were not kept, and it cannot be made again to the byte.
+Studying shelters:
+
+```
+1001 1002 1007 1008 1009 1010 1011 1013 1014 1017 1018 1021 1022 1023 1029 1030 1032 1033 1035 1036 1037 1041
+1043 1044 1045 1047 1048 1049 1050 1054 1057 1059 1064 1065 1067 1068 1069 1070 1072 1075 1078 1081 1082 1087
+1088 1089 1090 1091 1093 1095
+```
+
+**The arms.** Eleven: *whole*, *alone*, *instinct*, *fixed*, *told*, *deaf*, *lottery*, the rotas of *whole* and of *fixed*, and
+two that a second reader proposed, neither of which ever learns: *knowing*, instinct born knowing what shelters in its hive,
+and *careless*, instinct that answers danger with nothing.
+
+**The main number.** The days lived by all beings of a hive together, from day 201 to day 400. A hive that died out counts
+with what it lived in those days, mostly nothing, and stays in. No run is left out for any reason.
+
+**Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the two; a
+difference counts as found below 0.05.
+1. *whole* against *instinct* where studying shelters: does learning pay where instinct is wrong?
+2. *whole* against *instinct* where guarding shelters: does learning pay or cost where instinct is right?
+
+**Second tests.** The same test, with Holm's correction over all seven.
+3. *whole* against *alone*, all hives: what is learning from each other worth?
+4. *whole* against *deaf*, all hives: what is it worth to hear one's own day and not another's?
+5. *knowing* against *instinct*, where studying shelters: what is there to know?
+6. *whole* against *knowing*, where studying shelters: how much of it do beings learn?
+7. *careless* against *instinct*, where studying shelters: is it only that useless guarding stops?
+8. *whole* against *fixed*, all hives: the beings beside the rule written by hand.
+9. *told* against *fixed*, all hives: what does knowing give a rule?
+
+**Told without a test:** *whole* less *instinct* over all hives (a mixture of the two kinds); how the beings of each arm died;
+attacks that got through; how many choices judgement moved; how often the unhurt are sheltered early and late in a run and in
+a life; the pilot's conditions. Anything looked at beyond this list will be called exploratory.
+
+**What we expect.** By round 5, +2100 days in test 1, which these hives can hardly miss, and +660 in test 2, which they find
+nine times in ten if it is as large as that. The pilot's seeds, and 1-58, 9000-9200 and 9300-9339 (tuning and reviews), are not used again.
+
+`docs/run_evolve6.py` runs it and `docs/make_evolve6.py` makes the tests, tables and figures; both were committed with this plan.
+
+# To see a hive
+
+```
+python3 beings.py --seed 1001 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-1001
+python3 diary.py runs/whole-1001
+```
+
+With `--arm instinct` the same hive never learns. On one kind of machine a command gives the same bytes every time. On
+another the last digits of the arithmetic differ, a choice may turn on them, and the hive then takes another course from
+the same start; all runs told here were made on one machine (Apple M4, NumPy 2.5).
+
+`data/evolve6/pilot/` holds what was measured in every run of the five rounds, `data/evolve6/ancestors.json` the ancestors
+of round 5 and of the study. The earlier rounds need the programs and the ancestors of their time. Their files name each
+program by its hash (round 2 was run just before its code was committed); the ancestors of round 1 were not kept, and it
+cannot be made again to the byte.

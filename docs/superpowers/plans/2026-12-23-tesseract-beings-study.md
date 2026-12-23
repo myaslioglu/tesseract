@@ -2,6 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Changed on the way.** The owner approved this plan and asked that the limit of 40 beings go (2026-12-23). So a fifth round
+> of the pilot came first, with Task 1 in it, and the study runs in the world of round 5, not of round 4. The text that binds
+> the analysis stands in docs/EVOLVE6.md; where the two differ, that one holds.
+
 **Goal:** answer, on 100 fresh hives, whether beings that learn what helps in their hive keep it more alive than the same beings by instinct alone, and why.
 
 **Architecture:** two arms more in `beings.py`; `docs/run_evolve6.py` runs every arm on the study's hives with the pilot's own `measure`; `docs/make_evolve6.py` makes the tests, tables and figures. The plan of the analysis stands in `docs/EVOLVE6.md`, committed with both scripts before the first run.
