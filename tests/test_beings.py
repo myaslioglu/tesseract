@@ -562,7 +562,7 @@ class Arms(unittest.TestCase):
 
 class Records(unittest.TestCase):
     def test_no_number_bounds_a_hive(self):
-        self.assertGreater(Params().most, 300)                                               # food does; round 5 saw 150 at most
+        self.assertGreater(Params().most, 300)                                               # food does; 109 lived at once at most, in the study
 
     def test_a_run_writes_the_same_bytes_twice(self):
         with tempfile.TemporaryDirectory() as tmp:

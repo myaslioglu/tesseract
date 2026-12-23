@@ -89,26 +89,28 @@ def tables(rows):
     def mean(some, get):
         got = [v for v in map(get, some) if v is not None]
         return float(np.mean(got)) if got else float("nan")
+    called = {"rota": "rota of whole"}
     out = ["| arm | main number, mean (least to most) | %s | %s | alive at the end |" % tuple(KINDS.values()), "|---|---|---|---|---|"]
     order = sorted(arms, key=lambda a: -mean(of[a, "guard"] + of[a, "study"], lambda r: r["main"]))
     for a in order:
         some = of[a, "guard"] + of[a, "study"]
         out.append("| %s | %.0f (%d-%d) | %.0f | %.0f | %d of %d |" % (
-            a, mean(some, lambda r: r["main"]), min(r["main"] for r in some), max(r["main"] for r in some),
+            called.get(a, a), mean(some, lambda r: r["main"]), min(r["main"] for r in some), max(r["main"] for r in some),
             *(mean(of[a, k], lambda r: r["main"]) for k in KINDS), sum(r["alive"] > 0 for r in some), len(some)))
     out += ["", "| arm | died of old age | killed by storms | starved | attacks that got through | choices by judgement |", "|---|---|---|---|---|---|"]
     for a in order:
         some = of[a, "guard"] + of[a, "study"]
         died = {c: sum(r["deaths"].get(c, 0) for r in some) for c in ("old age", "killed", "starved")}
         out.append("| %s | %s | %.0f %% | %.0f %% |" % (
-            a, " | ".join("%.0f %%" % (100 * n / max(1, sum(died.values()))) for n in died.values()),
+            called.get(a, a), " | ".join("%.0f %%" % (100 * n / max(1, sum(died.values()))) for n in died.values()),
             100 * sum(r["breaches"] for r in some) / max(1, sum(r["attacks"] for r in some)),
             100 * mean(some, lambda r: r["by"].get("judgement", 0.0))))
     out += ["", "| sheltered while an alarm stands | " + " | ".join("%s: first third, last third; young, older" % v for v in KINDS.values()) + " |",
             "|---|---|---|"]
     for a in order:
-        out.append("| %s | " % a + " | ".join("%.2f, %.2f; %.2f, %.2f" % tuple(
-            mean(of[a, k], lambda r, key=key, i=i: r[key][i]) for key in ("sheltered", "early_and_late") for i in (0, 1)) for k in KINDS) + " |")
+        out.append("| %s | " % called.get(a, a) + " | ".join("%s, %s; %s, %s" % tuple(
+            ("%.2f" % v) if v == v else "-" for v in (mean(of[a, k], lambda r, key=key, i=i: r[key][i])
+                                                       for key in ("sheltered", "early_and_late") for i in (0, 1))) for k in KINDS) + " |")
     return "\n".join(out)
 
 
@@ -156,10 +158,10 @@ def figures(rows, folder):
             drawn[same] = ends[-1]
         ends.sort()
         for i in range(1, len(ends)):                                       # names beside the lines, never on each other
-            ends[i][0] = max(ends[i][0], ends[i - 1][0] + (0.11 if "," in ends[i][1] + ends[i - 1][1] else 0.07))
+            ends[i][0] = max(ends[i][0], ends[i - 1][0] + 0.07)
         for y, arm in ends:
-            ax.annotate(arm.replace(", ", ",\n"), (380, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=ink)
-        ax.set(title=KINDS[kind], xlabel="day", xlim=(0, 460), ylim=(0, 1), xticks=(0, 100, 200, 300, 400))
+            ax.annotate(arm, (380, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=ink)
+        ax.set(title=KINDS[kind], xlabel="day", xlim=(0, 535), ylim=(0, 1), xticks=(0, 100, 200, 300, 400))
         ax.title.set_fontsize(9)
     axes[0].set_ylabel("sheltered while an alarm stands")
     fig.savefig(folder / "evolve6_shelter.png", dpi=220, bbox_inches="tight", pad_inches=0.04)

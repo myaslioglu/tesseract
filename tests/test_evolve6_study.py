@@ -116,5 +116,33 @@ class Runs(unittest.TestCase):
             self.assertEqual(out.read_text(encoding="utf-8"), whole)
 
 
+class Extra(unittest.TestCase):
+    """docs/extra_evolve6.py: each arm lacks, or has, the one thing it says."""
+
+    def test_each_arm_is_what_it_says(self):
+        extra, danger = script("extra_evolve6"), 2
+        seed = next(s for s in range(100) if beings.Ways.of(beings.Params(), s).shelter == "study")
+        said = {}
+        for name in extra.BASE:
+            w = extra.Extra(beings.Params(founder_blocks=1, storm_start=0.5, breach_cost=1.0, founder_energy=39.0), seed, name).run(15)
+            b = w.alive[0]
+            child = w._child(b)
+            moved = [np.abs(b.mind.beliefs - b.mind.born_with) > 1e-9 for b in w.alive + w.dead]
+            said[name] = {"danger": any(m[:, danger].any() for m in moved), "rest": any(np.delete(m, danger, 1).any() for m in moved),
+                          "born": {b.mind.born_with[1, danger] for b in w.alive + w.dead if not b.parent},
+                          "inherits": np.array_equal(child.mind.born_with, b.mind.beliefs)}
+        self.assertEqual({n: (v["danger"], v["rest"]) for n, v in said.items()}, {
+            "only_danger": (True, False), "not_danger": (False, True), "only_hunger": (False, True), "knowing_plus": (False, True),
+            "born_and_learns": (True, True), "no_inheritance": (True, True), "old_tales": (True, True)})
+        self.assertEqual({n for n, v in said.items() if v["born"] == {1.0}}, {"knowing_plus", "born_and_learns"})
+        self.assertEqual({n for n, v in said.items() if not v["inherits"]}, {"no_inheritance"})
+
+    def test_the_rows_kept_are_those_the_script_makes(self):
+        extra = script("extra_evolve6")
+        path = Path(__file__).resolve().parent.parent / "data" / "evolve6" / "study" / "extra.jsonl"
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({(r["arm"], r["seed"]) for r in rows}, {(a, s) for k, seeds in extra.hives().items() for s in seeds for a in extra.ARMS[k]})
+
+
 if __name__ == "__main__":
     unittest.main()

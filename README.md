@@ -629,13 +629,24 @@ its plan committed first ran eleven arms in a hundred fresh hives, fifty of each
 
 ![How often the unhurt are sheltered while an alarm stands](docs/img/evolve6_shelter.png)
 
+*How often a being that is not hurt is sheltered while an alarm stands.* whole *learns from its days and from what the attacked
+tell,* alone *only from its own days,* instinct *never learns,* knowing *is instinct born knowing what shelters.*
+
+The two main tests, on the days all beings of a hive lived in the second half of a run (Wilcoxon's signed-rank test, corrected
+by Holm's method):
+
 - Where instinct is wrong about the shelter, hives that learn have 29 % more days of life than the same beings by instinct
-  alone, in 49 of 50 hives. Where it is right they have 5 % more, in 38 of 50.
-- They learn it from each other: an alarm says what its author had done and whether it helped. Beings that learn only from
-  their own days hardly find out.
-- A hive that learns lives as well as one born knowing.
-- A good rule written by hand has as many beings alive as the hive that learns, and loses nearly half of them to storms and
-  hunger, against a quarter.
+  alone: 2471 days (2120 to 2834), in 49 of 50 hives, p = 1e-14.
+- Where instinct is right they have 5 % more: 440 days (266 to 615), in 38 of 50, p = 2e-5.
+
+And beside them:
+
+- What shelters they learn mostly from each other: an alarm says what its author had done and whether it helped. Beings that
+  learn only from their own days hardly find out. Children are born with their parent's beliefs, so later generations begin
+  knowing.
+- A hive that learns ends close to one born knowing.
+- It is not told apart, by this number, from a good rule written by hand. The rule loses nearly half of its beings to storms and
+  hunger, the hive that learns a quarter.
 
 The world was built so that there is something to learn, and what is learned is a small table of beliefs; the report says what
 that does and does not show. Everything is in [docs/EVOLVE6.md](docs/EVOLVE6.md). This is the first of four steps toward
