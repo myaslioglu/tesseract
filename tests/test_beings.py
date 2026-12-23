@@ -359,7 +359,7 @@ class Ways(unittest.TestCase):
         self.assertEqual(born.alive[0].mind.believes("guard", "danger"), 1.0)
 
     def test_a_shelter_that_holds_is_worth_what_instinct_promises(self):
-        w = World(Params(ways=0, storm_start=1.0, storm_end=0.0, attack=0.999, founder_energy=39.0), 7, "alone")
+        w = World(Params(ways=0, storm_start=1.0, storm_end=0.0, attack=0.999, founder_energy=39.0, income=40.0, supply=60.0), 7, "alone")
         with scripted(w, lambda being, possible: "guard" if w.today % 3 == 1 else "feed" if w.today % 3 else "rest"):
             for _ in range(30):
                 w.day()
@@ -503,6 +503,34 @@ class Arms(unittest.TestCase):
             self.assertEqual(w.fixed_rule(b, s, w.possible(b)), want)
             b.hurt_since, b.tired, b.energy = None, 0.0, 39.0
 
+    def test_two_arms_never_learn_and_differ_in_what_they_are_born_believing(self):
+        danger = DRIVES.index("danger")
+        for shelter in beings.SHELTERS:
+            seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == shelter)
+            for arm, born in (("knowing", {shelter: 1.0}), ("careless", {})):
+                w = World(Params(storm_start=0.5), seed, arm)
+                want = np.eye(7)
+                want[:, danger] = [born.get(c, 0.0) for c in CHOICES]
+                for _ in range(30):
+                    w.day()
+                self.assertGreater(sum(r["attacks"] for r in w.records), 0)
+                for b in w.alive + w.dead:
+                    self.assertTrue(np.array_equal(b.mind.beliefs, want), (arm, shelter))
+
+    def test_who_knows_what_instinct_says_lives_as_instinct_does(self):
+        seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == "guard")
+        knowing, instinct = (World(Params(), seed, arm).run(60).records for arm in ("knowing", "instinct"))
+        self.assertEqual(knowing, instinct)
+
+    def test_the_careless_guard_only_by_a_whim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(storm_start=0.5), 7, "careless").run(40, Path(tmp), choices=True)
+            with gzip.open(Path(tmp) / "choices.jsonl.gz", "rt", encoding="utf-8") as fh:
+                rows = [json.loads(line) for line in fh]
+        self.assertGreater(sum(r["senses"]["alarm"] > 0.3 for r in rows), 20)
+        self.assertLessEqual({r["by"] for r in rows if r["choice"] == "guard"}, {"whim"})
+        self.assertFalse([r for r in rows if r["lesson"] and not r["lesson"][3]])            # nothing it tells was learned
+
     def test_the_told_rule_shelters(self):
         for shelter in beings.SHELTERS:
             seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == shelter)
@@ -533,6 +561,9 @@ class Arms(unittest.TestCase):
 
 
 class Records(unittest.TestCase):
+    def test_no_number_bounds_a_hive(self):
+        self.assertGreater(Params().most, 300)                                               # food does; round 5 saw 150 at most
+
     def test_a_run_writes_the_same_bytes_twice(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name in ("a", "b"):

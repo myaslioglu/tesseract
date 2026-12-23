@@ -87,6 +87,13 @@ class Experience(unittest.TestCase):
         for idle in ("feed", "rest", "study"):
             self.assertLess(m.believes(idle, "danger"), 0.1, idle)
 
+    def test_luck_is_never_less_than_nothing(self):
+        """Guarding failed twenty times: that is guarding's fault, and not bad luck."""
+        m = Mind.born(plain_genes(trust=0.1), luck=0.3)
+        for _ in range(20):
+            m.notice(("guard",), "danger", 0.0, chance=True)
+        self.assertLess(m.believes("guard", "danger"), 0.15)
+
     def test_old_experience_fades(self):
         m = Mind.born(plain_genes(trust=0.2))
         m.notice(("rest",), "danger", 1.0)
@@ -214,9 +221,7 @@ class Choosing(unittest.TestCase):
 
     def test_a_being_that_nothing_presses_says_so(self):
         got = self.draws(senses(), Mind.born(), 200, ("feed", "study", "guard", "rest"))      # it feels no need at all
-        self.assertEqual({why.by for _, why, _ in got}, {"idle"})
-        self.assertEqual({why.drive for _, why, _ in got}, {""})
-        self.assertEqual(len({c for c, _, _ in got}), 4)
+        self.assertEqual({(c, why.by, why.drive) for c, why, _ in got}, {("rest", "idle", "")})      # and rests
 
     def test_a_broken_gene_or_belief_stops_nothing(self):
         broken = plain_genes(w=np.array([np.nan, 1, 1, 1, 1, 1, 1.0]))
