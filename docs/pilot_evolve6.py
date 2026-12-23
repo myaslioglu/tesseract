@@ -37,6 +37,7 @@ from world_net import code_version                        # noqa: E402
 FIRST = ("whole", "alone", "instinct", "fixed", "told", "lottery", "deaf")
 ROTAS = (("rota", "whole"), ("rota of fixed", "fixed"))   # a rota, and whose amounts of work it does
 YOUNG, OLD = 15, 30                                        # up to this day of its life, and from the day after this one
+PARTS = 8                                                  # parts of a run in which sheltering is counted apart
 ALARMED = 0.3                                              # an alarm this strong counts as one
 
 
@@ -174,6 +175,7 @@ def measure(folder, first):
         "information": information([(strongest(r), r["choice"]) for r in rows]),
         "turn": turn(days, rows), "early_and_late": early_and_late(rows),
         "sheltered": [sheltered(rows, 1, third), sheltered(rows, config["days"] - third + 1, config["days"])],
+        "sheltered_by_part": [sheltered(rows, k * config["days"] // PARTS + 1, (k + 1) * config["days"] // PARTS) for k in range(PARTS)],
         "guarding": [share(r["choice"] == "guard" for r in alarmed(rows, a, b))
                      for a, b in ((1, third), (config["days"] - third + 1, config["days"]))],
         "by": {k: n / len(rows) for k, n in sorted(Counter(r["by"] for r in rows).items())}}
