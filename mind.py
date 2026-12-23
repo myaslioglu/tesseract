@@ -96,9 +96,12 @@ class Mind:
         self.met = np.zeros((wants, works + 1))                      # and how well it was met then; the last is luck
 
     @staticmethod
-    def born(genes=None, luck=0.0):
-        """A mind that believes its instincts."""
-        return Mind(INSTINCT.copy(), 0.2 / (genes.trust if genes else 0.1), luck)
+    def born(genes=None, luck=0.0, shelters=None):
+        """A mind that believes its instincts; with `shelters`, that these works and no others keep it safe."""
+        beliefs = INSTINCT.copy()
+        if shelters is not None:
+            beliefs[:, DRIVES.index("danger")] = [float(c in shelters) for c in CHOICES]
+        return Mind(beliefs, 0.2 / (genes.trust if genes else 0.1), luck)
 
     def child(self, genes):
         """A child's mind: what its parent believes now, no more and no less. How firmly it holds to it is its own."""
@@ -109,8 +112,11 @@ class Mind:
         """How well each work (a row) meets each need, as it believes now: found anew when there is news."""
         for n in self._news:
             held = np.append(self.born_with[:, n], self.luck)
-            found = np.linalg.solve(self.together[n] + self.firm * np.eye(len(held)), self.met[n] + self.firm * held)
-            self._beliefs[:, n] = np.clip(found[:-1], 0.0, 2.0)
+            known, seen = self.together[n] + self.firm * np.eye(len(held)), self.met[n] + self.firm * held
+            found = np.linalg.solve(known, seen)
+            if found[-1] < 0:                                                # luck is never less than nothing
+                found = np.linalg.solve(known[:-1, :-1], seen[:-1])
+            self._beliefs[:, n] = np.clip(found[:len(CHOICES)], 0.0, 2.0)
         self._news.clear()
         return self._beliefs
 
@@ -146,7 +152,7 @@ class Reason:
     """What moved a choice.
 
     by      instinct: experience changed nothing; judgement: instinct alone would have chosen otherwise; a whim; or
-            idle: it felt nothing that any work it could do would meet
+            idle: it felt nothing that any work it could do would meet, and so it rested
     drive   the need that spoke most for the choice, none when idle
     lesson  for judgement, the belief that changed it: (work, need, whether it helps more than instinct holds, whether
             it was born knowing, how well the work meets the need as it believes: 1 is what instinct promises of its own)
@@ -198,7 +204,7 @@ def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT, on_guard=None
     by_instinct = index[int(np.argmax(plain[index]))]
     lesson = None
     if worth.max() <= 0:
-        return possible[got], Reason("idle", "", None, 0.0), felt
+        return "rest" if "rest" in possible else possible[got], Reason("idle", "", None, 0.0), felt
     if got != best:
         by = "whim"
     elif not learned or index[best] == by_instinct:

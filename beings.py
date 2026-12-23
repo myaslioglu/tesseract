@@ -11,10 +11,12 @@ them together, and nobody gives orders.
 Every hive has ways of its own: which work shelters from a storm, how rest mends, how study pays. No being is told.
 
 How a being chooses is mind.py's: its drives say what matters, and it believes its instincts about what helps until
-its own days teach it better. Eight arms, the same weather and the same ways for the same seed:
+its own days teach it better. Ten arms, the same weather and the same ways for the same seed:
   whole     drives, and a mind that learns from its own days and from what the attacked tell
   alone     the same, but it learns from its own days only
   instinct  the same being, which never learns
+  knowing   instinct, born knowing what shelters in its hive
+  careless  instinct that answers danger with nothing
   fixed     one good rule written by hand, which reads the being's state
   told      the fixed rule, told what shelters in its hive
   rota      the amounts of each work of another run (--shares), as near as can be, whatever the being's state
@@ -43,8 +45,9 @@ from crafts import CRAFTS
 from mind import CHOICES, DRIVES, Genes, Mind, Reason, choose, drives, wellbeing
 from world_net import code_version, fertility
 
-ARMS = ("whole", "alone", "instinct", "fixed", "told", "rota", "lottery", "deaf")
+ARMS = ("whole", "alone", "instinct", "knowing", "careless", "fixed", "told", "rota", "lottery", "deaf")
 LEARNS = ("whole", "alone", "deaf")
+BELIEVES = LEARNS + ("knowing", "careless")      # who goes by its beliefs; the last two never learn
 HEARS = ("whole", "deaf")              # who hears what the attacked tell
 SHELTERS = ("guard", "study")
 NAMES = ("Ada Asya Aras Bora Beren Cem Ceren Deniz Defne Duru Ege Ece Elif Emir Eser Filiz Gece Gonca Güneş Hazal "
@@ -57,7 +60,7 @@ class Params:
     """Every number of the world. The pilot tunes these, never the rules of an arm."""
     # the colony
     founders: int = 12
-    most: int = 40
+    most: int = 400                 # no hive comes near: food is what bounds it
     founder_blocks: int = 12        # study days of each craft behind the founders' brains: with 6, hives starved unbegun
     founder_energy: float = 20.0
     full: float = 40.0              # energy at which a body is full: it holds no more
@@ -85,8 +88,8 @@ class Params:
     hungry: float = 12.0            # below this a being shows its need
     # the world outside
     drift: float = 0.002            # radians a day along the Mandelbrot set's main cardioid
-    lean: float = 0.2
-    rich: float = 1.6
+    lean: float = 0.5
+    rich: float = 1.3
     facts_drift: float = 0.03       # share of the lore drawn anew every thirtieth day
     storm_start: float = 1 / 25     # chance a day that a storm begins, and that one ends
     storm_end: float = 1 / 8
@@ -105,10 +108,10 @@ class Params:
     rule_alarm: float = 2.0          # above 1: it never stands guard, for in half of the hives that does not help
     told_alarm: float = 0.3          # the same for the rule that is told what shelters
     rule_starving: float = 4.0       # below this it feeds, however tired
-    rule_weary: float = 0.3
-    rule_learned: float = 0.7        # below this (the mean of its two best crafts) it studies before it feeds
-    rule_studies: float = 16.0       # with at least this much energy
-    rule_hungry: float = 27.0        # above breed_from: a rule that fed only when starving never bred, and died out
+    rule_weary: float = 0.15
+    rule_learned: float = 0.8        # below this (the mean of its two best crafts) it studies before it feeds
+    rule_studies: float = 12.0       # with at least this much energy
+    rule_hungry: float = 24.0        # below this it feeds, else it studies
     rule_gives: float = 38.0
 
 
@@ -258,7 +261,7 @@ class World:
     # -- births
     def _found(self, ancestors):
         rng = np.random.default_rng([self.seed, 4])
-        teacher = {}
+        teacher, born = {}, {"knowing": (self.ways.shelter,), "careless": ()}.get(self.arm)
         for craft in CRAFTS:                                 # one teacher's brains, a little different in each founder
             brain = crafts.new_brain(craft, rng)
             for _ in range(self.p.founder_blocks):
@@ -267,7 +270,7 @@ class World:
         for i in range(self.p.founders):
             genes = Genes.read(ancestors[i % len(ancestors)]) if ancestors else Genes.random(self.rng)
             brains = {c: crafts.mutate_brain(teacher[c], self.rng) for c in CRAFTS}
-            self.alive.append(self._bear(None, genes, Mind.born(genes, self.luck()), brains, self.p.founder_energy, born=0))
+            self.alive.append(self._bear(None, genes, Mind.born(genes, self.luck(), born), brains, self.p.founder_energy, born=0))
 
     def _bear(self, parent, genes, mind, brains, energy, born):
         self.born_count += 1
@@ -320,7 +323,7 @@ class World:
 
     def feels_safe(self, b, by_instinct=False):
         """How safe a being feels, 0 to 1, and by which work: as it believes, or by instinct only while it is on guard."""
-        believes = self.arm in LEARNS and not by_instinct
+        believes = self.arm in BELIEVES and not by_instinct
         safe = [(min(1.0, left * (b.mind.believes(w, "danger") if believes else float(w == "guard"))), w)
                 for w, left in self.recent(b).items()]
         return max(safe, default=(0.0, None))
@@ -339,8 +342,8 @@ class World:
 
     # -- the arms
     def decide(self, b, s, possible):
-        if self.arm == "instinct" or self.arm in LEARNS:
-            choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, learned=self.arm in LEARNS,
+        if self.arm == "instinct" or self.arm in BELIEVES:
+            choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, learned=self.arm in BELIEVES,
                                     on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1])
             return choice, why
         if self.arm in ("fixed", "told"):
