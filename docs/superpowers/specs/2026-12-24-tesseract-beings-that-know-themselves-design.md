@@ -1,6 +1,6 @@
 # Tesseract beings, stage 2: beings that know themselves (evolve-7)
 
-Date: 2026-12-24. Status: draft, for the owner's approval. Rewritten once, after
+Date: 2026-12-24. Status: approved by the owner the same day. Rewritten once before that, after
 a first reader found that the first draft could not work and a prototype was run
 (see the last section).
 Stage 1 is [beings that choose](2026-12-23-tesseract-beings-design.md) (evolve-6, version 2.2.0).
