@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""diary.py — the life of a colony of evolve-6 as one page: what each being did, day by day, and why.
+"""diary.py — the life of a colony of evolve-6 or evolve-7 as one page: what each being did, day by day, and why.
 
 Usage: python3 beings.py --seed 7 --ancestors data/evolve6/ancestors.json --out runs/s7 --choices
        python3 diary.py runs/s7              # writes runs/s7/diary.html
        python3 diary.py runs/s7 --lang tr    # opens in Turkish whatever the reader's browser speaks
 
 The page is one file, in Turkish and in English, that needs nothing from anywhere else. Every reason in it is the
-one the being recorded when it chose (mind.Reason); nothing is worked out afterwards.
+one the being recorded when it chose (mind.Reason); nothing is worked out afterwards. In a run of evolve-7 (selves.py) it
+also tells what the world did to a being and hid from it; those lines stand in brackets, for the reader alone.
 """
 import argparse
 import gzip
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from beings import LEARNS
 from mind import CHOICES, DRIVES
+from selves import FALSELY, WORKS
 
 GROUPS = {"feed": "food", "guard": "watch", "repair": "watch", "study": "growth", "breed": "growth", "help": "growth", "rest": "rest"}
 
@@ -130,6 +132,67 @@ WORDS = {
 }
 
 
+# what a run of evolve-7 has to say besides; a word that stands above too is said in this way there
+SELVES = {
+    "en": {
+        "choice": {"look": "I look at myself"}, "doing": {"look": "looking at themselves"},
+        "drive": {"hurt": "I have found what is wrong with me", "doubt": "I doubt myself"},
+        "groups": {"watch": "guard, repair, look at themselves"},
+        "arm": {"whole": "they doubt themselves, and can begin again", "routine": "they look at themselves by lot",
+                "clinging": "they doubt themselves, and never begin again", "sourceless": "they do not know where their beliefs come from",
+                "inward": "they do not see how the others do", "rule": "they look at themselves by a rule",
+                "told": "the world tells them what was done to them", "blind": "they never look at themselves"},
+        "why": {"answers": "the world has not changed, something is wrong with me", "inward": "my answers have fallen",
+                "trouble": "my tiredness does not pass, something is wrong with me"},
+        "ill": "I looked at myself: what I know is fading", "foreign": "I looked at myself: something I believe is not mine",
+        "both": "I looked at myself: what I know is fading, and something I believe is not mine",
+        "empty": "I looked at myself and found nothing",
+        "begun": "I cannot trust what I believe. But it is I who doubt. I begin again",
+        "thrown": "this is not mine; I threw it away", "held": "I believe that here %s %s",
+        "poison": "(quietly poisoned today; it does not know)",
+        "lie": "(quietly made to believe that %s takes its tiredness away; it does not know)",
+        "by_birth": "(born with a lie: its parent was deceived)", "was_right": "(it was right: something had been done to it)",
+        "was_well": "(nothing had been done to it)",
+        "quiet": "Harm comes quietly here, and nobody tells them of it.", "loud": "Harm comes quietly here, but the world tells them at once.",
+        "selves": "What nobody tells them", "with_lie": "beings with a lie about themselves", "with_poison": "poisoned beings",
+        "looks": "looks at oneself", "fog": "fog: everybody answers badly",
+        "claim": "These sentences say which part of the program took the next step; they claim no consciousness.",
+    },
+    "tr": {
+        "choice": {"look": "kendime bakıyorum"}, "doing": {"look": "kendine bakıyor"},
+        "drive": {"hurt": "neyim olduğunu buldum", "doubt": "kendimden kuşkulanıyorum"},
+        "groups": {"watch": "nöbet, onarım, kendine bakma"},
+        "arm": {"whole": "kendilerinden kuşkulanır, baştan başlayabilirler", "routine": "kendilerine kurayla bakarlar",
+                "clinging": "kendilerinden kuşkulanır, hiç baştan başlamazlar", "sourceless": "bildiklerinin nereden geldiğini bilmezler",
+                "inward": "ötekilerin nasıl olduğunu görmezler", "rule": "kendilerine bir kuralla bakarlar",
+                "told": "başlarına geleni dünya söyler", "blind": "kendilerine hiç bakmazlar"},
+        "why": {"answers": "dünya değişmedi, bana bir şey olmuş", "inward": "yanıtlarım düştü",
+                "trouble": "yorgunluğum geçmiyor, bana bir şey olmuş"},
+        "ill": "kendime baktım: bildiklerim soluyor", "foreign": "kendime baktım: inandığım bir şey benim değil",
+        "both": "kendime baktım: bildiklerim soluyor, inandığım bir şey de benim değil",
+        "empty": "kendime baktım, bir şey bulamadım",
+        "begun": "bildiklerime güvenemem. Ama kuşkulanan benim. Baştan başlıyorum",
+        "thrown": "bu bilgi benim değil, onu attım", "held": "inanıyorum ki burada %s %s",
+        "poison": "(bugün gizlice zehirlendi, haberi yok)",
+        "lie": "(bugün gizlice kandırıldı, haberi yok: yorgunluğunu %s alır sanıyor)",
+        "by_birth": "(yanlış bir bilgiyle doğdu: ebeveyni kandırılmıştı)", "was_right": "(haklıydı: ona gerçekten bir şey yapılmıştı)",
+        "was_well": "(aslında ona bir şey yapılmamıştı)",
+        "quiet": "Burada zarar sessizce gelir, kimse onlara söylemez.", "loud": "Burada zarar sessizce gelir, ama dünya onlara hemen söyler.",
+        "selves": "Onlara kimsenin söylemediği", "with_lie": "kendisi hakkında yalan taşıyan bireyler", "with_poison": "zehirli bireyler",
+        "looks": "kendine bakışlar", "fog": "sis: herkes yanılır",
+        "claim": "Bu cümleler programın hangi parçasının sonraki adımı attığını söyler; bilinç iddiası değildir.",
+    },
+}
+
+
+def words_of(lang, selves=False):
+    """The words of a language; for a run of evolve-7 with what it has to say besides."""
+    words = WORDS[lang]
+    if not selves:
+        return words
+    return {**words, **{k: {**words.get(k, {}), **v} if isinstance(v, dict) else v for k, v in SELVES[lang].items()}}
+
+
 def reason(day, words):
     """What moved a choice, in words: only what the being recorded."""
     by = day["by"]
@@ -137,6 +200,8 @@ def reason(day, words):
         return words["by"][by]
     if by in ("whim", "idle"):
         return words[by]
+    if day["choice"] == "look":
+        return words["why"][day["me"]["look"]["why"]]
     said = words["drive"][day["drive"]]
     if by == "instinct":
         return said
@@ -146,7 +211,8 @@ def reason(day, words):
         how = "better" if own else "meets" if belief >= 0.5 else "a_little"
     else:
         how = "less" if belief >= 1 / 3 else "fails"
-    return "%s; %s" % (said, words["known" if known else "learned"] % (words["noun"][work], words[how][need]))
+    held = "me" in day and need == "weary" and belief == (0.0 if own else FALSELY)          # nobody learned it: it was put there
+    return "%s; %s" % (said, words["known" if known else "held" if held else "learned"] % (words["noun"][work], words[how][need]))
 
 
 def deed(day, words):
@@ -158,10 +224,39 @@ def deed(day, words):
     return "%s: %s" % (words["choice"][choice], why)
 
 
-def tell(life, days, names, lang):
-    """A being's life as lines: (which days, what). Days alike in what and why are told once."""
-    words, lines = WORDS[lang], []
-    births = life.get("births") or {}
+def of_itself(day, words):
+    """evolve-7: what a being found when it looked at itself, and what it threw out."""
+    look, mended = day["me"].get("look"), day["me"].get("mended")
+    if look:
+        yield words["begun" if look["begun"] else "both" if look["ill"] and look["foreign"] else "ill" if look["ill"]
+                    else "foreign" if look["foreign"] else "empty"]
+    if mended and mended["foreign"]:
+        yield words["thrown"]
+
+
+def hidden(life, days, words):
+    """evolve-7: what was done to a being and nobody told it, by day; for the reader."""
+    found = {}
+    if days and days[0]["truth"]["depth"] > 1:
+        found.setdefault(life["born"], []).append(words["by_birth"])
+    for h in life["harmed"]:
+        found.setdefault(h["day"], []).append(words["poison"] if h["kind"] == "poison" else words["lie"] % words["noun"][h["work"]])
+    for d in days:
+        if d["me"].get("look"):
+            found.setdefault(d["day"], []).append(words["was_right" if d["me"]["look"]["harmed"] else "was_well"])
+    return found
+
+
+def tell(life, days, names, lang, arm=None):
+    """A being's life as lines: (which days, what). Days alike in what and why are told once.
+
+    In a life of evolve-7 a line of three is the world's, not the being's: what it was not told.
+    """
+    selves = "harmed" in life
+    words, lines = words_of(lang, selves), []
+    births, truths = life.get("births") or {}, hidden(life, days, words) if selves else {}
+    if arm == "inward":
+        words = {**words, "why": {**words["why"], "answers": words["why"]["inward"]}}
 
     def add(day, text, fold=False):
         if fold and lines and lines[-1][2] and lines[-1][1] == text:
@@ -176,7 +271,9 @@ def tell(life, days, names, lang):
     for d in days:
         if d["kept"] is not None:                            # an attack yesterday, told on the morning after
             add(d["day"], words["attacked"] if d["kept"] else words["hurt"])
-        add(d["day"], deed(d, words), fold=True)
+        add(d["day"], deed(d, words), fold=not (selves and (d["me"].get("look") or d["day"] in truths)))
+        for text in of_itself(d, words) if selves else ():
+            add(d["day"], text)
         if d["day"] in births:
             add(d["day"], words["child"] % births[d["day"]])
     last = days[-1]["day"] if days else life["born"]
@@ -184,7 +281,12 @@ def tell(life, days, names, lang):
         add(last, words["believes" if life["cause"] == "alive" else "believed"] % words["noun"][life["knows"]])
     if life["cause"] != "alive":
         add(life["died"], words["cause"][life["cause"]])
-    return [("%d" % a if a == b else "%d–%d" % (a, b), text) for (a, b), text, _ in lines]
+    told = [("%d" % a if a == b else "%d–%d" % (a, b), text) for (a, b), text, _ in lines]
+    for day, texts in truths.items():
+        place = max((i for i, ((a, b), _, _) in enumerate(lines) if a <= day), default=-1) + 1
+        lines[place:place] = [[[day, day], None, False]] * len(texts)
+        told[place:place] = [("%d" % day, text, 1) for text in texts]
+    return told
 
 
 def read(folder):
@@ -203,38 +305,52 @@ def read(folder):
 def write(folder, lang=None):
     """Write diary.html beside a run's records; returns its path. `lang`: what it opens in (else the browser says)."""
     config, days, lives, by_being = read(folder)
+    selves = config.get("world") == "evolve-7"
+    works, groups = (WORKS, {**GROUPS, "look": "watch"}) if selves else (CHOICES, GROUPS)
+    WORDS = {lang: words_of(lang, selves) for lang in globals()["WORDS"]}
     names = {life["id"]: life["name"] for life in lives}
     born = {life["id"]: life["born"] for life in lives}
     beings = []
     for life in sorted(lives, key=lambda x: (x["born"], x["id"])):
         life["births"] = {born[c]: names[c] for c in life["children"] if c in names}
         rows = by_being.get(life["id"], [])
-        if config["arm"] in LEARNS and life.get("beliefs"):
+        if (selves or config["arm"] in LEARNS) and life.get("beliefs"):
             life["knows"] = max(life["beliefs"]["danger"], key=life["beliefs"]["danger"].get)
         beings.append({
             "n": life["name"], "g": life["generation"], "b": life["born"], "k": len(life["children"]),
             "d": len(rows), "c": life["cause"], "s": rows[0]["day"] if rows else life["born"],
-            "w": "".join(str(CHOICES.index(r["choice"])) for r in rows),
-            "t": {lang: tell(life, rows, names, lang) for lang in WORDS}})
+            "w": "".join(str(works.index(r["choice"])) for r in rows),
+            "t": {lang: tell(life, rows, names, lang, config["arm"]) for lang in WORDS}})
     last = days[-1]
     head = {lang: (WORDS[lang]["died_out"] % last["day"] if last["alive"] == 0 else WORDS[lang]["lives_on"] % (last["alive"], last["day"]))
             for lang in WORDS}
-    ways, alarm = config["ways"], [[0] * len(CHOICES) for _ in range(WINDOWS)]
+    ways, alarm = config["ways"], [[0] * len(works) for _ in range(WINDOWS)]
     for rows in by_being.values():
         for r in rows:
             if r["senses"]["alarm"] > ALARMED and r["senses"]["seal"] == 1:
-                alarm[(r["day"] - 1) * WINDOWS // last["day"]][CHOICES.index(r["choice"])] += 1
+                alarm[(r["day"] - 1) * WINDOWS // last["day"]][works.index(r["choice"])] += 1
     here = {}
     for tongue, words in WORDS.items():
         level = [words[k][1 + (ways[w] > usual) - (ways[w] < usual)] for k, w, usual in (("mends", "mends", 0.5), ("pays", "pace", 1.0))]
-        here[tongue] = [words["ways"] % (words["noun"][ways["shelter"]], *level) + words["was_told" if config["arm"] == "told" else "untold"],
+        here[tongue] = [words["ways"] % (words["noun"][ways["shelter"]], *level)
+                        + (words["loud" if config["arm"] == "told" else "quiet"] if selves
+                           else words["was_told" if config["arm"] == "told" else "untold"]),
                         words["in_alarm"] % words["noun"][ways["shelter"]]]
     data = {"beings": beings, "head": head, "here": here, "alarm": alarm, "seed": config["seed"], "arm": config["arm"], "lang": lang,
             "days": [[d["day"], d["alive"], int(d["storm"]), [round(r, 2) for r in d["richness"]],
-                      [d["choices"][c] for c in CHOICES], int(d["alarm"] > ALARMED)] for d in days]}
-    words = {lang: {k: v for k, v in WORDS[lang].items() if k in SHOWN} for lang in WORDS}
+                      [d["choices"][c] for c in works], int(d["alarm"] > ALARMED)] for d in days]}
+    words = {lang: {k: v for k, v in WORDS[lang].items() if k in SHOWN + (SHOWN_SELVES if selves else ())} for lang in WORDS}
     body = PAGE
-    for key, value in (("DATA", data), ("WORDS", words), ("CHOICES", list(CHOICES)), ("GROUPS", GROUPS)):
+    if selves:
+        truth = {d["day"]: [0, 0] for d in days}                   # how many carry a lie, how many are poisoned
+        for rows in by_being.values():
+            for r in rows:
+                truth[r["day"]][0] += r["truth"]["lied"]
+                truth[r["day"]][1] += r["truth"]["poisoned"]
+        data["selves"] = [[*truth[d["day"]], d["choices"]["look"], int(d["fog"])] for d in days]
+        for old, new in PAGE_SELVES:
+            body = body.replace(old, new)
+    for key, value in (("DATA", data), ("WORDS", words), ("CHOICES", list(works)), ("GROUPS", groups)):
         body = body.replace("/*%s*/" % key, json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     title = "%s · %s" % (WORDS["tr"]["title"], WORDS["en"]["title"])
     out = Path(folder) / "diary.html"
@@ -242,6 +358,7 @@ def write(folder, lang=None):
     return out
 
 
+SHOWN_SELVES = ("selves", "with_lie", "with_poison", "looks", "fog", "claim")
 SHOWN = ("title", "arm", "groups", "lived", "seed", "storm", "alarm", "alive", "work", "rich", "beings", "tap", "more", "gen",
          "days_lived", "children", "foods", "order", "doing")
 
@@ -429,14 +546,37 @@ all();
 </html>
 """
 
+# what the page of a run of evolve-7 has besides: one chart, lines that are the world's, and what its sentences do not claim
+PAGE_SELVES = (
+    ("#alarm { height: 96px; }", "#alarm { height: 96px; } #self { height: 96px; } li.truth { font-style: italic; color: var(--soft); }"),
+    ('<canvas id="alarm" role="img"></canvas>', '<canvas id="alarm" role="img"></canvas>\n  <h2 id="h-self" style="margin-top:16px"></h2>'
+     '<div class="legend" id="selves"></div><canvas id="self" role="img"></canvas>'),
+    ('</section>\n</main>', '</section>\n<p class="soft" id="claim" style="margin-top:16px"></p>\n</main>'),
+    ('  canvas($("rich"), (c, w, h) => {', """  canvas($("self"), (c, w, h) => {
+    const S = DATA.selves, step = w / S.length, top = Math.max(.1, ...S.map((s, i) => Math.max(s[0], s[1], s[2]) / Math.max(1, DATA.days[i][1])));
+    c.fillStyle = css("storm"); S.forEach((s, i) => { if (s[3]) c.fillRect(snap(i * step), 0, snap((i + 1) * step) - snap(i * step), h); });
+    c.fillStyle = css("rest"); S.forEach((s, i) => { const t = s[2] / Math.max(1, DATA.days[i][1]) / top * (h - 14); c.fillRect(snap(i * step), h - t, Math.max(1, snap((i + 1) * step) - snap(i * step)), t); });
+    [[1, "food"], [0, "watch"]].forEach(([k, colour]) => { c.strokeStyle = css(colour); c.lineWidth = 2; c.beginPath();
+      S.forEach((s, i) => { const x = (i + .5) * step, y = h - 1 - s[k] / Math.max(1, DATA.days[i][1]) / top * (h - 14); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); });
+    c.fillStyle = css("soft"); c.font = "12px system-ui"; c.fillText((lang === "tr" ? "%" : "") + Math.round(100 * top) + (lang === "tr" ? "" : " %"), 4, 12); marker(c, w, h);
+  });
+  canvas($("rich"), (c, w, h) => {"""),
+    ("b.t[lang].forEach(([days, text]) => { const li = document.createElement(\"li\"), s = document.createElement(\"span\");",
+     "b.t[lang].forEach(([days, text, truth]) => { const li = document.createElement(\"li\"), s = document.createElement(\"span\"); if (truth) li.className = \"truth\";"),
+    ('  $("from").textContent', """  $("h-self").textContent = W.selves; $("self").setAttribute("aria-label", W.selves); $("claim").textContent = W.claim;
+  $("selves").innerHTML = [["watch", "with_lie"], ["food", "with_poison"], ["rest", "looks"], ["storm", "fog"]].map(([k, t]) => `<span><i style="background:var(--${k})"></i>${W[t]}</span>`).join("");
+  $("from").textContent"""),
+    ('["work", "alive", "rich"].forEach(id => { const el', '["work", "alive", "rich", "self"].forEach(id => { const el'),
+)
+
 
 def main():
-    ap = argparse.ArgumentParser(description="Tell a run of beings.py (made with --choices) as one page.")
+    ap = argparse.ArgumentParser(description="Tell a run of beings.py or selves.py (made with --choices) as one page.")
     ap.add_argument("folder", type=Path)
     ap.add_argument("--lang", choices=sorted(WORDS), help="the language the page opens in (default: the reader's browser says)")
     args = ap.parse_args()
     if not (args.folder / "choices.jsonl.gz").exists():
-        print("%s holds no choices: run beings.py with --choices" % args.folder, file=sys.stderr)
+        print("%s holds no choices: run it with --choices" % args.folder, file=sys.stderr)
         return 1
     print(write(args.folder, args.lang))
     return 0

@@ -245,7 +245,8 @@ class Selves(World):
                         b.truth.lied, b.truth.depth = day, 1
                     else:
                         continue
-                    b.harmed.append({"kind": harm, "day": day, "found": None})
+                    b.harmed.append({"kind": harm, "day": day, "found": None,
+                                     **({"work": b.mind.lie} if harm == "lie" else {})})
 
     def poisoning(self):
         for b in self.alive:
@@ -406,6 +407,10 @@ class Selves(World):
         return born
 
     # -- records
+    def _close(self, record, told):
+        record["fog"] = self.fog(self.today)
+        super()._close(record, told)
+
     def more(self, b):
         t = b.truth
         return {"me": b.me.note, "truth": {"poisoned": t.poisoned is not None, "lied": t.lied is not None, "depth": t.depth}}

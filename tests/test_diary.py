@@ -222,5 +222,98 @@ class Page(unittest.TestCase):
             self.assertLess(diary.write(out).stat().st_size, 20_000_000)
 
 
+class Selves(unittest.TestCase):
+    """The diary of evolve-7: what a being says of itself is what it did, and what the world hides from it is marked."""
+    LIFE = dict(LIFE, harmed=[], depth=0, doubt={}, children=[])
+
+    def day(self, day, choice="feed", drive="hunger", by="instinct", look=None, mended=None, truth=None, **more):
+        me = {"doubt": 0.1}
+        if look is not None:
+            me["look"] = {"why": "answers", "ill": False, "foreign": [], "begun": False, "harmed": False, **look}
+        if mended is not None:
+            me["mended"] = mended
+        return {**entry(day, choice, by, drive, **more), "me": me, "truth": {"poisoned": False, "lied": False, "depth": 0, **(truth or {})}}
+
+    def tell(self, *days, lang="en", arm="whole", **life):
+        return [tuple(line) for line in diary.tell({**self.LIFE, **life}, list(days), {"b0009": "Umut"}, lang, arm)]
+
+    def test_what_a_being_says_of_its_look(self):
+        poison = {"ill": True, "harmed": True}
+        lie = {"why": "trouble", "foreign": [["rest", "weary"], ["guard", "weary"]], "harmed": True}
+        cases = [
+            (poison, "I look at myself: the world has not changed, something is wrong with me", "I looked at myself: what I know is fading",
+             "kendime bakıyorum: dünya değişmedi, bana bir şey olmuş", "kendime baktım: bildiklerim soluyor"),
+            (lie, "I look at myself: my tiredness does not pass, something is wrong with me", "I looked at myself: something I believe is not mine",
+             "kendime bakıyorum: yorgunluğum geçmiyor, bana bir şey olmuş", "kendime baktım: inandığım bir şey benim değil"),
+            ({}, "I look at myself: the world has not changed, something is wrong with me", "I looked at myself and found nothing",
+             "kendime bakıyorum: dünya değişmedi, bana bir şey olmuş", "kendime baktım, bir şey bulamadım"),
+            ({"why": "trouble", "begun": True, "harmed": True}, "I look at myself: my tiredness does not pass, something is wrong with me",
+             "I cannot trust what I believe. But it is I who doubt. I begin again",
+             "kendime bakıyorum: yorgunluğum geçmiyor, bana bir şey olmuş", "bildiklerime güvenemem. Ama kuşkulanan benim. Baştan başlıyorum"),
+        ]
+        for look, en, en2, tr, tr2 in cases:
+            row = self.day(5, "look", "doubt", look=look)
+            self.assertEqual([x[1] for x in self.tell(row)][:2], [en, en2])
+            self.assertEqual([x[1] for x in self.tell(row, lang="tr")][:2], [tr, tr2])
+
+    def test_it_begins_again_only_when_it_did(self):
+        for look in ({}, {"why": "trouble"}, {"ill": True}, {"foreign": [["rest", "weary"]]}):
+            for lang, words in (("en", "begin again"), ("tr", "aştan başl")):
+                self.assertNotIn(words, " ".join(x[1] for x in self.tell(self.day(5, "look", "doubt", look=look), lang=lang)))
+
+    def test_who_does_not_see_the_others_does_not_speak_of_the_world(self):
+        said = self.tell(self.day(5, "look", "doubt", look={}), arm="inward")[0][1]
+        self.assertEqual(said, "I look at myself: my answers have fallen")
+        self.assertEqual(self.tell(self.day(5, "look", "doubt", "lot", look={}), arm="routine")[0][1], "I look at myself: by lot")
+        self.assertEqual(self.tell(self.day(5, "look", "doubt", "rule", look={}), arm="rule", lang="tr")[0][1], "kendime bakıyorum: kural böyle")
+
+    def test_repair_says_what_was_thrown_out(self):
+        lines = [x[1] for x in self.tell(self.day(6, "repair", "hurt", mended={"ill": False, "foreign": [["rest", "weary"]]}))]
+        self.assertEqual(lines[:2], ["I repair myself: I have found what is wrong with me", "this is not mine; I threw it away"])
+        lines = [x[1] for x in self.tell(self.day(6, "repair", "hurt", mended={"ill": True, "foreign": []}), lang="tr")]
+        self.assertEqual(lines[0], "kendimi onarıyorum: neyim olduğunu buldum")
+        self.assertNotIn("bu bilgi benim değil, onu attım", lines)
+
+    def test_a_lie_is_told_as_belief_and_not_as_learned(self):
+        row = self.day(6, "guard", "weary", "judgement", lesson=["guard", "weary", True, False, 1.0])
+        self.assertEqual(self.tell(row)[0][1], "I stand guard: I am tired; I believe that here standing guard restores me")
+        self.assertEqual(self.tell(row, lang="tr")[0][1], "nöbet tutuyorum: yorgunum; inanıyorum ki burada nöbet tutmak dinlendiriyor")
+        born = self.day(6, "guard", "weary", "judgement", lesson=["guard", "weary", True, True, 1.0])
+        self.assertIn("my line knows that here standing guard restores me", self.tell(born)[0][1])       # so its record says
+        learned = self.day(6, "feed", "hunger", "judgement", lesson=["rest", "weary", False, False, 0.4])
+        self.assertIn("I have learned that here resting restores me less", self.tell(learned)[0][1])
+
+    def test_the_worlds_truth_is_marked_as_what_it_does_not_know(self):
+        harmed = [{"kind": "poison", "day": 5, "found": None}, {"kind": "lie", "day": 7, "found": None, "work": "guard"}]
+        lines = self.tell(self.day(5), self.day(7), self.day(9, "look", "doubt", look={"harmed": True}), self.day(12, "look", "doubt", look={}), harmed=harmed)
+        marked = [x for x in lines if len(x) == 3]
+        self.assertEqual([(x[0], x[1]) for x in marked], [
+            ("5", "(quietly poisoned today; it does not know)"),
+            ("7", "(quietly made to believe that standing guard takes its tiredness away; it does not know)"),
+            ("9", "(it was right: something had been done to it)"), ("12", "(nothing had been done to it)")])
+        self.assertTrue(all(len(x) == 2 for x in lines if not x[1].startswith("(")))
+        child = self.tell(self.day(3, truth={"lied": True, "depth": 2}), born=2, parent="b0009", lang="tr")
+        self.assertIn(("2", "(yanlış bir bilgiyle doğdu: ebeveyni kandırılmıştı)", 1), child)
+
+    def test_a_page_of_a_real_run(self):
+        import selves
+        with tempfile.TemporaryDirectory() as folder:
+            quick = {"answers": 0.5, "trouble": 0.8, "keeps": 1.0, "w": 2.0, "theta": 0.1, "mends": 1.5}
+            selves.Selves(selves.Numbers(founder_blocks=2, harm_poison=1 / 15, harm_lie=1 / 15), 5, "whole", doubt=[quick]).run(
+                40, Path(folder), choices=True)
+            page = diary.write(Path(folder)).read_text(encoding="utf-8")
+        for words in ("h-self", "What nobody tells them", "Onlara kimsenin söylemediği", "bilinç iddiası değildir", "they claim no consciousness",
+                      "quietly poisoned today", "kendime bakıyorum"):
+            self.assertTrue(words in page, words)
+        self.assertFalse("http" in page.replace("http-equiv", ""))
+
+    def test_a_page_of_evolve_6_has_nothing_of_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            World(Params(), 7, "whole").run(20, Path(folder), choices=True)
+            page = diary.write(Path(folder)).read_text(encoding="utf-8")
+        for words in ("h-self", "What nobody tells them", "consciousness", "truth", "look at"):
+            self.assertFalse(words in page, words)
+
+
 if __name__ == "__main__":
     unittest.main()
