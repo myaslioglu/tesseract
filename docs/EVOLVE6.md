@@ -11,7 +11,7 @@ reason), `beings.py` (the hive, its days and storms), `diary.py` (a run as one p
 
 Does this world reward a being that reads its own state? If a colony that does the same amounts of each work in a
 blind order lives as well, there is nothing in the world to choose about, and no study of choosing means anything. And,
-since round 3: is there anything in it to learn?
+since round 3: is there anything in it to learn? It took four rounds; the last one stands, the others tell how it came.
 
 Four conditions, set before the first run, and a fifth, set before round 3:
 
@@ -95,7 +95,7 @@ What it shows, six seeds, not yet a study:
 - **The hive hears itself.** In the three days after a storm's first alarm, beings that were not attacked themselves go
   on guard on 60 % of their days (2 % in the three days before). Where beings hear the hive of another day (*deaf*),
   it is 8 % before and after, and storms cause 34 % of the deaths instead of 13.5 %.
-- **Care nearly dies out,** as the design feared: evolution takes the drive to help to its floor.
+- **Care nearly dies out,** as the design feared: evolution takes the drive to help to a third of its measure, near the least it can be.
 - **The mind adds nothing that can be seen.** *whole* less *instinct* is -101 days of life (standard deviation over
   seeds 223). Judgement moved 8 % of the choices. Most beings never came to trust it (median trust after day 20: 0.09);
   3 % trusted it more than half, and it could go wrong: 33 beings starved in *whole* and 8 in *instinct*, and 8 of
@@ -133,60 +133,89 @@ Tried on seeds 1-26 again.
   its life; a hive sees twice as many in a day of storm. *alone* is the same being without this.
 - **The opponents were made strong again** for this world: the ancestors are the best of 16 draws from the living of the
   last round, each tried in 12 hives; the fixed rule is the best of 64 settings, and it never stands guard. Evolution came
-  to the same: the drive to heed danger fell to less than half of where it began.
+  to the same: the drive to heed danger fell to about half of where it began.
 
-## Round 3 (seeds 301-312, half of them hives where studying shelters)
+## Round 3 (seeds 301-312), and why it did not stand
+
+All five conditions held in these twelve hives, and the file is kept. Then an independent review ran the same pilot on 28
+fresh hives, and two conditions failed: *fixed* beat its blind rota in 19 and lived to the last day in 18, where 24 were
+needed. The spread between hives was more than twice what twelve had shown. Nearly every hive that died out did so in its
+first hundred days, some before a single birth. The review also found that beings credited luck to whatever they had
+done, passed small noise on to their children as knowledge, and that the diary told children as born and help as given
+where the hive had been full and the need already met.
+
+Changed for round 4:
+- **Hives are founded by abler beings:** twelve days of study of each craft lie behind the founders, not six. In 32 hives
+  each (seeds 27-58) this took the instinct hives that died out from 5 to 0 or 1, and the fixed ones from 9 to 3.
+- A being is born knowing how often an attack fails by chance, a child believes exactly what its parent believed, and
+  *deaf* is again *whole* that hears another day's hive (in round 3 it was *alone* that did).
+- What came of a day is recorded, and the diary tells that.
+- Ancestors and rule were made anew for this world.
+
+## Round 4 (seeds 401-440)
+
+Studying shelters in 19 of these hives, guarding in 21.
 
 | arm | main number, mean (least to most) | where guarding shelters | where studying shelters | alive at the end |
 |---|---|---|---|---|
-| told | 7098 (5839-7863) | 6774 | 7422 | 12 of 12 |
-| alone | 6484 (5140-7688) | 6562 | 6407 | 12 of 12 |
-| whole | 6466 (4455-7546) | 6258 | 6675 | 12 of 12 |
-| deaf | 6308 (4565-7500) | 6288 | 6328 | 12 of 12 |
-| instinct | 6096 (3227-7629) | 6521 | 5670 | 12 of 12 |
-| fixed | 5223 (846-7418) | 5080 | 5365 | 11 of 12 |
-| rota of whole | 3539 (0-6841) | 3608 | 3470 | 9 of 12 |
-| rota of fixed | 3169 (0-6497) | 2783 | 3555 | 9 of 12 |
-| lottery | 0 | 0 | 0 | 0 of 12 |
+| told | 7629 (6881-7864) | 7594 | 7668 | 40 of 40 |
+| fixed | 6791 (2369-7798) | 6511 | 7100 | 39 of 40 |
+| whole | 6492 (2602-7782) | 6227 | 6786 | 39 of 40 |
+| instinct | 6137 (3194-7852) | 6386 | 5862 | 40 of 40 |
+| deaf | 6069 (1550-7672) | 5609 | 6577 | 39 of 40 |
+| alone | 5906 (0-7784) | 5828 | 5992 | 37 of 40 |
+| rota of whole | 5344 (0-7523) | 4732 | 6022 | 37 of 40 |
+| rota of fixed | 4463 (0-7265) | 3357 | 5684 | 30 of 40 |
+| lottery | 0 | 0 | 0 | 0 of 40 |
+
+All five conditions hold: *fixed* beat its blind rota in 40 of 40 hives and lived to the last day in 39, no *lottery* hive
+did, *whole* fed on 50.8 % and helped on 1.7 % of its days, a run took 96 seconds at most, and *told* beat *fixed* in 18 of
+the 19 hives where guarding does not shelter.
+
+Differences in the same hives, in days of life, with an interval that holds the mean 95 times in 100 (bootstrap):
+
+| | all 40 | where guarding shelters | where studying shelters |
+|---|---|---|---|
+| whole - instinct | +355 (+60 to +652), better in 24 | -158 (-443 to +106) | **+923** (+502 to +1354), better in 15 of 19 |
+| alone - instinct | -231 (-620 to +81), better in 22 | -558 (-1196 to -95) | +130 (-225 to +444) |
+| whole - alone | **+587** (+255 to +1010), better in 30 | +399 (-51 to +1064) | +793 (+404 to +1325) |
+| whole - deaf | +424 (+187 to +658), better in 30 | +618 (+290 to +918) | +209 (-114 to +537) |
+| whole - fixed | -298 (-490 to -122), better in 13 | -284 (-559 to -35) | -314 (-605 to -84) |
+| told - fixed | +838 (+606 to +1126), better in 39 | +1082 (+683 to +1584) | +568 (+411 to +724) |
 
 How often the unhurt were sheltered while an alarm stood, in the first third of the run and in the last:
 
 | | where guarding shelters | where studying shelters |
 |---|---|---|
-| whole | 0.31, 0.40 | 0.60, 0.62 |
-| alone | 0.36, 0.45 | 0.33, 0.45 |
-| instinct | 0.41, 0.50 | 0.36, 0.17 |
+| whole | 0.52, 0.50 | 0.45, 0.60 |
+| alone | 0.53, 0.51 | 0.06, 0.14 |
+| instinct | 0.59, 0.61 | 0.07, 0.09 |
 
-All five conditions hold: *fixed* beat its blind rota in 11 of 12 hives and lived to the end in 11, no *lottery* hive did,
-*whole* fed on 54.2 % and helped on 1.2 % of its days, a run took 60 seconds at most, and *told* beat *fixed* in all 6
-hives where guarding does not shelter.
-
-What it shows, twelve hives, not yet a study:
-- **There is something to learn, and beings learn it.** Where instinct is wrong about what shelters, *whole* lived 1005
-  days more than *instinct* (18 %; standard deviation between hives 803), and was sheltered more than three times as
-  often in the end. Judgement now moves 14 % of the choices.
-- **Told by others, a hive knows early; alone, its lines learn slowly.** Where studying shelters, *whole* is sheltered on
-  0.60 of the alarmed days in the first third of the run already; *alone* rises from 0.33 to 0.45. On the main number
-  the two do not differ (-18, standard deviation 818).
-- **Learning costs a little where instinct is right.** Where guarding shelters, *whole* lived 263 days less than
-  *instinct* (standard deviation 500): it doubts what it need not doubt.
-- **Over all hives** *whole* less *instinct* is +371 days (standard deviation 918, better in 7 of 12). That is a promise and
-  not a result.
-- **Knowing is worth more than what was learned:** *told* lived 632 days more than *whole*.
+What forty hives show. They are a pilot: these comparisons were not planned before it, and the study will ask them again.
+- **There is something to learn, and beings learn it from each other.** Where instinct is wrong about what shelters, a
+  *whole* hive finds out within the first third of the run and lives longer for it. A being that learns from its own days
+  alone hardly finds out, and over all hives lives no longer than one that never learns.
+- **Over all hives learning pays, but modestly,** and where instinct is right it has not been seen to pay at all.
+- **A good rule written by hand still does better than the beings,** by about 300 days, though it knows nothing of its hive:
+  it never guards, studies twice as much and has more children. What instinct and mind are missing is not only the shelter.
+- **What a hive could still learn is worth more than what it did learn:** the same rule, told what shelters, lives 838 days
+  longer.
 
 ## For the study
 
-- By this spread, some 50 hives would show a difference of this size four times in five, if it is there.
-- Seeds already used: 1-26 for tuning, 101-106, 201-206 and 301-312 for the pilot, 10000-11115 and 20000-20011 for the
-  ancestors. The study takes others.
+- By this spread a difference like +355 days is found four times in five with some 60 hives, and nineteen times in twenty
+  with some 100. The number is 0 for a hive that dies out, so the test should go by ranks.
+- Seeds already used: 1-58 for tuning, 101-106, 201-206, 301-312 and 401-440 for the pilot, 9000-9200 by the review, and
+  10000-11115 and 20000-20011 for the ancestors. The study takes others.
 
 ## To see it
 
 ```
-python3 beings.py --seed 309 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-309
-python3 diary.py runs/whole-309
+python3 beings.py --seed 417 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-417
+python3 diary.py runs/whole-417
 ```
 
-A hive of *whole* where studying shelters, the third lowest main number of six; add `--arm instinct` for the same hive
-without learning. `data/evolve6/pilot/` holds what was measured in every run of the three rounds; rounds 1 and 2 need
-the programs as they were then, and their files name the versions.
+A hive of *whole* where studying shelters, the middle one of nineteen by its main number (7016); with `--arm instinct` the
+same hive never learns (5385). `data/evolve6/pilot/` holds what was measured in every run of the four rounds.
+`data/evolve6/ancestors.json` are the ancestors of round 4. The earlier rounds need the programs and the ancestors of
+their time, which their files name by hash; those of round 1 were not kept, and it cannot be made again to the byte.
