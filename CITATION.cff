@@ -15,20 +15,11 @@ identifiers:
     value: "10.5281/zenodo.25315281"
     description: "Version 2.1.0, archived at Zenodo: the three studies since 2.0.1 and the paper's third version"
   - type: doi
-    value: "10.5281/zenodo.23963156"
-    description: "Version 2.0.1, archived at Zenodo: the paper's second version, code as in 2.0.0"
-  - type: doi
-    value: "10.5281/zenodo.23887768"
-    description: "Version 2.0.0, archived at Zenodo"
-  - type: doi
     value: "10.5281/zenodo.23831806"
     description: "All versions (concept DOI); resolves to the newest"
-  - type: doi
-    value: "10.5281/zenodo.23831807"
-    description: "Version 1.0.0, behind the first version of the paper"
 date-released: "2026-12-23"
 license: MIT
-repository-code: "https://github.com/myaslioglu/tesseract-alife"
+repository-code: "https://github.com/myaslioglu/tesseract"
 abstract: >-
   An artificial-life system in which each organism is a file that carries its
   own genome: an arithmetic expression, or a small transformer with its weights,

@@ -1,4 +1,5 @@
 """The study of evolve-6: its hives, its tests, its two scripts, on numbers whose answer is known."""
+import gzip
 import importlib.util
 import json
 import sys
@@ -142,6 +143,43 @@ class Extra(unittest.TestCase):
         path = Path(__file__).resolve().parent.parent / "data" / "evolve6" / "study" / "extra.jsonl"
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual({(r["arm"], r["seed"]) for r in rows}, {(a, s) for k, seeds in extra.hives().items() for s in seeds for a in extra.ARMS[k]})
+
+
+class BeyondThePlan(unittest.TestCase):
+    """docs/explore_evolve6.py and docs/search_rule.py: what the report and the paper tell beside the planned tests."""
+
+    def test_what_is_read_from_the_records_of_a_run(self):
+        explore = script("explore_evolve6")
+        taught = {"choice": "study", "by": "judgement", "lesson": ["study", "danger", True, True, 0.9]}
+        choices = [dict(taught, day=2), dict(taught, day=3), dict(taught, day=4), dict(taught, day=4, lesson=["study", "danger", True, False, 0.6]),
+                   dict(taught, day=4, lesson=["study", "curiosity", True, True, 1.5]), dict(taught, day=4, choice="rest", lesson=["guard", "danger", False, True, 0.1]),
+                   dict(taught, day=4, choice="feed"),                              # it feeds, for having studied keeps it safe
+                   {"day": 4, "choice": "study", "by": "instinct", "lesson": None}]
+        days = [{"day": d, "alive": a, "births": b, "deaths": c} for d, a, b, c in (
+            (1, 12, 3, {}), (2, 15, 0, {"killed": 1}), (3, 14, 2, {"old age": 1, "starved": 2}), (4, 13, 1, {}))]
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder) / "rota-of-fixed-7"
+            run.mkdir()
+            (run / "config.json").write_text(json.dumps({"arm": "rota", "seed": 7, "days": 4, "ways": {"shelter": "study"}}))
+            (run / "days.jsonl").write_text("".join(json.dumps(d) + "\n" for d in days))
+            with gzip.open(run / "choices.jsonl.gz", "wt") as fh:
+                fh.write("".join(json.dumps(c) + "\n" for c in choices))
+            self.assertEqual(explore.measured(run), {"arm": "rota of fixed", "seed": 7, "shelter": "study", "first": 27, "main": 27,
+                                                     "born": 3, "died": 3, "taught": 3, "born_knowing": 2})
+
+    def test_the_rows_kept_agree_with_the_rows_of_the_study(self):
+        study = Path(__file__).resolve().parent.parent / "data" / "evolve6" / "study"
+        kept, runs = ({(r["arm"], r["seed"]): r for r in map(json.loads, (study / name).read_text(encoding="utf-8").splitlines())}
+                      for name in ("explore.jsonl", "runs.jsonl"))
+        self.assertEqual({k: (r["shelter"], r["main"]) for k, r in kept.items()}, {k: (r["shelter"], r["main"]) for k, r in runs.items()})
+
+    def test_the_rule_is_the_best_that_the_search_found(self):
+        path = Path(__file__).resolve().parent.parent / "data" / "evolve6" / "rule_search.json"
+        found = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(found["settings"]), 64)
+        self.assertEqual([s["setting"] for s in found["settings"]], script("search_rule").settings())
+        best = max((s for s in found["settings"] if s["then"] is not None), key=lambda s: s["then"])
+        self.assertEqual(best["setting"], {k: getattr(beings.Params(), k) for k in best["setting"]})
 
 
 if __name__ == "__main__":
