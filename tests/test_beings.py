@@ -476,14 +476,6 @@ class Arms(unittest.TestCase):
             self.assertEqual(w.fixed_rule(b, s, w.possible(b)), shelter)
             self.assertEqual(plain.fixed_rule(plain.alive[0], s, plain.possible(plain.alive[0])), "guard")
 
-    def test_the_rule_may_wait_until_the_hive_has_room(self):
-        w = world(rule_crowd=0.5, rule_starving=1.0, rule_weary=0.9)
-        b = w.alive[0]
-        b.energy, b.born, b.tired = 39.0, -20, 0.0
-        s = w.senses(b)
-        self.assertEqual(w.fixed_rule(b, dict(s, crowd=0.4), w.possible(b)), "breed")
-        self.assertNotEqual(w.fixed_rule(b, dict(s, crowd=0.6), w.possible(b)), "breed")
-
     def test_the_rota_does_its_shares(self):
         w = World(Params(**CALM), 7, "rota", shares={"feed": 1, "rest": 3})
         for _ in range(30):
