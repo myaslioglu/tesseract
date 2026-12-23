@@ -88,10 +88,11 @@ along an axis you cannot see from the inside.
 > own genome line, have no network access, and run under a 6 s timeout and a
 > 512 MB memory cap. See [Containment](#27-containment).
 
-> **Versions.** This page describes the current code, version 2.2.0.
-> Its own DOI is minted when Zenodo archives the release; until it is written
-> here, cite the concept DOI,
-> [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806), which
+> **Versions.** This page describes the current code, version 2.2.0, archived
+> at Zenodo as
+> [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456). The
+> concept DOI
+> [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806)
 > stands for every version and resolves to the newest. The
 > [paper](paper/tesseract.pdf), now in its fourth version, covers versions 1
 > and 2, the three studies planned and run after them (the single-brain study,
@@ -1202,10 +1203,9 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
   beings that choose, and the paper's fourth version, which covers it. It
   is what the research gained since 2.1.0 (`gate/`, a separate tool, moved on
   too), from pull requests
-  [#40](https://github.com/myaslioglu/tesseract/pull/40) and
-  [#41](https://github.com/myaslioglu/tesseract/pull/41). Zenodo mints
-  its DOI when the release is archived; until then cite the concept DOI
-  below.
+  [#40](https://github.com/myaslioglu/tesseract/pull/40) to
+  [#42](https://github.com/myaslioglu/tesseract/pull/42). Zenodo
+  archived it as [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456).
   - **evolve-6** ([docs/EVOLVE6.md](docs/EVOLVE6.md), section 3.6): a new
     world, four programs (`crafts.py`, `mind.py`, `beings.py` and
     `diary.py`) and the scripts of its ancestors, its
@@ -1228,8 +1228,8 @@ stands for every version and resolves to the newest.
   paper's second version: versions 1.0.0, 2.0.0 and 2.0.1, by their tags.
 - The three studies since and the paper's third version: version 2.1.0,
   [10.5281/zenodo.25315281](https://doi.org/10.5281/zenodo.25315281).
-- evolve-6, stage 1, and the paper's fourth version: version 2.2.0. Its own
-  DOI is not minted yet; cite the concept DOI and name the version.
+- evolve-6, stage 1, and the paper's fourth version: version 2.2.0,
+  [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456).
 
 GitHub's *Cite this repository* button reads [CITATION.cff](CITATION.cff),
 which names version 2.2.0.
@@ -1275,9 +1275,9 @@ which names version 2.2.0.
   title   = {Tesseract: self-replicating code organisms that evolve their own attention layers},
   year    = {2026},
   version = {2.2.0},
-  doi     = {10.5281/zenodo.23831806},
+  doi     = {10.5281/zenodo.25576456},
   url     = {https://github.com/myaslioglu/tesseract},
-  note    = {Includes the fourth version of the paper. The DOI is the concept DOI, which resolves to the newest version}
+  note    = {Includes the fourth version of the paper}
 }
 ```
 
