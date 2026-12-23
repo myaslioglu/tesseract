@@ -143,17 +143,22 @@ def figures(rows, folder):
     plt.close(fig)
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.7), sharey=True, gridspec_kw={"wspace": 0.08})
     for ax, kind in zip(axes, ("study", "guard")):
-        ends = []
+        ends, drawn = [], {}
         for arm, colour in colours.items():
+            same = json.dumps([r["main"] for r in rows if r["arm"] == arm and r["shelter"] == kind])
+            if same in drawn:                                               # where guarding shelters, knowing is instinct
+                drawn[same][1] += ", " + arm
+                continue
             parts = np.array([[np.nan if v is None else v for v in r["sheltered_by_part"]] for r in rows if r["arm"] == arm and r["shelter"] == kind], dtype=float)
             x, y = 25 + 50 * np.arange(parts.shape[1]), np.nanmean(parts, axis=0)
             ax.plot(x, y, color=colour, linewidth=2, marker="o", markersize=4)
-            ends.append([y[-1], arm, colour])
+            ends.append([y[-1], arm])
+            drawn[same] = ends[-1]
         ends.sort()
         for i in range(1, len(ends)):                                       # names beside the lines, never on each other
-            ends[i][0] = max(ends[i][0], ends[i - 1][0] + 0.07)
-        for y, arm, _ in ends:
-            ax.annotate(arm, (380, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=ink)
+            ends[i][0] = max(ends[i][0], ends[i - 1][0] + (0.11 if "," in ends[i][1] + ends[i - 1][1] else 0.07))
+        for y, arm in ends:
+            ax.annotate(arm.replace(", ", ",\n"), (380, y), xytext=(6, 0), textcoords="offset points", va="center", fontsize=8, color=ink)
         ax.set(title=KINDS[kind], xlabel="day", xlim=(0, 460), ylim=(0, 1), xticks=(0, 100, 200, 300, 400))
         ax.title.set_fontsize(9)
     axes[0].set_ylabel("sheltered while an alarm stands")

@@ -615,6 +615,32 @@ them as versions of this research. The design is
 [docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md](docs/superpowers/specs/2026-12-16-tesseract-gate-core-design.md);
 how to install and use it is in [gate/README.md](gate/README.md).
 
+### 3.6 evolve-6: beings that choose, and learn from each other what helps
+
+The steps so far gave the organisms better brains and a defence. evolve-6 asks for something else: small beings that decide
+for themselves what to do with a day. In a hive bounded only by its food, each being feels its needs through drives it was
+born with, chooses among seven works (feed, study, guard, repair, help, breed, rest), and learns from its days which work
+meets which need. Every choice carries the reason that moved it, and [`diary.py`](diary.py) tells a hive's life from those
+reasons, in Turkish and English: "I study: there is danger; I have learned that here studying keeps me safe."
+
+Every hive has ways of its own that no being is told: in some, standing guard keeps attacks out, in others only studying
+does. Instinct says guard. A pilot of five rounds, told with what failed, made the world and the opponents; then a study with
+its plan committed first ran eleven arms in a hundred fresh hives, fifty of each kind.
+
+![How often the unhurt are sheltered while an alarm stands](docs/img/evolve6_shelter.png)
+
+- Where instinct is wrong about the shelter, hives that learn have 29 % more days of life than the same beings by instinct
+  alone, in 49 of 50 hives. Where it is right they have 5 % more, in 38 of 50.
+- They learn it from each other: an alarm says what its author had done and whether it helped. Beings that learn only from
+  their own days hardly find out.
+- A hive that learns lives as well as one born knowing.
+- A good rule written by hand has as many beings alive as the hive that learns, and loses nearly half of them to storms and
+  hunger, against a quarter.
+
+The world was built so that there is something to learn, and what is learned is a small table of beliefs; the report says what
+that does and does not show. Everything is in [docs/EVOLVE6.md](docs/EVOLVE6.md). This is the first of four steps toward
+beings that also know themselves, grow wiser over generations, and relate to the person who keeps them.
+
 ## 4. Discussion
 
 ### 4.1 Version 1: what the repairs showed, and what they needed
@@ -974,6 +1000,18 @@ itself are committed and unchanged, skips a run whose generation log is
 already in `data/evolve4/`, and deletes a kept run's population folders
 (about 108 MB a run); `python3 docs/run_evolve4.py --verify` compares every
 kept file with the file in its run folder, byte for byte.
+
+evolve-6 ([docs/EVOLVE6.md](docs/EVOLVE6.md), section 3.6) has a row for each of its 1100 runs in `data/evolve6/study/`:
+
+```bash
+python3 docs/make_evolve6.py         # its tests, tables and figures, from data/evolve6/ (needs matplotlib)
+python3 beings.py --seed 1001 --ancestors data/evolve6/ancestors.json --choices --out runs/whole-1001
+                                     # one of its hives again: the arm `whole`, seed 1001
+python3 diary.py runs/whole-1001     # that hive's life as a page: runs/whole-1001/diary.html
+```
+
+`docs/run_evolve6.py` made the 1100 runs on an Apple M4, eight at a time, in about an hour, 7.1 hours summed over the
+runs. Stopped, it goes on where it was.
 
 ### 5.3 Reproduce version 1.0.0
 

@@ -336,6 +336,119 @@ nine times in ten if it is as large as that. The pilot's seeds, and 1-58, 9000-9
 
 `docs/run_evolve6.py` runs it and `docs/make_evolve6.py` makes the tests, tables and figures; both were committed with this plan.
 
+# The study: its results
+
+Run on 2026-12-23, after its plan was committed: 1100 runs, all of them there. Ten of them, one of each arm but *lottery*,
+were made again from their command lines and gave the same bytes.
+
+## The planned tests
+
+| | hives | mean difference (95 of 100) | better, worse | p | p, corrected |
+|---|---|---|---|---|---|
+| whole - instinct, where studying shelters | 50 | +2471 (+2120 to +2834) | 49, 1 | 5.3e-15 | 1.1e-14 |
+| whole - instinct, where guarding shelters | 50 | +440 (+266 to +615) | 38, 11 | 2.2e-05 | 2.2e-05 |
+| whole - alone | 100 | +823 (+493 to +1118) | 75, 25 | 5.9e-10 | 2.3e-09 |
+| whole - deaf | 100 | +1034 (+756 to +1281) | 91, 9 | 1.6e-19 | 9.6e-19 |
+| knowing - instinct, where studying shelters | 50 | +2569 (+2218 to +2936) | 50, 0 | 1.8e-15 | 8.9e-15 |
+| whole - knowing, where studying shelters | 50 | -98 (-306 to +105) | 19, 31 | 0.33 | 0.65 |
+| careless - instinct, where studying shelters | 50 | +200 (-55 to +463) | 28, 22 | 0.16 | 0.49 |
+| whole - fixed | 100 | +398 (+37 to +836) | 49, 50 | 0.45 | 0.65 |
+| told - fixed | 100 | +1597 (+1213 to +2057) | 92, 8 | 8.1e-26 | 5.6e-25 |
+
+The first two are the main tests, corrected over the two; the others are corrected over the seven. Not a test:
+over all hives *whole* less *instinct* is +1455 (+1182 to +1745), better in 87 and worse in 12.
+
+![Days of life, whole less instinct, hive by hive](img/evolve6_whole_instinct.png)
+
+*Every bar is a hive: the days of life of* whole *less those of* instinct*. The line is the mean, the band where it lies 95
+times in 100.*
+
+1. **Where instinct is wrong about what shelters, learning pays:** 2471 days of life more, 29 % of what *instinct* has there,
+   in 49 of 50 hives.
+2. **Where instinct is right, learning pays too, though less:** 440 days, 5 %, in 38 of 50 hives. The pilot had us expect a
+   gain here, and its fourth round, with the limit of 40, a loss. The gain cannot be the shelter, which instinct knows. A
+   being also learns how well a meal, a rest and a day of study serve it in its hive; no arm of this study takes that apart.
+3. **Beings learn from each other:** without what the attacked tell, a hive has 823 days fewer.
+4. **It has to be news of their own day:** beings that hear another day's hive have 1034 days fewer.
+5. **What there is to know about shelter is worth 2569 days,** in 50 of 50 hives.
+6. **A hive that learns does as well as one born knowing.** No difference was found, and the interval leaves room for some 300
+   days, 3 %, that learning may still miss.
+7. **It is not that beings stop guarding for nothing:** minding no danger at all is worth 200 days, not told apart from none.
+8. **The beings and the rule written by hand are level.** One is ahead in 49 hives, the other in 50. The mean favours the
+   beings by 398 days, because the rule's hives die out more often (6 and 3 of 100). They differ in how they live, see below.
+9. **Knowing its hive gives the rule 1597 days.**
+
+![How often the unhurt are sheltered while an alarm stands](img/evolve6_shelter.png)
+
+*How often a being that is not hurt is sheltered while an alarm stands, in eight parts of a run. Where studying shelters, a
+hive that learns begins like instinct and ends near those born knowing. Where guarding shelters,* knowing *is* instinct*.*
+
+## What else the runs tell
+
+| arm | main number, mean (least to most) | where guarding shelters | where studying shelters | alive at the end |
+|---|---|---|---|---|
+| told | 11329 (5382-15206) | 10537 | 12122 | 99 of 100 |
+| whole | 10131 (0-15717) | 9202 | 11059 | 97 of 100 |
+| knowing | 9960 (0-15259) | 8762 | 11158 | 99 of 100 |
+| fixed | 9732 (0-15189) | 8677 | 10788 | 94 of 100 |
+| alone | 9308 (4189-15141) | 9271 | 9345 | 100 of 100 |
+| deaf | 9096 (3061-15314) | 8338 | 9855 | 98 of 100 |
+| instinct | 8675 (0-14186) | 8762 | 8589 | 98 of 100 |
+| careless | 8374 (0-15212) | 7959 | 8789 | 99 of 100 |
+| rota of fixed | 5793 (0-11199) | 4412 | 7174 | 83 of 100 |
+| rota | 5249 (0-10044) | 4480 | 6018 | 93 of 100 |
+| lottery | 0 (0-0) | 0 | 0 | 0 of 100 |
+
+| arm | died of old age | killed by storms | starved | attacks that got through | choices by judgement |
+|---|---|---|---|---|---|
+| told | 85 % | 5 % | 10 % | 20 % | 0 % |
+| whole | 76 % | 19 % | 5 % | 56 % | 15 % |
+| knowing | 77 % | 20 % | 3 % | 55 % | 4 % |
+| fixed | 55 % | 25 % | 20 % | 71 % | 0 % |
+| alone | 72 % | 24 % | 5 % | 67 % | 13 % |
+| deaf | 70 % | 25 % | 4 % | 72 % | 15 % |
+| instinct | 72 % | 25 % | 3 % | 68 % | 0 % |
+| careless | 68 % | 29 % | 3 % | 79 % | 5 % |
+| rota of fixed | 57 % | 24 % | 19 % | 69 % | 0 % |
+| rota | 76 % | 20 % | 4 % | 71 % | 0 % |
+| lottery | 16 % | 28 % | 56 % | 46 % | 0 % |
+
+*knowing* and *careless* never learn; their "judgement" is what they were born believing. A hive of the rule and a hive of
+*whole* have as many days of life, but nearly half of the rule's beings are killed or starve, a quarter of *whole*'s.
+
+| sheltered while an alarm stands | where guarding shelters: first third, last third; young, older | where studying shelters: first third, last third; young, older |
+|---|---|---|
+| told | 1.00, 1.00; 1.00, 1.00 | 1.00, 1.00; 1.00, 1.00 |
+| whole | 0.49, 0.61; 0.42, 0.63 | 0.27, 0.64; 0.37, 0.59 |
+| knowing | 0.45, 0.57; 0.42, 0.60 | 0.53, 0.73; 0.54, 0.71 |
+| fixed | 0.00, 0.00; 0.00, 0.00 | 0.28, 0.27; 0.09, 0.36 |
+| alone | 0.47, 0.52; 0.36, 0.58 | 0.03, 0.13; 0.05, 0.07 |
+| deaf | 0.25, 0.12; 0.10, 0.23 | 0.11, 0.31; 0.17, 0.28 |
+| instinct | 0.45, 0.57; 0.42, 0.60 | 0.02, 0.06; 0.03, 0.04 |
+| careless | 0.00, 0.00; 0.00, 0.00 | 0.03, 0.06; 0.03, 0.04 |
+| rota of fixed | 0.00, 0.00; 0.00, 0.00 | 0.31, 0.30; 0.31, 0.31 |
+| rota | 0.13, 0.13; 0.12, 0.14 | 0.15, 0.15; 0.15, 0.15 |
+| lottery | 0.50, nan; 0.42, 0.50 | 0.54, nan; 0.51, 0.54 |
+
+
+Of the pilot's conditions, in these hives: *fixed* beat its blind rota in 96 of 100 and lived to the last day in 94; *told*
+beat *fixed* in 45 of the 50 hives where guarding does not shelter; the longest run took 114 seconds; and *whole* fed on
+60.2 % of its days, again just above the 60 that the second condition allows.
+
+Looked at afterwards, not planned: the gain from what others tell lies where studying shelters (+1714 days, *whole* less
+*alone*, better in 48 of 50 hives) and not where guarding does (-69, better in 27 of 50). *whole* died out in three hives, all where
+guarding shelters, *alone* in none; with so few, chance can do that.
+
+## What it does not show
+
+- The world was made so that there is something to learn, and the mind so that it can learn that kind of thing: a table of 49
+  beliefs about which work meets which need. See "What is so by construction" above. What the study adds is how much it is
+  worth, that it comes from the others, and that little of what can be known is missed.
+- Nothing here invents a new kind of work, a new need or a new thought. The needs, the works and the way they are weighed are
+  given; what a being makes of its days are the beliefs.
+- Why learning pays where instinct is right is open.
+- One machine, one set of ancestors, one size of food. Another world may answer otherwise.
+
 # To see a hive
 
 ```
