@@ -8,8 +8,8 @@ authors:
     orcid: "https://orcid.org/0000-0003-2464-5439"
     affiliation: "Istanbul University, School of Business"
     email: "murat@yaslioglu.com"
-version: "2.1.0"
-doi: "10.5281/zenodo.25315281"
+version: "2.2.0"
+doi: "10.5281/zenodo.23831806"
 identifiers:
   - type: doi
     value: "10.5281/zenodo.25315281"
@@ -26,7 +26,7 @@ identifiers:
   - type: doi
     value: "10.5281/zenodo.23831807"
     description: "Version 1.0.0, behind the first version of the paper"
-date-released: "2026-12-17"
+date-released: "2026-12-23"
 license: MIT
 repository-code: "https://github.com/myaslioglu/tesseract-alife"
 abstract: >-
@@ -49,6 +49,12 @@ abstract: >-
   countermeasure sideways as well as to its children, against a growing
   attacker and a forger. It also adds a test suite and the paper's third
   version, which covers the three studies.
+  Version 2.2.0 adds evolve-6, stage 1, beings that choose: a world of small
+  beings in a hive that choose each day among seven works, from drives that
+  evolved and beliefs they learn from their days and from each other, a diary
+  page in Turkish and English, a pilot of five rounds, and a study planned
+  before its runs (11 arms in 100 fresh hives) with a row of measures for each
+  of its 1100 runs and its analysis scripts. It also carries the paper's fourth version.
 keywords:
   - artificial life
   - self-replication
@@ -62,3 +68,5 @@ keywords:
   - immune system
   - horizontal transfer
   - preregistration
+  - social learning
+  - decision making

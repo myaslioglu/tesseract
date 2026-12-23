@@ -27,6 +27,7 @@
 \newcommand{\doiOne}{10.5281/zenodo.23831807}
 \newcommand{\doiTwo}{10.5281/zenodo.23887768}
 \newcommand{\doiTwoOne}{10.5281/zenodo.23963156}
+\newcommand{\doiThree}{10.5281/zenodo.25315281}
 \newcommand{\doiAll}{10.5281/zenodo.23831806}
 \newcommand{\doilink}[1]{\href{https://doi.org/#1}{doi:#1}}
 \newcommand{\repo}{\url{https://github.com/myaslioglu/tesseract-alife}}
@@ -36,7 +37,7 @@
 \author{Muhsin Murat Ya\c{s}l{\i}o\u{g}lu\\
 \small School of Business, Istanbul University, Istanbul, T\"urkiye\\
 \small \href{mailto:murat@yaslioglu.com}{murat@yaslioglu.com} \quad ORCID \href{https://orcid.org/0000-0003-2464-5439}{0000-0003-2464-5439}\\[2pt]
-\small Version 3, December 2026}
+\small Version 4, December 2026}
 \date{\vspace{-1.6em}}
 
 \begin{document}
@@ -48,7 +49,7 @@ file that carries its own genome: an arithmetic program in one world, a small
 transformer with its weights, architecture and replay memory in the other.
 Organisms earn energy on a habitat drawn from the Mandelbrot set, reproduce
 with mutation, and may prey on foreign neighbours. We report the system's
-development from its original code in three steps, and three studies made
+development from its original code in three steps, and four studies made
 since. The first step repaired it
 (version~1): a kin rule had made predation impossible by construction, a
 function-preserving morph lets a brain grow a layer without forgetting, and
@@ -78,7 +79,16 @@ strength attacks a defence that each organism carries, populations that
 passed the defence sideways as well as to their children were breached less
 than populations that only inherited it (breach rate 0.515 against 0.791,
 $p=0.00003$), and the same channel left half of them wholly trapdoored by a
-forger.
+forger. The fourth study (version~2.2) turns from what organisms are to what
+they decide. In a hive bounded by its food, small beings choose for themselves
+each day among seven works, from drives that evolved and beliefs they learn,
+and what shelters them from storms differs from hive to hive. Where instinct
+is wrong about it, hives whose beings learn had 29\% more days of life in the
+second half of a run than the same beings by instinct alone (49 of 50 hives),
+and where it is right 5\% more (38 of 50). What shelters they learned mostly
+from each other and handed down to their children, and they ended close to
+beings born knowing it. The world was built to hold something no instinct
+could know.
 Code, run records and all versions are archived.
 \end{abstract}
 
@@ -124,7 +134,9 @@ version~2 apart: one asks how far a single brain gets when it is not told the
 depth, the other how much of selection is the ranking. The third asks a
 question of the same kind about another thing a lineage passes on, a defence
 against a growing attacker: does passing it sideways, between organisms that
-are not kin, add anything to inheriting it? In order, the paper
+are not kin, add anything to inheriting it? Version~2.2 turns the question round
+for beings that choose what to do with a day: what does learning within a
+life add to instincts that selection has already made? In order, the paper
 contributes:
 \begin{itemize}
 \item an audit of the original code: a kin rule that made predation
@@ -145,14 +157,20 @@ contributes:
   (version~2.1);
 \item evolve-4, an immune system: a defence passed sideways on top of
   inheritance lowers the breach rate, and the forger who shares the channel
-  leaves half of those populations wholly trapdoored (version~2.1).
+  leaves half of those populations wholly trapdoored (version~2.1);
+\item evolve-6, beings that choose among seven works and can say what moved
+  them: learning what helps in their own hive pays, most where instinct is
+  wrong, and what is hard to find is learned mostly from each other
+  (version~2.2).
 \end{itemize}
 The contribution is less a success story than an audit: building the controls
-changed what we can claim, twice, and of the three later primary tests two
-did not separate their arms. Section~\ref{sec:system} describes the
+changed what we can claim, twice, of the three primary tests of version~2.1
+two did not separate their arms, and the world of version~2.2 was rebuilt
+until there was something to learn in it, which Section~\ref{sec:beings}
+tells. Section~\ref{sec:system} describes the
 system as it is now, Section~\ref{sec:history} the steps that led to it,
 Sections~\ref{sec:v1} to~\ref{sec:twenty} the results of each step,
-Sections~\ref{sec:single} to~\ref{sec:immune} the three later studies, and
+Sections~\ref{sec:single} to~\ref{sec:beings} the four later studies, and
 Section~\ref{sec:discussion} what they imply.
 
 \section{System}\label{sec:system}
@@ -281,7 +299,9 @@ with the code and every run record of Sections~\ref{sec:deepens}
 and~\ref{sec:twenty}, and version~2.0.1 with the same code and this paper's
 second version. Version~2.1.0, released on 17 December 2026, holds the code
 and every run record of Sections~\ref{sec:single} to~\ref{sec:immune} and
-this paper, its third version. A concept DOI (\doilink{\doiAll}) stands for
+this paper's third version (\doilink{\doiThree}). Version~2.2.0, released on
+23 December 2026, adds the code and the measures of every run of
+Section~\ref{sec:beings} and this paper, its fourth version. A concept DOI (\doilink{\doiAll}) stands for
 all versions and resolves to the newest.
 
 Each of the three studies of version~2.1 has one document in the repository
@@ -296,11 +316,12 @@ that happened twice, in one run of evolve-3 under the energy rule and in the
 expression-world run of version~1; the archived records are left as they are.
 The repository now also holds \texttt{gate/}, a security tool built later
 from the structure of the immune system; it is a separate project and this
-paper does not cover it.
+paper does not cover it. The study of version~2.2 has its plan and results in
+\texttt{docs/EVOLVE6.md}, the plan committed before the first run.
 
 \begin{table*}[t]
 \centering\small
-\caption{The steps from the original code to version 2.1.0. PR: pull request
+\caption{The steps from the original code to version 2.2.0. PR: pull request
 in the repository.}
 \label{tab:history}
 \begin{tabularx}{\textwidth}{@{}l X X l@{}}
@@ -329,7 +350,11 @@ generations (Section~\ref{sec:ranking}) & PR 20\\
 evolve-4 & an immune system (\flag{immune}): a cassette in each genome, a
 cracker, a channel between organisms that are not kin, a forger & one hop, 7
 arms $\times$ 20 seeds (Section~\ref{sec:immune}) & PRs 21--27; release
-2.1.0, \doilink{\doiAll}\\
+2.1.0, \doilink{\doiThree}\\
+evolve-6 & a new world: a hive of beings that choose each day among seven
+works, a mind that learns which work meets which need, a diary of every life
+& a pilot of five rounds; 11 arms $\times$ 100 hives (Section~\ref{sec:beings}) &
+PRs 40--41; release 2.2.0, \doilink{\doiAll}\\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -1156,6 +1181,196 @@ were tuned on the pilot, detection is certain, and the brain at one hop is
 close to a constant. The results are about this simulated world at these
 values, and say nothing about the security of any real system.
 
+\section{Beings that choose, and learn from each other}\label{sec:beings}
+\textbf{Question.} So far an organism did what its runner told it: it
+trained, was scored, and bred. evolve-6 asks for small beings that decide for
+themselves what to do with a day, and puts to them the paper's question
+about selection turned round: what does learning within a life add to
+instincts that evolution has already made?
+
+\textbf{The hive.} A hive begins with twelve beings and lives for 400 days,
+bounded by nothing but its food. Each day every being does one of seven
+works: it feeds, studies, guards, repairs, helps, breeds or rests. It feeds
+by answering questions of one of three small crafts, each with a brain of its
+own (a transformer of width 16), so what it has learned is what it eats; the
+richness of the three foods follows the boundary of the Mandelbrot set, and
+those who come for one share it. Storms bring attacks. One that gets through
+costs energy, breaks the being's seal and spoils its brains day by day until
+it repairs itself. Work tires. And every hive has \emph{ways} of its own,
+drawn from its seed and told to no being: what shelters from a storm, how
+well rest mends, and how well study pays. In some hives a day on guard keeps
+nine attacks in ten out for three days, in the others a day of study does;
+without that shelter two attacks in ten fail.
+
+\textbf{The beings.} From its senses a being reads seven needs (hunger,
+curiosity, danger, hurt, care for others, the urge to breed, weariness) and
+feels each through a \emph{drive}, a weight and a threshold in its genes. By
+instinct each work meets its own need: feeding meets hunger, guarding meets
+danger. A being that learns holds a belief for every work and every need,
+how well the one meets the other \emph{here}. It is born with its parent's
+beliefs, the first with instinct's, and each day corrects them, by ridge
+regression on what was done, with a term for luck. The worth of a work is
+the sum over the needs of how strongly each is felt times how well the work
+is believed to meet it, and what is done is drawn close to the best. That is
+the structure proposed for goal-directed action in animals: a drive gives an
+outcome its value, and experience says which act brings it
+\cite{dickinson}. An attacked being leaves an alarm that the others sense,
+and the alarm says what it had done in those days and whether the attack was
+kept out. Each choice is recorded with the need or the belief that moved it,
+and a program tells a hive's life from these records (``I study: there is
+danger; I have learned that here studying keeps me safe'').
+
+\textbf{How the world came to be this one.} It was made, not found. A pilot
+of five rounds came first. In its second round all hives lived by the same
+laws, and there a mind that learned the value of its choices added nothing
+to instinct: evolution had written those laws into the instincts already.
+Hives were then given ways of their own, and the mind was rebuilt as the
+table of beliefs above. The third round met its conditions in twelve hives
+and failed two of them in twenty-eight others that a reviewer ran; the
+founding of hives was made safer. The fourth stood. In the fifth a limit of
+forty beings was taken away, because it had hidden differences between good
+hives; one of five conditions then failed by a hair (no work was to fill
+more than 60\% of a learning hive's days, and feeding filled 60.1\%), and
+the author let it stand. All rounds used other seeds than the study, and
+nothing was changed after them.
+
+\begin{table*}[t]
+\centering\small
+\caption{evolve-6: the arms, and what became of a hundred hives each. Days
+lived: by all beings of a hive together, days 201 to 400, means over fifty
+hives of each kind. Killed or starved: share of all deaths. Three more arms
+choose without regard to the being's state, two rotas and a lottery; they are
+in the text.}
+\label{tab:beings}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lp{0.44\textwidth}cccc@{}}
+\toprule
+ & & \multicolumn{2}{c}{days lived where shelter is} & hives & killed or\\
+arm & what it is & guarding & studying & died out & starved\\
+\midrule
+told & one hand-written rule, told what shelters in its hive & 10537 & 12122 & 1 & 15\%\\
+whole & drives and a mind that learns from its days and from the alarms & 9202 & 11059 & 3 & 24\%\\
+fixed & the hand-written rule, untold; it never stands guard & 8677 & 10788 & 6 & 45\%\\
+alone & \emph{whole}, but an alarm says nothing of its author & 9271 & 9345 & 0 & 28\%\\
+deaf & \emph{whole}, but it hears the hive of another day & 8338 & 9855 & 2 & 30\%\\
+knowing & \emph{instinct}, born knowing what shelters in its hive & 8762 & 11158 & 1 & 23\%\\
+instinct & the same beings, which never learn & 8762 & 8589 & 2 & 28\%\\
+careless & \emph{instinct} that answers danger with nothing & 7959 & 8789 & 1 & 32\%\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Design.} Eleven arms (Table~\ref{tab:beings}) in the same hundred
+fresh hives, fifty of each kind: the first fifty seeds from 1001 up in which
+guarding shelters and the first fifty in which studying does, which follows
+from the seed before anything has run. In one hive every arm meets the same
+food, storms and ways. The opponents were made as strong as we could.
+Instincts were evolved in hives of both kinds by instinct alone, for twelve
+rounds of sixteen hives, and the ancestors of all arms are the best of
+sixteen draws from the last round's living; the rule's thresholds are the
+best of 64 settings, on other seeds. The main number is the days lived by
+all beings of a hive together from day 201 to day 400; a hive that dies out
+counts with what it lived then, mostly nothing. Two main tests compare
+\emph{whole} with \emph{instinct}, one for each kind of hive, and seven
+second tests were named (Table~\ref{tab:beings2}); all are paired by hive,
+two-sided and exact, by Wilcoxon's signed-rank test \cite{wilcoxon}, with
+Holm's correction within each family \cite{holm}. The plan, with its seeds,
+and the scripts were committed before the study's first run.
+
+\begin{table}[t]
+\centering\small
+\caption{The nine planned tests of evolve-6: mean difference in days lived,
+with a 95\% bootstrap interval, hives in which the first arm did better and
+worse, and $p$ after Holm's correction. (s), (g): the 50 hives where
+studying or guarding shelters; else all 100. Above the line the two main
+tests.}
+\label{tab:beings2}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+comparison & difference & better, worse & Holm\\
+\midrule
+whole $-$ instinct (s) & $+2471$ $[2120, 2834]$ & 49, 1 & $<10^{-13}$\\
+whole $-$ instinct (g) & $+440$ $[266, 615]$ & 38, 11 & 0.00002\\
+\midrule
+whole $-$ alone & $+823$ $[493, 1118]$ & 75, 25 & $<10^{-8}$\\
+whole $-$ deaf & $+1034$ $[756, 1281]$ & 91, 9 & $<10^{-17}$\\
+knowing $-$ instinct (s) & $+2569$ $[2218, 2936]$ & 50, 0 & $<10^{-13}$\\
+whole $-$ knowing (s) & $-98$ $[-306, 105]$ & 19, 31 & 0.65\\
+careless $-$ instinct (s) & $+200$ $[-55, 463]$ & 28, 22 & 0.49\\
+whole $-$ fixed & $+398$ $[37, 836]$ & 49, 50 & 0.65\\
+told $-$ fixed & $+1597$ $[1213, 2057]$ & 92, 8 & $<10^{-23}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{fig_evolve6.png}
+\caption{evolve-6: how often a being that is not hurt is sheltered while an
+alarm stands, in eight parts of a run, means over fifty hives. Where
+studying shelters (left), a hive that learns begins like instinct and ends
+near those born knowing. Where guarding shelters (right), \emph{knowing} is
+\emph{instinct}.}
+\label{fig:beings}
+\end{figure*}
+
+\textbf{Results.} \textbf{Main tests:} \emph{whole} had more days of life
+than \emph{instinct} in both kinds of hive, by 2471 days (29\%) where
+instinct is wrong about what shelters and by 440 (5\%) where it is right.
+Over all 400 days, descriptively, the gains are 20\% and 4\%. The second gain
+cannot be the shelter, which instinct knows there. A being also learns how
+well a meal, a rest and a day of study serve it in its hive, but no planned
+arm takes that apart.
+
+The second tests say more of the first gain. What shelters, beings learn
+mostly from each other: without what the attacked tell, a hive has 823 days
+fewer, and Figure~\ref{fig:beings} shows that beings who learn from their own
+days alone hardly find the shelter; where studying shelters, \emph{alone} has
+three tenths of \emph{whole}'s gain. The alarm has to be their own day's:
+beings that hear another day's hive have 1034 days fewer, for what they hear
+still teaches them what shelters, but sends them to shelter on the wrong
+days. What there is to know about shelter is worth 2569 days. A hive that
+learns ends close to one born knowing: days 201 to 400 do not tell the two
+apart. That does not say that nothing is missed. \emph{Whole} also learns what
+\emph{knowing} never does, about meals, rest and study, and it needs time to
+find the shelter; over all 400 days it has 333 days fewer. And it is not only
+that beings stop guarding to no end: to answer danger with nothing was not
+told apart from instinct.
+
+By this number the beings and the rule written by hand are not told apart;
+one is ahead in 49 hives, the other in 50. They differ in how they live: of
+the rule's beings 45\% are killed or starve, of \emph{whole}'s 24\%. Told
+what shelters, the rule gains 1597 days and is the best arm of all.
+
+A child is born believing what its parent believed, and in the second half of
+a run nearly every being that studies because of danger was born with that
+belief: its line had learned it. The pilot's conditions, in these hives: the
+rule beat a rota that does the same amounts of each work without regard to
+the being's state in 96 of 100, so reading one's state pays; a lottery among
+what is possible died out in every hive; and feeding again filled just over
+60\% of \emph{whole}'s days.
+
+\textbf{After the study.} A reader who had no part in it recomputed every
+number of the write-up from the records of all 1100 runs, and then ran arms
+of their own in forty more hives of each kind. These are not planned tests.
+The main differences repeated ($+2499$ and $+361$). Where guarding shelters,
+beings that learn only what meals, rest and study bring gained 597 days
+$[351, 862]$ over instinct, and beings that learn only about danger nothing
+($-30$ $[-318, 249]$): so there the gain is the first kind of lesson. Where
+studying shelters, \emph{whole} whose children are born believing instinct
+gained 1563 days, 936 fewer than \emph{whole} $[664, 1210]$: that is what a
+line hands down, and learning within a life pays without it as well.
+
+\textbf{What this shows, and what it does not.} That such a mind finds out
+which work shelters is by construction: the world was made to hold something
+no instinct could know, and the mind to learn that kind of thing. What the
+study adds is how much the knowledge is worth and where it comes from. The
+mind is a table of 49 beliefs; needs, works and the way they are weighed are
+given, and nothing here invents a new one. The ancestors were chosen among
+beings that cannot learn, which leans against \emph{whole}. One world, one set
+of ancestors and one machine were used.
+
 \section{Discussion}\label{sec:discussion}
 \subsection{Version 1}
 Tesseract's lineages are Lamarckian: a child starts where its parent's
@@ -1269,6 +1484,28 @@ The immune system is a model. Its strength is a formula at toy sizes and its
 runner holds every key, so the results say nothing about the security of any
 real system.
 
+\subsection{Version 2.2: what learning is for}
+For most of this paper learning is given and the question is what selection
+adds. evolve-6 asks it the other way round, and the answer depended on the
+world before it depended on the mind. Where every hive lived by the same
+laws, evolution had them in the instincts and learning had nothing to add.
+Where hives differ in what works, and stay as they are for a life, it did.
+That is an old expectation about animals: learning is favoured where the
+world changes between lives and holds within one \cite{stephens}.
+
+\textbf{One life is short.} A being meets some five attacks before it dies,
+too few to tell a shelter from luck, and beings left to their own days hardly
+found it. A hive sees more than that in a day of storm. What made this lesson
+pay was that each being's days became the others' as well, and that what was
+found was handed down. Learning from others need
+not help a population when they have nothing of their own to tell
+\cite{rogers}; here every tale is something that happened to its teller.
+
+\textbf{Knowing is not the whole of living well.} A simple rule that knows
+nothing of its hive was not told apart from beings that learned its secret:
+it has children faster than it loses them. The main number cannot see the
+difference; how the beings died can.
+
 \subsection{Uses}
 Tesseract is a laboratory for evolving learners: what survival ranks and how
 reliably it is measured, the kin
@@ -1288,7 +1525,7 @@ mutation can add a layer, and an organism needs a minimum of energy to leave
 heirs, so questions of evolutionary economics and organisational ecology
 \cite{nelson,hannan} can be asked here as an analogy, not a calibrated model
 of firms. For teaching, every organism is a file a student can open, and
-evolve-3 is a planned experiment with its flaws in view; the three later
+evolve-3 is a planned experiment with its flaws in view; the four later
 studies committed their plans before the first run, keep plan and results in
 one document, and report two primary tests that did not separate their arms
 as exactly that. The immune system offers a small world in which to ask when
@@ -1327,7 +1564,22 @@ constant; its detection is certain and its cryptography a formula at toy
 sizes. The split of its main arm into collapsed and other seeds is made by
 an outcome and rests on ten seeds a side.
 
+In version~2.2 the world, the mind and the opponents were all built by the
+same hand, and tuned on a pilot whose third round had passed on too few
+hives. The study's main number counts days of life and not how they are
+lived. Its beings are tables of beliefs over works and needs fixed in
+advance, its attacks and shelters are chances and not mechanisms, and what
+is said of inheritance and of the gain where instinct is right rests on arms
+that were added after the study.
+
 \subsection{What comes next}
+For the beings, three steps are planned in the order the author wants them:
+beings that know themselves, their state, their strengths and what was done
+to them; a memory of the hive that outlives its members, so that later
+generations start wiser, and a colony that lives on without end; and beings
+that tell the person who keeps them what they saw and why they acted, and
+learn from the answer.
+
 Two of the steps the second version asked for have been taken: the lottery
 that respects the energy floor and the single brain that grows a layer
 whenever it stalls. Each leaves a sharper question. To take ``selection''
@@ -1361,9 +1613,11 @@ The repository is \repo.
   Version 2.0.1, the same code with this paper's second version:
   \doilink{\doiTwoOne}.
 \item Version 2.1.0, the code and every run record of
-  Sections~\ref{sec:single} to~\ref{sec:immune}, with this version of the
-  paper: \doilink{\doiAll}, the DOI of all versions, which resolves to the
-  newest.
+  Sections~\ref{sec:single} to~\ref{sec:immune}, with this paper's third
+  version: \doilink{\doiThree}.
+\item Version 2.2.0, the code of Section~\ref{sec:beings} and the measures of
+  each of its runs, with this version of the paper: \doilink{\doiAll}, the
+  DOI of all versions, which resolves to the newest.
 \item Run records: \texttt{data/neural/} and \texttt{data/expression/}
   (version~1), \texttt{data/evolve2/}, \texttt{data/evolve3/},
   \texttt{data/single\_brain/}, \texttt{data/ranking/} and
@@ -1391,6 +1645,14 @@ The repository is \repo.
   write the figures to \texttt{docs/img/} (the paper folder holds copies).
   The scripts that made the runs are \texttt{docs/run\_single\_brain.py},
   \texttt{docs/run\_ranking.py} and \texttt{docs/run\_evolve4.py}.
+\item Section~\ref{sec:beings}: the pilot, the plan and the results in
+  \texttt{docs/EVOLVE6.md}; a row of measures for each of the 1100 runs and
+  the pilot's five rounds in \texttt{data/evolve6/}; its tests, tables and
+  figures from \texttt{python3 docs/make\_evolve6.py}; the runs were made by
+  \texttt{docs/run\_evolve6.py}, those of the arms added afterwards by
+  \texttt{docs/extra\_evolve6.py}. The day-by-day records (1.9 GB) are not
+  archived; \texttt{beings.py} makes any of them again, to the byte on the
+  same kind of machine, and \texttt{diary.py} tells it as a page.
 \item Tests: \texttt{python3 -m unittest discover -s tests}. They compare
   small worlds with the records in \texttt{tests/golden/}, and what each
   analysis script prints with \texttt{tests/expected/}, where the one
@@ -1401,7 +1663,7 @@ Each run's settings are stored next to its records, and since version~2.1
 they name the code that made the run. A seed fixes every random draw in the
 neural world, but what it gives depends on the processor: the runs of
 evolve-3 were made on processors with AVX-512 and the new runs of the
-ranking study and of evolve-4 on an Apple M4, and on another kind of
+ranking study, of evolve-4 and of evolve-6 on an Apple M4, and on another kind of
 processor the same seed goes another way after a few hundred SGD steps. The
 expression world is not seeded.
 
@@ -1435,6 +1697,10 @@ expression world is not seeded.
 \bibitem{mccloskey} M.~McCloskey and N.~J. Cohen. Catastrophic interference in connectionist networks: the sequential learning problem. \emph{Psychology of Learning and Motivation}, 24:109--165, 1989.
 \bibitem{nelson} R.~R. Nelson and S.~G. Winter. \emph{An Evolutionary Theory of Economic Change}. Belknap Press of Harvard University Press, 1982.
 \bibitem{hannan} M.~T. Hannan and J.~Freeman. The population ecology of organizations. \emph{American Journal of Sociology}, 82(5):929--964, 1977.
+\bibitem{dickinson} A.~Dickinson and B.~Balleine. Motivational control of goal-directed action. \emph{Animal Learning \& Behavior}, 22(1):1--18, 1994.
+\bibitem{stephens} D.~W. Stephens. Change, regularity, and value in the evolution of animal learning. \emph{Behavioral Ecology}, 2(1):77--89, 1991.
+\bibitem{rogers} A.~R. Rogers. Does biology constrain culture? \emph{American Anthropologist}, 90(4):819--831, 1988.
+\bibitem{wilcoxon} F.~Wilcoxon. Individual comparisons by ranking methods. \emph{Biometrics Bulletin}, 1(6):80--83, 1945.
 \bibitem{kinniment} M.~Kinniment et al. Evaluating language-model agents on realistic autonomous tasks. arXiv:2312.11671, 2023.
 \bibitem{poet} R.~Wang, J.~Lehman, J.~Clune, and K.~O. Stanley. Paired open-ended trailblazer (POET): endlessly generating increasingly complex and diverse learning environments and their solutions. arXiv:1901.01753, 2019.
 \end{thebibliography}
