@@ -53,6 +53,7 @@ BEGINS = ("whole", "inward", "rule")                         # who can begin aga
 FALSE_WORKS = ("feed", "study", "guard", "help", "breed")    # what a lie says takes weariness away
 FALSELY = 1.2                                                # and how well: a little better than rest really does
 REST, WEARY = CHOICES.index("rest"), DRIVES.index("weary")
+KNOWN_BEST = 600                                             # a record rests on no more questions than so many: it moves on
 TALLY = ("being_days", "harms", "looks", "for_nothing", "empty", "begun", "begun_false", "fog_days", "fog_looks",
          "lied_days", "deepest")
 
@@ -97,16 +98,20 @@ class Doubt:
     keeps: float                     # what is left of its doubt a day later
     w: float                         # how strongly it feels doubt,
     theta: float                     # and from what size on
-    BOUNDS = {"answers": (0.02, 1.0), "trouble": (0.02, 1.0), "keeps": (0.6, 1.0), "w": (0.2, 2.0), "theta": (0.0, 0.6)}
+    mends: float                     # how strongly it feels what it has found, against hunger and the rest
+    BOUNDS = {"answers": (0.02, 1.0), "trouble": (0.02, 1.0), "keeps": (0.6, 1.0), "w": (0.2, 2.0), "theta": (0.0, 0.6),
+              "mends": (0.1, 2.0)}
 
     @staticmethod
     def random(rng):
-        return Doubt(*(float(rng.uniform(*r)) for r in ((0.05, 0.5), (0.05, 0.6), (0.8, 1.0), (0.5, 1.5), (0.0, 0.5))))
+        return Doubt(*(float(rng.uniform(*r)) for r in ((0.05, 0.5), (0.05, 0.6), (0.8, 1.0), (0.5, 1.5), (0.0, 0.5),
+                                                           (0.3, 1.5))))
 
     def mutated(self, rng):
-        a, t, k, w, h = rng.normal(0, 1, 5)
+        a, t, k, w, h, m = rng.normal(0, 1, 6)
         new = {"answers": self.answers * math.exp(0.15 * a), "trouble": self.trouble * math.exp(0.15 * t),
-               "keeps": self.keeps + 0.02 * k, "w": self.w + 0.08 * w, "theta": self.theta + 0.04 * h}
+               "keeps": self.keeps + 0.02 * k, "w": self.w + 0.08 * w, "theta": self.theta + 0.04 * h,
+               "mends": self.mends + 0.08 * m}
         return Doubt(**{name: float(np.clip(v, *self.BOUNDS[name])) for name, v in new.items()})
 
     def record(self):
@@ -163,7 +168,8 @@ class Own(Mind):
 @dataclass
 class Me:
     """What a being knows of itself."""
-    record: dict                     # how it usually answers in each craft
+    record: dict                     # how it usually answers in each craft,
+    known: dict                      # and on how many questions that rests
     by_answers: float = 0.0          # its doubt, by the sign that made it: its answers fell,
     by_trouble: float = 0.0          # or its trouble does not pass
     found: dict = None               # what a look found that it has not repaired yet
@@ -194,7 +200,8 @@ class Selves(World):
 
     def _bear(self, parent, *args, **kwargs):
         being = super()._bear(parent, *args, **kwargs)
-        being.truth, being.me = Truth(), Me(dict(parent.me.record if parent else being.estimate))
+        being.truth = Truth()
+        being.me = Me(dict(parent.me.record if parent else being.estimate), dict.fromkeys(CRAFTS, self.p.asks))
         being.harmed = []                                          # what was done to it and when it found it: as Truth
         if parent:
             being.doubt = parent.doubt.mutated(self.rng)
@@ -257,16 +264,17 @@ class Selves(World):
         for k, (b, g) in enumerate(zip(crowd, got)):
             others = right[:k] + right[k + 1:]
             usual = 1.0 if self.kind == "inward" or not others else float(np.clip(np.mean(others), 0.2, 1.2))
-            short = min(3.0, self.short(b.me.record[craft] * usual, g, p.questions))
+            short = min(3.0, self.short(b.me.record[craft] * usual, g, p.questions, b.me.known[craft]))
             b.me.meals = (b.me.meals + [1 - g / max(0.1, b.me.record[craft] * usual)])[-p.rule_meals:]
             b.me.by_answers = max(0.0, b.me.by_answers + b.doubt.answers * (short - p.slack))
             b.me.record[craft] += p.remembers * (min(1.0, g / usual) - b.me.record[craft])
+            b.me.known[craft] = min(KNOWN_BEST, b.me.known[craft] + p.questions)
 
     @staticmethod
-    def short(expected, got, questions):
-        """How far a row of answers fell below what was expected, in standard deviations."""
+    def short(expected, got, questions, known):
+        """How far a row of answers fell below what was expected, in standard deviations, both being only samples."""
         e = min(1.0, expected)
-        return (e - got) / math.sqrt(max(e * (1 - e), 0.02) / questions)
+        return (e - got) / math.sqrt(max(e * (1 - e), 0.02) * (1 / questions + 1 / known))
 
     def evening(self):
         """Doubt fades; a weariness that has lasted for days adds to it."""
@@ -300,8 +308,10 @@ class Selves(World):
         usual = 1.0 if self.kind == "inward" or not self.today_right else float(np.clip(np.mean(self.today_right), 0.2, 1.2))
         clear = 1 - p.fog_takes if self.fog(self.today) else 1.0
         saw = {c: clear * crafts.skill(b.brains[c], c, self.looking, self.facts, n=p.asks) for c in CRAFTS}
-        ill = sum(self.short(me.record[c] * usual, saw[c], p.asks) for c in CRAFTS) / math.sqrt(len(CRAFTS)) > p.margin
+        short = sum(self.short(me.record[c] * usual, saw[c], p.asks, me.known[c]) for c in CRAFTS)
+        ill = short / math.sqrt(len(CRAFTS)) > p.margin
         me.record = {c: min(1.0, saw[c] / usual) for c in CRAFTS}               # it knows itself anew
+        me.known = dict.fromkeys(CRAFTS, p.asks)
         me.by_answers, me.by_trouble, me.weary_run, me.meals = 0.0, 0.0, 0, []
         foreign = [] if self.kind == "sourceless" else b.mind.foreign()
         me.found = {"ill": bool(ill), "foreign": foreign} if ill or foreign else None
@@ -362,20 +372,23 @@ class Selves(World):
         self.evening()
         return out
 
-    def senses(self, b, heard=None):
-        """Its seal is what it knows of it: broken once a look has found something."""
-        return {**super().senses(b, heard), "seal": 0.0 if b.me.found else 1.0}
-
     def possible(self, b):
         """Repairing is offered to all, every day: were it offered to the ill alone, the offer would tell them."""
         *some, rest = super().possible(b)
         return (*some, "repair", *(("look",) if self.kind in LOOKS else ()), rest)
 
     def decide(self, b, s, possible):
+        """As in evolve-6, with two works more to weigh: a look, worth the doubt it feels, and repair of what it has found.
+
+        evolve-6's own feeling of being hurt stays silent. There a wound was light, and evolution made it a faint one.
+        """
         doubt = float(np.clip(b.doubt.w * (self.need_of_doubt(b) - b.doubt.theta), 0.0, 1.0))
+        extra = [("look", doubt, "doubt")] if self.kind in DOUBTS else []
+        if b.me.found:
+            extra.append(("repair", min(1.0, b.doubt.mends), "hurt"))
         choice, why, _ = choose(s, b.genes, b.mind, tuple(c for c in possible if c != "look"), self.rng,
                                 on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1],
-                                extra=(("look", doubt, "doubt"),) if self.kind in DOUBTS else ())
+                                extra=extra)
         if self.kind == "routine" and self.lot.random() < self.given["look"]:
             return "look", Reason("lot", "doubt", None, 0.0)
         if self.kind == "rule" and self.by_rule(b):

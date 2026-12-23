@@ -103,7 +103,7 @@ class NoLeak(unittest.TestCase):
             self.assertEqual(w.possible(b), before)
 
 
-SURE = Doubt(answers=0.2, trouble=0.4, keeps=1.0, w=1.5, theta=0.2)
+SURE = Doubt(answers=0.2, trouble=0.4, keeps=1.0, w=1.5, theta=0.2, mends=1.0)
 
 
 def able(arm="whole", seed=7, **numbers):
@@ -146,6 +146,21 @@ class Doubting(unittest.TestCase):
             w.ate("count", [b], [0.5])
         self.assertGreater(w.need_of_doubt(b), 0.5)
 
+    def test_a_record_that_rests_on_little_is_trusted_little(self):
+        doubt = {}
+        for known in (16, 600):
+            w = able()
+            b = w.alive[0]
+            b.me.record["count"], b.me.known["count"] = 0.8, known
+            w.ate("count", [b], [0.5])
+            doubt[known] = b.me.by_answers
+            self.assertEqual(b.me.known["count"], min(600, known + w.p.questions))
+        self.assertGreater(doubt[600], 1.5 * doubt[16])
+        w.look(b)
+        self.assertEqual(b.me.known, dict.fromkeys(CRAFTS, w.p.asks))
+        b.me.known["count"] = 500
+        self.assertEqual(w._child(b).me.known, dict.fromkeys(CRAFTS, w.p.asks))    # its brain is not quite its parent's
+
     def test_inward_doubts_in_fog_and_whole_does_not(self):
         looks = {}
         for arm in ("whole", "inward"):
@@ -170,7 +185,7 @@ class Doubting(unittest.TestCase):
         d = Doubt.random(rng)
         for _ in range(400):
             d = d.mutated(rng)
-            self.assertTrue(0.02 <= d.answers <= 1 and 0.02 <= d.trouble <= 1 and 0.6 <= d.keeps <= 1 and 0.2 <= d.w <= 2 and 0 <= d.theta <= 0.6, d)
+            self.assertTrue(0.02 <= d.answers <= 1 and 0.02 <= d.trouble <= 1 and 0.6 <= d.keeps <= 1 and 0.2 <= d.w <= 2 and 0 <= d.theta <= 0.6 and 0.1 <= d.mends <= 2, d)
         self.assertEqual(Doubt.read(json.loads(json.dumps(d.record()))).record(), d.record())
 
 
@@ -253,6 +268,18 @@ class Looking(unittest.TestCase):
         w.day()
         self.assertGreaterEqual(sum(b.counts.get("look", 0) for b in w.alive[:6]), 4)
         self.assertGreaterEqual(sum(b.counts["repair"] for b in w.alive[6:]), 4)
+
+    def test_how_soon_it_repairs_what_it_found_is_in_its_genes(self):
+        days = {}
+        for mends in (0.1, 2.0):
+            w = able()
+            for b in w.alive:
+                b.doubt, b.me.found, b.energy = dataclasses.replace(SURE, mends=mends), {"ill": True, "foreign": []}, 8.0
+            w.today = 0
+            w.run(2)
+            days[mends] = sum(b.counts["repair"] for b in w.alive + w.dead)
+        self.assertGreaterEqual(days[2.0], 10)
+        self.assertLessEqual(days[0.1], 4)
 
     def test_told_mends_within_days_and_blind_never(self):
         for arm, mended in (("told", True), ("blind", False)):
@@ -421,7 +448,7 @@ class Deceived(unittest.TestCase):
 class OtherArms(unittest.TestCase):
     def test_routine_looks_as_often_as_it_is_given_and_not_by_its_state(self):
         looks = days = begun = empty = 0
-        for seed in range(3):
+        for seed in range(6):
             w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.05, "again": 0.5}).run(150)
             looks, days = looks + w.tally["looks"], days + w.tally["being_days"]
             begun, empty = begun + w.tally["begun"], empty + w.tally["empty"]
@@ -498,7 +525,7 @@ class Counts(unittest.TestCase):
         self.assertEqual([h["found"] for h in b.harmed], [1, None])
 
     def test_a_measured_hive(self):
-        w = hive("whole", days=80, harm_poison=1 / 40, harm_lie=1 / 40)
+        w = Selves(Numbers(**EASY, harm_poison=1 / 40, harm_lie=1 / 40), 7, "whole", doubt=[SURE.record()]).run(80)
         m = selves.measure(w)
         self.assertEqual(m["main"], sum(r["alive"] for r in w.records if r["day"] > 40))
         self.assertEqual(m["first"] + m["main"], sum(r["alive"] for r in w.records))
