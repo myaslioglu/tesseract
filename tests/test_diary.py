@@ -113,8 +113,8 @@ class Page(unittest.TestCase):
 
     def test_the_page_says_what_is_true_in_this_hive(self):
         html = self.page(days=5)
-        self.assertTrue(re.search(r"In this hive (standing guard|feeding|resting) shelters from a storm", html))
-        self.assertTrue(re.search(r"Bu kovanda fırtınadan (nöbet tutmak|beslenmek|dinlenmek) koruyor", html))
+        self.assertTrue(re.search(r"In this hive (standing guard|studying) shelters from a storm", html))
+        self.assertTrue(re.search(r"Bu kovanda fırtınadan (nöbet tutmak|çalışmak) koruyor", html))
 
     def test_a_colony_that_died_out_is_told(self):
         html = self.page(days=60, upkeep=20.0)

@@ -321,7 +321,7 @@ instinct can know, and a being has to learn it by living.
 
 | way | what it may be |
 |---|---|
-| what shelters from a storm | standing guard, going out to feed, or resting; only that work keeps an attack from getting through |
+| what shelters from a storm | standing guard, or studying (to know the attack); a day of it keeps most attacks out for three days, and nothing else does |
 | how rest mends | quickly or slowly |
 | how study pays | well or poorly |
 
@@ -331,20 +331,22 @@ The ancestors are evolved in hives of every kind, so their instincts are the bes
 every day of every being in the hive to learn from, and a mind good at feeling well stopped having children. In its
 place: a being learns **which work meets which need here**. It is born believing its instincts (each work meets its own
 need: feeding hunger, guarding danger), or what its parent had learned. Each day tells it something: how much a meal
-filled it, how much a rest restored it, how much a study day taught it, and, when it was attacked, whether what it was
-doing kept it safe. The value of a choice is the sum, over its needs, of how strongly it feels the need times how well it
-believes the work meets it.
+filled it, how much a rest restored it, how much a study day taught it, and, when it was attacked, whether what it had
+done in those days kept it safe. The value of a choice is the sum, over its needs, of how strongly it feels the need
+times how well it believes the work meets it.
 
 - It is still approach C: drives in the body say what matters, a learned mind says what helps.
-- Every value is still a sum of parts the being can name, and its reason is what moved it: "I rest: I have learned that
-  resting keeps me safe here."
+- Every value is still a sum of parts the being can name, and its reason is what moved it: "I study: there is danger; I
+  have learned that here studying keeps me safe."
 - At birth instinct decides, and experience takes over with the days, as designed; how fast is a gene.
 - A choice is called judgement when experience changed it: when the being did not do what instinct alone would have done.
-- *instinct* is the same being that never learns.
+- A being feels as safe as it believes in what it has done. *instinct* is the same being that never learns.
+- **An alarm says what its author had done and whether it kept the attack out,** and the others learn from that as from
+  their own days. One being sees some seven attacks in its life; a hive sees that many in a day of storm.
 - How well a being feels is recorded and no longer steers it, so the gene for its children's lot goes.
 
-**Two arms more:** *told*, the fixed rule that is told what shelters in its hive: what knowing is worth. *telling*, *whole*
-with alarms that say what their author was doing and whether it held: do beings learn from each other?
+**Two arms more:** *told*, the fixed rule that is told what shelters in its hive: what knowing is worth. *alone*, *whole*
+without what the others tell: what learning from each other is worth.
 
 **One condition more** for the pilot: where guarding does not shelter, *told* beats *fixed* in at least five of six
 hives. Then there is something to learn, and the study's main question means something.

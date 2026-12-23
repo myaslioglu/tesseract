@@ -34,7 +34,7 @@ from crafts import CRAFTS                                 # noqa: E402
 from mind import CHOICES, DRIVES                          # noqa: E402
 from world_net import code_version                        # noqa: E402
 
-FIRST = ("whole", "instinct", "fixed", "told", "lottery", "deaf", "telling")
+FIRST = ("whole", "alone", "instinct", "fixed", "told", "lottery", "deaf")
 ROTAS = (("rota", "whole"), ("rota of fixed", "fixed"))   # a rota, and whose amounts of work it does
 YOUNG, OLD = 15, 30                                        # up to this day of its life, and from the day after this one
 ALARMED = 0.3                                              # an alarm this strong counts as one
@@ -92,20 +92,28 @@ def turn(days, rows):
     return (float(np.mean(before)) if before else None, float(np.mean(after)) if after else None, storms)
 
 
-def sheltering(rows, shelter, first, last):
-    """How often the unhurt do what shelters while the alarm stands, on days `first` to `last`; None if it never did."""
-    did = [r["choice"] == shelter or (shelter == "guard" and r["senses"]["guarded"] > 0) for r in rows
-           if first <= r["day"] <= last and r["senses"]["alarm"] > ALARMED and r["senses"]["seal"] == 1]
-    return float(np.mean(did)) if did else None
+def alarmed(rows, first, last):
+    """The days of the unhurt while the alarm stands, from day `first` to `last`."""
+    return [r for r in rows if first <= r["day"] <= last and r["senses"]["alarm"] > ALARMED and r["senses"]["seal"] == 1]
 
 
-def early_and_late(rows, shelter):
-    """How often a being does what shelters while the alarm stands, in its first days and in its later ones."""
+def share(found):
+    found = list(found)
+    return float(np.mean(found)) if found else None
+
+
+def sheltered(rows, first, last):
+    """How often the unhurt are sheltered while the alarm stands, by what does shelter in their hive; None without alarms."""
+    return share(r["sheltered"] for r in alarmed(rows, first, last))
+
+
+def early_and_late(rows):
+    """How often a being is sheltered while the alarm stands, in its first days and in its later ones."""
     began = {}
     for r in rows:
         began[r["id"]] = min(r["day"], began.get(r["id"], r["day"]))
     aged = [dict(r, day=r["day"] - began[r["id"]] + 1) for r in rows]
-    return sheltering(aged, shelter, 1, YOUNG), sheltering(aged, shelter, OLD + 1, 10_000)
+    return sheltered(aged, 1, YOUNG), sheltered(aged, OLD + 1, 10_000)
 
 
 def verdict(runs, days):
@@ -164,9 +172,10 @@ def measure(folder, first):
         "wellbeing": float(np.mean([r["wellbeing"] for r in rows])),
         "shares": shares(days), "shares_by_day": {k: shares(v) for k, v in kinds.items()},
         "information": information([(strongest(r), r["choice"]) for r in rows]),
-        "turn": turn(days, rows), "early_and_late": early_and_late(rows, shelter),
-        "sheltering": [sheltering(rows, shelter, 1, third), sheltering(rows, shelter, config["days"] - third + 1, config["days"])],
-        "guarding": [sheltering(rows, "guard", 1, third), sheltering(rows, "guard", config["days"] - third + 1, config["days"])],
+        "turn": turn(days, rows), "early_and_late": early_and_late(rows),
+        "sheltered": [sheltered(rows, 1, third), sheltered(rows, config["days"] - third + 1, config["days"])],
+        "guarding": [share(r["choice"] == "guard" for r in alarmed(rows, a, b))
+                     for a, b in ((1, third), (config["days"] - third + 1, config["days"]))],
         "by": {k: n / len(rows) for k, n in sorted(Counter(r["by"] for r in rows).items())}}
 
 
@@ -190,7 +199,7 @@ def table(runs):
         got = [v for v in (get(r) for r in rows) if v is not None]
         return float(np.mean(got)) if got else float("nan")
     lines = ["%-14s %18s %6s %6s %6s %6s %5s  %-14s %6s %6s %5s  %-13s %-15s" % (
-        "arm", "main (least-most)", "fed", "lasted", "lived", "child", "gens", "lore/count/rec", "bits", "energy", "well", "guard turn", "shelters young > old")]
+        "arm", "main (least-most)", "fed", "lasted", "lived", "child", "gens", "lore/count/rec", "bits", "energy", "well", "guard turn", "sheltered young > old")]
     for a in arms:
         rows = of[a]
         main = [r["main"] for r in rows]
@@ -201,13 +210,13 @@ def table(runs):
             mean(rows, lambda r: r["energy"]), mean(rows, lambda r: r["wellbeing"]),
             mean(rows, lambda r: r["turn"][0]), mean(rows, lambda r: r["turn"][1]),
             mean(rows, lambda r: r["early_and_late"][0]), mean(rows, lambda r: r["early_and_late"][1])))
-    lines += ["", "by what shelters: main number; sheltering in an alarm, first third > last third; guarding, the same"]
+    lines += ["", "by what shelters: main number; share sheltered in an alarm, first third > last third; share going on guard, the same"]
     for a in arms:
         parts = []
         for kind in SHELTERS:
             rows = [r for r in of[a] if r["shelter"] == kind]
             parts.append("%s (%d) %5.0f  %.2f > %.2f  %.2f > %.2f" % (kind, len(rows), mean(rows, lambda r: r["main"]), *(
-                mean(rows, lambda r, k=k, i=i: r[k][i]) for k in ("sheltering", "guarding") for i in (0, 1))))
+                mean(rows, lambda r, k=k, i=i: r[k][i]) for k in ("sheltered", "guarding") for i in (0, 1))))
         lines.append("%-14s " % a + "   ".join(parts))
     lines += ["", "%-22s" % "choices, % of the days" + "".join("%8s" % c for c in CHOICES) + "   why"]
     for a in arms:

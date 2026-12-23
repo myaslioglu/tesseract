@@ -67,8 +67,8 @@ class Experience(unittest.TestCase):
         slow, ready = (Mind.born(plain_genes(trust=t)) for t in (0.02, 0.2))
         for m in (slow, ready):
             for _ in range(3):
-                m.notice("guard", "danger", 0.0)                                 # three times on guard, and hurt all the same
-                m.notice("rest", "danger", 1.0)
+                m.notice(("guard",), "danger", 0.0)                                 # three times on guard, and hurt all the same
+                m.notice(("rest",), "danger", 1.0)
         for m in (slow, ready):
             self.assertLess(m.believes("guard", "danger"), 1.0)
             self.assertGreater(m.believes("rest", "danger"), 0.0)
@@ -76,33 +76,45 @@ class Experience(unittest.TestCase):
         self.assertAlmostEqual(slow.believes("guard", "danger"), 10 / 13)        # and here as ten
         self.assertEqual(ready.believes("feed", "hunger"), 1.0)                  # what it did not meet it believes as before
 
+    def test_credit_goes_to_the_work_that_helped(self):
+        """Guarding keeps attacks out, whatever else was done in those days; without it one in five fails by luck."""
+        rng, m = np.random.default_rng(1), Mind.born(plain_genes(trust=0.2))
+        for _ in range(200):
+            works = {"guard"} if rng.random() < 0.5 else set()
+            works |= {w for w in ("feed", "rest", "study") if rng.random() < 0.6} or {"feed"}
+            m.notice(tuple(works), "danger", float(rng.random() < (0.9 if "guard" in works else 0.2)))
+        self.assertAlmostEqual(m.believes("guard", "danger"), 0.7, delta=0.12)
+        for idle in ("feed", "rest", "study"):
+            self.assertLess(m.believes(idle, "danger"), 0.15, idle)
+
     def test_old_experience_fades(self):
         m = Mind.born(plain_genes(trust=0.2))
-        m.notice("rest", "danger", 1.0)
+        m.notice(("rest",), "danger", 1.0)
         fresh = m.believes("rest", "danger")
         for _ in range(100):
             m.fade()
-        self.assertLess(m.believes("rest", "danger"), fresh / 5)
+        m.notice(("guard",), "danger", 1.0)                                      # beliefs are found anew with each experience
+        self.assertLess(m.believes("rest", "danger"), fresh / 2)
 
     def test_no_number_and_no_wild_number_is_believed(self):
         m = Mind.born(plain_genes(trust=0.2))
-        m.notice("feed", "hunger", float("nan"))
+        m.notice(("feed",), "hunger", float("nan"))
         self.assertEqual(m.believes("feed", "hunger"), 1.0)
-        m.notice("feed", "hunger", 1e9)
+        m.notice(("feed",), "hunger", 1e9)
         self.assertLessEqual(m.believes("feed", "hunger"), 2.0)
-        m.notice("feed", "hunger", -5.0)
+        m.notice(("feed",), "hunger", -5.0)
         self.assertGreater(m.believes("feed", "hunger"), 0.0)
 
     def test_a_child_is_born_with_what_its_parent_believes(self):
         rng, parent = np.random.default_rng(3), Mind.born(plain_genes(trust=0.2))
         for _ in range(20):
-            parent.notice("rest", "danger", 1.0)
+            parent.notice(("rest",), "danger", 1.0)
         child = parent.child(plain_genes(trust=0.02), rng)
         self.assertAlmostEqual(child.believes("rest", "danger"), parent.believes("rest", "danger"), delta=0.25)
         self.assertNotEqual(child.believes("rest", "danger"), parent.believes("rest", "danger"))
         self.assertEqual(child.believes("study", "danger"), 0.0)                 # and invents nothing
         for _ in range(3):
-            child.notice("rest", "danger", 0.0)
+            child.notice(("rest",), "danger", 0.0)
         self.assertGreater(parent.believes("rest", "danger"), child.believes("rest", "danger"))
 
 
@@ -115,7 +127,7 @@ class Choosing(unittest.TestCase):
         m = Mind.born(plain_genes(trust=0.2))
         for work, need, much in lessons:
             for _ in range(20):
-                m.notice(work, need, much)
+                m.notice((work,), need, much)
         return m
 
     def test_only_possible_choices_are_drawn(self):

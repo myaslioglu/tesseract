@@ -10,7 +10,7 @@ helps, and the being can always say what moved its choice.
 
 Nothing here knows the world the being lives in.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -20,7 +20,7 @@ SENSES = ("energy", "energy_change", "tired", "seal", "guarded", "age", "skill_l
           "progress", "food", "attacked", "alarm", "need", "kin", "crowd", "new_child")
 INSTINCT = np.eye(len(CHOICES))                              # how well each work (a row) meets each need, by instinct
 GROWN = 0.15                                                 # the age, of a whole life, at which a being may breed
-FADES = 0.97                                                 # what is left of an experience a day later: a month's worth
+FADES = 0.98                                                 # what is left of an experience a day later: some fifty days
 HEAT = 0.12
 LEAST_SPREAD = 0.1                                           # below this, choices count as valued alike
 
@@ -79,17 +79,20 @@ def wellbeing(s):
 
 
 # ------------------------------------------------------------------ the mind
-@dataclass
 class Mind:
     """What a being believes of each work: how well it meets each need, here. 1 is as well as its instincts promise.
 
-    A belief is a mean of what the being was born believing, counted as so many experiences (`firm`), and of what it
-    has met since, which fades. So instinct decides at birth, and experience takes over with the days.
+    It is born believing its instincts, or what its parent believed, and holds to that as if it had met it `firm` times
+    before. Every day that shows how well a need was met is weighed with the days before it, which fade. When several
+    works may have done it, a work that was only there when another helped gets no credit, and luck gets its own
+    (ridge regression on which works were done). So instinct decides at birth, and experience takes over with the days.
     """
-    born_with: np.ndarray
-    firm: float
-    met: np.ndarray = field(default_factory=lambda: np.zeros(INSTINCT.shape))      # sums of what was met
-    seen: np.ndarray = field(default_factory=lambda: np.zeros(INSTINCT.shape))     # and how many times
+
+    def __init__(self, born_with, firm):
+        works, wants = INSTINCT.shape
+        self.born_with, self.firm, self.beliefs = born_with, firm, born_with.copy()
+        self.together = np.zeros((wants, works + 1, works + 1))      # which works were done together, for each need
+        self.met = np.zeros((wants, works + 1))                      # and how well it was met then; the last is luck
 
     @staticmethod
     def born(genes=None):
@@ -98,28 +101,31 @@ class Mind:
 
     def child(self, genes, rng):
         """A child's mind: its parent's beliefs, a little changed. What the parent believes useless stays so."""
-        return Mind(self.beliefs() * np.exp(rng.normal(0, 0.05, INSTINCT.shape)), 0.2 / genes.trust)
-
-    def beliefs(self):
-        return (self.firm * self.born_with + self.met) / (self.firm + self.seen)
+        return Mind(self.beliefs * np.exp(rng.normal(0, 0.05, INSTINCT.shape)), 0.2 / genes.trust)
 
     def believes(self, work, need):
-        return float(self.beliefs()[CHOICES.index(work), DRIVES.index(need)])
+        return float(self.beliefs[CHOICES.index(work), DRIVES.index(need)])
 
-    def notice(self, work, need, much):
-        """A day has shown how well a work met a need: 0 not at all, 1 as well as instinct promises."""
-        if np.isfinite(much):
-            at = CHOICES.index(work), DRIVES.index(need)
-            self.met[at] += min(2.0, max(0.0, much))
-            self.seen[at] += 1
+    def notice(self, works, need, much):
+        """A day has shown how well these works, together, met a need: 0 not at all, 1 as well as instinct promises."""
+        if not np.isfinite(much):
+            return
+        n, done = DRIVES.index(need), np.zeros(len(CHOICES) + 1)
+        done[[CHOICES.index(w) for w in works]] = 1.0
+        done[-1] = float(len(works) > 1)                             # with one work, luck cannot be told from it
+        self.together[n] += np.outer(done, done)
+        self.met[n] += min(2.0, max(0.0, much)) * done
+        held = np.append(self.born_with[:, n], 0.0)
+        found = np.linalg.solve(self.together[n] + self.firm * np.eye(len(done)), self.met[n] + self.firm * held)
+        self.beliefs[:, n] = np.clip(found[:-1], 0.0, 2.0)
 
     def fade(self):
+        self.together *= FADES
         self.met *= FADES
-        self.seen *= FADES
 
     def values(self, felt):
         """What each work is worth now: over all needs, how strongly it is felt times how well the work meets it."""
-        return self.beliefs() @ felt
+        return self.beliefs @ felt
 
 
 # ------------------------------------------------------------------ the choice
@@ -145,7 +151,7 @@ def _scaled(v):
 
 def _lesson(mind, felt, chosen, by_instinct):
     """The belief that made the difference: the chosen work helps more than instinct holds, or instinct's own helps less."""
-    beliefs = mind.beliefs()
+    beliefs = mind.beliefs
     more = felt * (beliefs[chosen] - INSTINCT[chosen])
     less = felt * (INSTINCT[by_instinct] - beliefs[by_instinct])
     work, change = (chosen, more) if more.max() >= less.max() else (by_instinct, less)
@@ -172,6 +178,6 @@ def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT):
         by = "instinct"
     else:
         by, lesson = "judgement", _lesson(mind, felt, index[best], by_instinct)
-    spoke = felt * (mind.beliefs()[index[got]] if learned else INSTINCT[index[got]])
+    spoke = felt * (mind.beliefs[index[got]] if learned else INSTINCT[index[got]])
     drive = DRIVES[int(np.argmax(spoke))] if spoke.max() > 0 else DRIVES[index[got]]
     return possible[got], Reason(by, drive, lesson, float(value[best] - value[next_best])), felt

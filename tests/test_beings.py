@@ -44,7 +44,7 @@ class Bodies(unittest.TestCase):
 
     def test_each_choice_does_what_it_says(self):
         rows = {"rest": lambda b, e, t: self.assertLess(b.tired, t),
-                "guard": lambda b, e, t: self.assertGreater(b.guard_until, 0),
+                "guard": lambda b, e, t: self.assertEqual(b.last, {"guard": 1}),
                 "study": lambda b, e, t: self.assertGreater(b.days_studied, 0)}
         for choice, check in rows.items():
             w = world(**CALM)
@@ -177,7 +177,7 @@ class Bodies(unittest.TestCase):
             w.day()
         child = [b for b in w.alive if b.parent == p.id][0]
         self.assertEqual(child.generation, p.generation + 1)
-        self.assertEqual(float(child.mind.seen.sum()), 0.0)
+        self.assertEqual(float(child.mind.together.sum()), 0.0)
         self.assertFalse(np.array_equal(child.genes.w, p.genes.w))
         self.assertLess(np.abs(child.genes.w - p.genes.w).max(), 0.5)
         near = np.abs(child.brains["lore"]["Wu"] - p.brains["lore"]["Wu"]).max()
@@ -227,7 +227,7 @@ class Ways(unittest.TestCase):
     """What is true in one hive and not in another, and how a being finds it out."""
     STORM = dict(storm_start=1.0, storm_end=0.0, attack=1.0, breach=1.0, breach_sheltered=0.0)     # every day, everyone, every blow lands
 
-    def hive(self, shelter, arm="whole", **changed):
+    def hive(self, shelter, arm="alone", **changed):
         seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == shelter)
         return World(Params(**dict(self.STORM, **changed)), seed, arm)
 
@@ -239,43 +239,65 @@ class Ways(unittest.TestCase):
         alike = beings.Ways.of(Params(ways=0), 7)
         self.assertEqual((alike.shelter, alike.mends, alike.pace), ("guard", Params().rest_mends, 1.0))
 
-    def test_only_the_sheltering_work_keeps_an_attack_out(self):
+    def test_only_the_sheltering_work_keeps_an_attack_out_and_for_three_days(self):
         for shelter in beings.SHELTERS:
-            for work in ("guard", "feed", "rest", "study"):
+            for work in ("guard", "study", "rest"):
                 w = self.hive(shelter)
-                with scripted(w, lambda being, possible: work):
-                    record = w.day()
-                self.assertEqual(record["attacks"], 12)
-                self.assertEqual(record["breaches"], 0 if work == shelter else 12, "%s where %s shelters" % (work, shelter))
-
-    def test_a_guard_shelters_for_its_days(self):
-        w = self.hive("guard")
-        with scripted(w, lambda being, possible: "guard" if w.today == 1 else "study"):
-            breaches = [w.day()["breaches"] for _ in range(4)]
-        self.assertEqual(breaches, [0, 0, 0, 12])
+                with scripted(w, lambda being, possible: work if w.today == 1 else "feed"):
+                    breaches = [w.day()["breaches"] for _ in range(4)]
+                self.assertEqual(breaches[0], 0 if work == shelter else 12, "%s where %s shelters" % (work, shelter))
+                if work == shelter:
+                    self.assertEqual(breaches, [0, 0, 0, 12])
 
     def test_a_being_learns_what_kept_it_safe(self):
-        w = self.hive("rest", attack=0.999)
+        w = self.hive("study", arm="alone", attack=0.999)
         first, second = w.alive[:2]
-        with scripted(w, lambda being, possible: "rest" if being is first else "guard"):
+        with scripted(w, lambda being, possible: "study" if being is first else "guard"):
             w.day()
-        self.assertGreater(first.mind.believes("rest", "danger"), 0.0)
+        self.assertGreater(first.mind.believes("study", "danger"), 0.0)
         self.assertLess(second.mind.believes("guard", "danger"), 1.0)
         self.assertEqual(first.mind.believes("guard", "danger"), 1.0)                     # it saw nothing of the others
-        born = self.hive("rest", arm="instinct")
+        born = self.hive("study", arm="instinct")
         with scripted(born, lambda being, possible: "guard"):
             born.day()
         self.assertEqual(born.alive[0].mind.believes("guard", "danger"), 1.0)
 
-    def test_the_telling_learn_from_each_other(self):
-        w = self.hive("rest", arm="telling")
-        rests = w.alive[0]
-        with scripted(w, lambda being, possible: "rest" if being is rests else "guard"):
+    def test_a_shelter_that_holds_is_worth_what_instinct_promises(self):
+        w = World(Params(ways=0, storm_start=1.0, storm_end=0.0, attack=0.999, founder_energy=39.0), 7, "alone")
+        with scripted(w, lambda being, possible: "guard" if w.today % 3 == 1 else "feed" if w.today % 3 else "rest"):
+            for _ in range(30):
+                w.day()
+        self.assertAlmostEqual(np.mean([b.mind.believes("guard", "danger") for b in w.alive]), 1.0, delta=0.2)
+
+    def test_a_whole_being_learns_from_what_others_tell(self):
+        for arm in ("whole", "alone", "deaf"):
+            w = self.hive("study", arm=arm, founder_energy=39.0)
+            studies, watches = w.alive[:2]
+            with scripted(w, lambda being, possible: "study" if being is studies else "guard"):
+                w.day()
+                self.assertEqual(studies.mind.believes("guard", "danger"), 1.0)
+                w.day()                                                                   # the morning after, it hears the alarms
+            of_guard, of_study = studies.mind.believes("guard", "danger"), watches.mind.believes("study", "danger")
+            if arm == "whole":
+                self.assertLess(of_guard, 0.6)
+                self.assertGreater(of_study, 0.0)
+            else:
+                self.assertEqual((of_guard, of_study), (1.0, 0.0), arm)
+
+    def test_a_being_feels_as_safe_as_it_believes(self):
+        w = World(Params(ways=0, **CALM), 7, "whole")
+        b = w.alive[0]
+        with scripted(w, lambda being, possible: "guard"):
             w.day()
-            self.assertEqual(rests.mind.believes("guard", "danger"), 1.0)
-            w.day()                                                                       # the morning after, it hears the alarms
-        self.assertLess(rests.mind.believes("guard", "danger"), 0.6)
-        self.assertGreater(w.alive[1].mind.believes("rest", "danger"), 0.0)
+        w.today += 1
+        w.board.alarm("x", 1.0)
+        self.assertAlmostEqual(w.senses(b)["guarded"], 2 / 3)                             # on guard for two days more
+        b.mind.beliefs[CHOICES.index("guard"), DRIVES.index("danger")] = 0.3              # but guarding has failed it here
+        self.assertAlmostEqual(w.senses(b)["guarded"], 0.2)
+        b.last = {"study": w.today - 1}
+        self.assertAlmostEqual(w.senses(b)["guarded"], 0.0)
+        b.mind.beliefs[CHOICES.index("study"), DRIVES.index("danger")] = 0.9
+        self.assertAlmostEqual(w.senses(b)["guarded"], 0.6)
 
     def test_a_day_teaches_what_it_brought(self):
         fed = Bodies.fed(self, skill=1.0, arm="whole", meal=2.0, income=9.0, supply=99.0)
@@ -426,7 +448,8 @@ class Ancestors(unittest.TestCase):
     def run_it(self, out, *args):
         path = Path(__file__).resolve().parent.parent / "docs" / "evolve_ancestors.py"
         done = subprocess.run([sys.executable, str(path), "--rounds", "2", "--colonies", "3", "--days", "25", "--jobs", "2",
-                               "--out", str(out), "--upkeep", "0.8", *args], capture_output=True, text=True, timeout=600)
+                               "--draws", "2", "--trials", "2", "--out", str(out), "--upkeep", "0.8", *args],
+                              capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         return json.loads(Path(out).read_text(encoding="utf-8"))
 
@@ -441,6 +464,7 @@ class Ancestors(unittest.TestCase):
         self.assertGreater(len(anew), 6)                                           # it does nothing by instinct alone; a few may meet
         self.assertEqual(a["params"]["upkeep"], 0.8)
         self.assertEqual([h["hardness"] for h in a["history"]], [0.33333, 0.46667])
+        self.assertEqual((len(a["trials"]), a["drawn"]), (2, int(np.argmax(a["trials"]))))      # the draw whose colonies lived best
         World(Params(upkeep=0.8), 5, "whole", ancestors=a["genes"]).run(3)             # they can begin a colony
 
     def test_the_world_hardens(self):
@@ -464,9 +488,9 @@ def a_day(day, alive=10, storm=False, attacks=0, rich=1.0, **choices):
             "choices": dict(dict.fromkeys(CHOICES, 0), **choices)}
 
 
-def a_choice(day, being, choice, strongest="hunger", well=-1.0, by="instinct", **senses):
+def a_choice(day, being, choice, strongest="hunger", well=-1.0, by="instinct", sheltered=False, **senses):
     felt = [0.9 if d == strongest else 0.1 for d in DRIVES]
-    return {"day": day, "id": being, "choice": choice, "drives": felt, "wellbeing": well, "by": by,
+    return {"day": day, "id": being, "choice": choice, "drives": felt, "wellbeing": well, "by": by, "sheltered": sheltered,
             "senses": dict({"seal": 1.0, "attacked": 0.0, "guarded": 0.0, "alarm": 0.0}, **senses)}
 
 
@@ -508,22 +532,18 @@ class Pilot(unittest.TestCase):
         self.assertEqual((before, storms), (0.0, 1))
         self.assertAlmostEqual(after, 2 / 6)
 
-    def test_how_often_the_unhurt_do_what_shelters(self):
-        rows = [a_choice(d, "b1", "rest" if d > 30 else "guard", alarm=0.6) for d in range(1, 51)]
-        rows += [a_choice(d, "b2", "rest", alarm=0.0) for d in range(1, 51)]                 # no alarm: nothing to shelter from
-        rows += [a_choice(d, "b3", "rest", alarm=0.9, seal=0.0) for d in range(1, 51)]       # hurt: it has other cares
-        self.assertEqual(self.pilot.sheltering(rows, "rest", 1, 30), 0.0)
-        self.assertEqual(self.pilot.sheltering(rows, "rest", 31, 50), 1.0)
-        self.assertEqual(self.pilot.sheltering(rows, "guard", 1, 30), 1.0)
-        self.assertIsNone(self.pilot.sheltering(rows, "rest", 60, 70))
-        watch = [a_choice(1, "b1", "feed", alarm=0.6, guarded=0.7)]
-        self.assertEqual(self.pilot.sheltering(watch, "guard", 1, 1), 1.0)                  # still on guard from the day before
-        self.assertEqual(self.pilot.sheltering(watch, "rest", 1, 1), 0.0)
+    def test_how_often_the_unhurt_are_sheltered(self):
+        rows = [a_choice(d, "b1", "guard", sheltered=d > 30, alarm=0.6) for d in range(1, 51)]
+        rows += [a_choice(d, "b2", "rest", sheltered=True, alarm=0.0) for d in range(1, 51)]             # no alarm: nothing to fear
+        rows += [a_choice(d, "b3", "rest", sheltered=True, alarm=0.9, seal=0.0) for d in range(1, 51)]   # hurt: it has other cares
+        self.assertEqual(self.pilot.sheltered(rows, 1, 30), 0.0)
+        self.assertEqual(self.pilot.sheltered(rows, 31, 50), 1.0)
+        self.assertIsNone(self.pilot.sheltered(rows, 60, 70))
 
     def test_early_and_late_in_a_life(self):
-        rows = [a_choice(d + 100, "b1", "rest" if d > 30 else "guard", alarm=0.6) for d in range(1, 41)]
-        self.assertEqual(self.pilot.early_and_late(rows, "rest"), (0.0, 1.0))
-        self.assertEqual(self.pilot.early_and_late(rows[:20], "rest"), (0.0, None))
+        rows = [a_choice(d + 100, "b1", "guard", sheltered=d > 30, alarm=0.6) for d in range(1, 41)]
+        self.assertEqual(self.pilot.early_and_late(rows), (0.0, 1.0))
+        self.assertEqual(self.pilot.early_and_late(rows[:20]), (0.0, None))
 
     def verdict(self, fixed=6000, rota=3000, ended=400, lottery_ended=100, share=0.2, seconds=9.0, told=7000):
         rows = []
@@ -531,7 +551,7 @@ class Pilot(unittest.TestCase):
             for arm, main, last in (("fixed", fixed, ended), ("rota of fixed", rota, 400), ("lottery", 0, lottery_ended),
                                     ("whole", 7000, 400), ("told", told if seed > 2 else fixed, 400)):
                 rows.append({"seed": seed, "arm": arm, "main": main, "last_day": last, "alive": int(last == 400), "seconds": seconds,
-                             "shares": dict.fromkeys(CHOICES, share), "shelter": "guard" if seed < 3 else "rest"})
+                             "shares": dict.fromkeys(CHOICES, share), "shelter": "guard" if seed < 3 else "study"})
         return [passed for _, passed, _ in self.pilot.verdict(rows, days=400)]
 
     def test_the_five_conditions(self):
@@ -558,7 +578,7 @@ class Pilot(unittest.TestCase):
                                    "--upkeep", "0.8"], capture_output=True, text=True, timeout=600)
             self.assertEqual(done.returncode, 0, done.stderr[-2000:])
             got = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual([r["arm"] for r in got["runs"]], ["whole", "instinct", "fixed", "told", "lottery", "deaf", "telling",
+            self.assertEqual([r["arm"] for r in got["runs"]], ["whole", "alone", "instinct", "fixed", "told", "lottery", "deaf",
                                                                "rota", "rota of fixed"])
             self.assertEqual(got["params"]["upkeep"], 0.8)
             self.assertEqual(len(got["verdict"]), 5)
