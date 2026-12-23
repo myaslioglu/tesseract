@@ -309,3 +309,42 @@ today's `pill.py`:
 - After three births almost half of all children would live on barren ground in
   the old habitat: hence one hive that moves, not beings that must be lucky in
   where they are born.
+
+## Amendment, 2026-12-23: every hive has ways of its own
+
+The pilot ([EVOLVE6.md](../../EVOLVE6.md)) showed that this world rewards reading one's state, and that a learned mind
+adds nothing to instinct in it: every hive lives by the same laws, and evolution has already written them into the
+instincts. The owner chose to let hives differ ("Kovanlar farklı olsun"): what works in one does not in another, no
+instinct can know, and a being has to learn it by living.
+
+**What differs,** drawn from the run's seed, and told to nobody:
+
+| way | what it may be |
+|---|---|
+| what shelters from a storm | standing guard, going out to feed, or resting; only that work keeps an attack from getting through |
+| how rest mends | quickly or slowly |
+| how study pays | well or poorly |
+
+The ancestors are evolved in hives of every kind, so their instincts are the best general ones.
+
+**The mind learns differently.** The learner of values described above could not find out what shelters, not even with
+every day of every being in the hive to learn from, and a mind good at feeling well stopped having children. In its
+place: a being learns **which work meets which need here**. It is born believing its instincts (each work meets its own
+need: feeding hunger, guarding danger), or what its parent had learned. Each day tells it something: how much a meal
+filled it, how much a rest restored it, how much a study day taught it, and, when it was attacked, whether what it was
+doing kept it safe. The value of a choice is the sum, over its needs, of how strongly it feels the need times how well it
+believes the work meets it.
+
+- It is still approach C: drives in the body say what matters, a learned mind says what helps.
+- Every value is still a sum of parts the being can name, and its reason is what moved it: "I rest: I have learned that
+  resting keeps me safe here."
+- At birth instinct decides, and experience takes over with the days, as designed; how fast is a gene.
+- A choice is called judgement when experience changed it: when the being did not do what instinct alone would have done.
+- *instinct* is the same being that never learns.
+- How well a being feels is recorded and no longer steers it, so the gene for its children's lot goes.
+
+**Two arms more:** *told*, the fixed rule that is told what shelters in its hive: what knowing is worth. *telling*, *whole*
+with alarms that say what their author was doing and whether it held: do beings learn from each other?
+
+**One condition more** for the pilot: where guarding does not shelter, *told* beats *fixed* in at least five of six
+hives. Then there is something to learn, and the study's main question means something.
