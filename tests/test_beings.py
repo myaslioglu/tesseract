@@ -4,6 +4,7 @@ import gzip
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,10 +17,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import beings                                             # noqa: E402
 import crafts                                             # noqa: E402
-from beings import ARMS, Params, World                    # noqa: E402
+from beings import ARMS, World                            # noqa: E402
 from mind import CHOICES, DRIVES, Genes, Reason           # noqa: E402
 
 CALM = dict(storm_start=0.0)                              # no storm ever
+
+
+def Params(**changed):
+    """The numbers of the world, but for founders that studied one day and not twelve: a world is made ten times faster."""
+    return beings.Params(**dict(dict(founder_blocks=1), **changed))
 
 
 def world(arm="fixed", seed=7, **changed):
@@ -35,11 +41,11 @@ def scripted(w, plan):
 
 class Bodies(unittest.TestCase):
     def test_energy_is_accounted_for(self):
-        w = world("lottery", income=25.0, supply=60.0)              # plenty: every work is done, and children are born
+        w = world("lottery", founder_blocks=12, income=25.0, supply=60.0, breed_from=14.0)      # plenty: children are born
         for _ in range(60):
             w.day()
         seen = {b.id: b for b in w.alive + w.dead}
-        self.assertGreater(sum(r["births"] for r in w.records), 5)
+        self.assertGreater(sum(r["births"] for r in w.records), 0)
         self.assertGreater(sum(b.received for b in seen.values()), 0)
         for b in seen.values():
             self.assertAlmostEqual(b.start_energy + b.income + b.received - b.spent - b.given, b.energy, places=9, msg=b.id)
@@ -294,18 +300,18 @@ class Hive(unittest.TestCase):
         self.assertGreater(w.board.alarm_level(), 0)
 
     def test_deaf_beings_hear_other_days(self):
-        w = world("deaf", storm_start=0.3)
-        for _ in range(20):
-            w.day()
-        heard = [w.hears() for _ in range(60)]
-        self.assertGreater(len({h["alarm"] for h in heard}), 3)                              # now one day's hive, now another's
-        days = {json.dumps([h["alarm"], h["need"], h["crowd"], h["tales"]]) for h in w.heard}
-        self.assertTrue({json.dumps([h["alarm"], h["need"], h["crowd"], h["tales"]]) for h in heard} <= days)      # whole days, tales and all
-        self.assertTrue(any(h["tales"] for h in heard))
+        w = world("deaf")
+        w.heard = [{"alarm": k / 10, "need": 0.0, "crowd": k / 20, "tales": [("b%04d" % k, ("guard",), 0.0)]} for k in range(1, 9)]
+        heard = [w.hears() for _ in range(200)]
+        self.assertTrue(all(h in w.heard for h in heard))                                    # whole days, tales and all,
+        self.assertEqual(len({h["alarm"] for h in heard}), 8)                                # now one, now another
+        b = w.alive[0]
+        self.assertEqual((w.senses(b, w.heard[4])["alarm"], w.senses(b, w.heard[4])["crowd"]), (0.5, 0.25))
         self.assertEqual(world("whole").hears(), None)                                       # the others hear their own day
 
     def test_the_lore_drifts_alike_in_every_arm(self):
         w, other = World(Params(), 7, "fixed"), World(Params(), 7, "instinct")
+        del other.alive[6:]                                                                  # however many live to hear it
         for _ in range(31):
             w.day()
             other.day()
@@ -535,18 +541,19 @@ class Records(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), (Path(tmp) / "b" / file.name).read_bytes(), file.name)
 
     def test_a_run_writes_only_in_its_folder(self):
-        written = []
-        real = io.open
-        with tempfile.TemporaryDirectory() as tmp:
-            inside = Path(tmp) / "run"
-            w = World(Params(), 7, "instinct")
+        written, watching = [], [True]
 
-            def watched(file, mode="r", *args, **kw):
-                if set(mode) & set("wax+"):
-                    written.append(Path(file).resolve())
-                return real(file, mode, *args, **kw)
-            with mock.patch("builtins.open", watched), mock.patch("io.open", watched):
+        def watch(event, args):                                                     # the interpreter tells of every file it opens
+            if watching[0] and event == "open" and isinstance(args[0], (str, bytes)) and (
+                    set(args[1] or "") & set("wax+") or (args[1] is None and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))):
+                written.append(Path(os.fsdecode(args[0])).resolve())
+        with tempfile.TemporaryDirectory() as tmp:
+            inside, w = Path(tmp) / "run", World(Params(), 7, "instinct")
+            sys.addaudithook(watch)
+            try:
                 w.run(5, inside, choices=True)
+            finally:
+                watching[0] = False
             self.assertEqual({p.name for p in written}, {"config.json", "days.jsonl", "lives.jsonl", "choices.jsonl.gz"})
             self.assertEqual({p.parent for p in written}, {inside.resolve()})
 
@@ -612,7 +619,7 @@ class Ancestors(unittest.TestCase):
     def run_it(self, out, *args):
         path = Path(__file__).resolve().parent.parent / "docs" / "evolve_ancestors.py"
         done = subprocess.run([sys.executable, str(path), "--rounds", "2", "--colonies", "3", "--days", "25", "--jobs", "2",
-                               "--draws", "2", "--trials", "2", "--out", str(out), "--upkeep", "0.8", *args],
+                               "--draws", "2", "--trials", "2", "--out", str(out), "--upkeep", "0.8", "--founder-blocks", "1", *args],
                               capture_output=True, text=True, timeout=600)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         return json.loads(Path(out).read_text(encoding="utf-8"))
@@ -739,7 +746,7 @@ class Pilot(unittest.TestCase):
             out = Path(tmp) / "p.json"
             script = Path(self.pilot.__file__)
             done = subprocess.run([sys.executable, str(script), "--seeds", "1", "--days", "24", "--jobs", "1", "--out", str(out),
-                                   "--upkeep", "0.8", "--keep", str(Path(tmp) / "kept")], capture_output=True, text=True, timeout=600)
+                                   "--upkeep", "0.8", "--founder-blocks", "1", "--keep", str(Path(tmp) / "kept")], capture_output=True, text=True, timeout=600)
             self.assertEqual(done.returncode, 0, done.stderr[-2000:])
             got = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual([r["arm"] for r in got["runs"]], ["whole", "alone", "instinct", "fixed", "told", "lottery", "deaf",

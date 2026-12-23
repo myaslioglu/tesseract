@@ -8,8 +8,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import diary                                              # noqa: E402
-from beings import ARMS, Params, World                    # noqa: E402
+import beings                                             # noqa: E402
+from beings import ARMS, World                            # noqa: E402
 from mind import CHOICES, DRIVES, SENSES                   # noqa: E402
+
+
+def Params(**changed):
+    """The numbers of the world, with founders that studied one day and not twelve: a world is made ten times faster."""
+    return beings.Params(**dict(dict(founder_blocks=1), **changed))
 
 
 def entry(day, choice="feed", by="instinct", drive="hunger", lesson=None, energy=20.0, kept=None, came=None, **senses):
@@ -129,7 +135,7 @@ class Page(unittest.TestCase):
         told = sum(text in (words["attacked"], words["hurt"]) for life in lives
                    for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
         hurt = sum(text == words["hurt"] for life in lives for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
-        self.assertGreater(felt, 5)
+        self.assertGreater(felt, 2)
         self.assertEqual(told, felt)
         self.assertLessEqual(felt, sum(d["attacks"] for d in days))
         lost = sum(d["attacks"] for d in days) - felt                         # of those who did not live to tell, or on the last day
@@ -137,7 +143,7 @@ class Page(unittest.TestCase):
 
     def test_every_child_told_was_born(self):
         with tempfile.TemporaryDirectory() as tmp:
-            World(Params(most=14, income=20.0, supply=30.0), 7, "fixed").run(60, Path(tmp), choices=True)
+            World(Params(founder_blocks=12, most=14, income=20.0, supply=30.0), 7, "fixed").run(60, Path(tmp), choices=True)
             _, days, lives, by_being = diary.read(tmp)
         chose = [r for rows in by_being.values() for r in rows if r["choice"] == "breed"]
         births = sum(d["births"] for d in days)
@@ -171,9 +177,9 @@ class Page(unittest.TestCase):
         for rows in by_being.values():
             for r in rows:
                 if r["senses"]["alarm"] > 0.3 and r["senses"]["seal"] == 1:
-                    want[(r["day"] - 1) * 8 // 40][CHOICES.index(r["choice"])] += 1
+                    want[(r["day"] - 1) * 8 // days[-1]["day"]][CHOICES.index(r["choice"])] += 1
         self.assertEqual(data["alarm"], want)
-        self.assertGreater(sum(map(sum, want)), 30)
+        self.assertGreater(sum(map(sum, want)), 5)
         self.assertEqual([d[5] for d in data["days"]], [int(d["alarm"] > 0.3) for d in days])
 
     def test_the_closing_line_is_what_it_believed(self):

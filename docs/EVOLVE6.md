@@ -261,7 +261,9 @@ python3 diary.py runs/whole-417
 ```
 
 A hive of *whole* where studying shelters, the middle one of nineteen by its main number (7016); with `--arm instinct` the
-same hive never learns (5385). `data/evolve6/pilot/` holds what was measured in every run of the four rounds.
+same hive never learns (5385). On one kind of machine a command gives the same bytes every time. On another the last
+digits of the arithmetic differ, a choice may turn on them, and the hive then takes another course from the same start;
+all runs told here were made on one machine (Apple M4, NumPy 2.5). `data/evolve6/pilot/` holds what was measured in every run of the four rounds.
 `data/evolve6/ancestors.json` are the ancestors of round 4. The earlier rounds need the programs and the ancestors of
 their time. Their files name each program by its hash (round 2 was run just before its code was committed); the
 ancestors of round 1 were not kept, and it cannot be made again to the byte.
