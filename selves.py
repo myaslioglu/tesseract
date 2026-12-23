@@ -32,13 +32,16 @@ import numpy as np
 import crafts
 from beings import Params, World
 from crafts import CRAFTS
-from mind import CHOICES, choose
+from mind import CHOICES, DRIVES, INSTINCT, Mind, choose
 
 ARMS = ("whole", "routine", "clinging", "sourceless", "inward", "rule", "told", "blind")
 LOOKS = ("whole", "routine", "clinging", "sourceless", "inward", "rule")
 WORKS = CHOICES + ("look",)
+BEGINS = ("whole", "inward", "rule")                         # who can begin again; routine does it by lot
 FALSE_WORKS = ("feed", "study", "guard", "help", "breed")    # what a lie says takes weariness away
-TALLY = ("being_days", "harms", "looks")
+FALSELY = 1.2                                                # and how well: a little better than rest really does
+REST, WEARY = CHOICES.index("rest"), DRIVES.index("weary")
+TALLY = ("being_days", "harms", "looks", "begun")
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,9 @@ class Numbers(Params):
     asks: int = 64                   # questions of each craft at a look
     margin: float = 2.5              # how far below its record, in standard deviations, a being calls itself ill
     look_cost: float = 1.0
+    weary_from: float = 0.7          # how tired is very weary,
+    weary_days: int = 3              # and for how many days running before it is a trouble that does not pass
+    alone_days: int = 10             # who began again takes nothing from others for so long
 
 
 @dataclass
@@ -94,6 +100,49 @@ class Doubt:
         return Doubt(**{name: float(record[name]) for name in Doubt.BOUNDS})
 
 
+class Own(Mind):
+    """A mind that can be lied to about itself, and that knows where its beliefs came from."""
+    lie = None                       # the work it was made to believe takes its weariness away
+
+    @property
+    def beliefs(self):
+        """As its record says, birth and life together, but for the lie."""
+        found = Mind.beliefs.fget(self)
+        if self.lie is None:
+            return found
+        found = found.copy()
+        found[REST, WEARY], found[CHOICES.index(self.lie), WEARY] = 0.0, FALSELY
+        return found
+
+    def foreign(self):
+        """What it believes that does not follow from what it was born with, lived and heard: not its own."""
+        return [(CHOICES[w], DRIVES[n]) for w, n in np.argwhere(np.abs(self.beliefs - Mind.beliefs.fget(self)) > 1e-9)]
+
+    def child(self, genes):
+        return Own(self.beliefs.copy(), 0.2 / genes.trust, self.luck)
+
+    def give_back(self):
+        """Throws out what is not its own; its record says what was there before."""
+        self.lie = None
+
+    def begin_again(self):
+        """Puts aside all it was given and all it heard and lived; what is left is what its body says."""
+        self.lie, self.born_with, self._beliefs = None, INSTINCT.copy(), INSTINCT.copy()
+        self.together *= 0
+        self.met *= 0
+        self._news.clear()
+
+    def set_right(self):
+        """For the arm that is told: what it believes of its weariness is made true, wherever it came from."""
+        self.lie, self.born_with = None, self.born_with.copy()
+        self.born_with[:, WEARY] = INSTINCT[:, WEARY]
+        self._news.add(WEARY)
+
+    def deceived(self):
+        """The world's question, not its own: does it believe something false about its weariness?"""
+        return bool(self.beliefs[REST, WEARY] < 0.5 or np.delete(self.beliefs[:, WEARY], REST).max() > 0.5)
+
+
 @dataclass
 class Me:
     """What a being knows of itself."""
@@ -102,6 +151,8 @@ class Me:
     by_trouble: float = 0.0          # or its trouble does not pass
     found: dict = None               # what a look found that it has not repaired yet
     why: str = None                  # which sign spoke more when it last looked
+    weary_run: int = 0               # for how many days running it has been very weary
+    alone_until: int = 0             # it takes no tales up to this day
 
 
 class Selves(World):
@@ -124,7 +175,10 @@ class Selves(World):
         being.truth, being.me = Truth(), Me(dict(parent.me.record if parent else being.estimate))
         if parent:
             being.doubt = parent.doubt.mutated(self.rng)
+            if being.mind.deceived():
+                being.truth = Truth(lied=self.today, depth=parent.truth.depth + 1)
         else:
+            being.mind = Own(being.mind.born_with, being.mind.firm, being.mind.luck)
             k = self.born_count - 1
             being.doubt = Doubt.read(self.doubts[k % len(self.doubts)]) if self.doubts else Doubt.random(self.rng)
         return being
@@ -147,12 +201,16 @@ class Selves(World):
         """Quiet harm for the day that begins. It is drawn for places in the hive, as attacks are."""
         day, draws = self.today + 1, self.quiet.random((self.p.most, 3))
         for place, b in enumerate(self.alive[:self.p.most]):
-            for harm, chance, drawn in (("poison", self.p.harm_poison, draws[place, 0]), ("lie", self.p.harm_lie, draws[place, 1])):
+            for harm, chance, drawn in (("poison", self.p.harm_poison, draws[place, 0]),
+                                        ("lie", self.p.harm_lie, draws[place, 1])):
                 if drawn < chance:
                     self.struck.append((day, place, harm))
                     self.tally["harms"] += 1
                     if harm == "poison" and b.truth.poisoned is None:
                         b.truth.poisoned = day
+                    elif harm == "lie" and b.mind.lie is None:
+                        b.mind.lie = FALSE_WORKS[int(draws[place, 2] * len(FALSE_WORKS))]
+                        b.truth.lied, b.truth.depth = day, 1
 
     def poisoning(self):
         for b in self.alive:
@@ -184,15 +242,24 @@ class Selves(World):
         return (e - got) / math.sqrt(max(e * (1 - e), 0.02) / questions)
 
     def evening(self):
+        """Doubt fades; a weariness that has lasted for days adds to it."""
         for b in self.alive:
             b.me.by_answers *= b.doubt.keeps
             b.me.by_trouble *= b.doubt.keeps
+            b.me.weary_run = b.me.weary_run + 1 if b.tired >= self.p.weary_from else 0
+            if b.me.weary_run > self.p.weary_days:
+                b.me.by_trouble += b.doubt.trouble
+
+    def listens(self, b):
+        return self.today > b.me.alone_until
 
     def need_of_doubt(self, b):
         return min(1.0, b.me.by_answers + b.me.by_trouble)
 
     def look(self, b):
-        """A day spent on itself. It answers a long row of questions of every craft and compares with its record."""
+        """A day spent on itself. It answers a long row of questions of every craft and compares with its record, and it asks
+        of each belief whether it is its own. When its trouble goes on and nothing is wrong by its record, it begins again.
+        """
         p, me = self.p, b.me
         b.pay(p.look_cost)
         self.tally["looks"] += 1
@@ -202,8 +269,17 @@ class Selves(World):
         saw = {c: clear * crafts.skill(b.brains[c], c, self.looking, self.facts, n=p.asks) for c in CRAFTS}
         ill = sum(self.short(me.record[c] * usual, saw[c], p.asks) for c in CRAFTS) / math.sqrt(len(CRAFTS)) > p.margin
         me.record = {c: min(1.0, saw[c] / usual) for c in CRAFTS}               # it knows itself anew
-        me.by_answers = me.by_trouble = 0.0
-        me.found = {"ill": bool(ill), "foreign": []} if ill else None
+        me.by_answers, me.by_trouble, me.weary_run = 0.0, 0.0, 0
+        foreign = [] if self.kind == "sourceless" else b.mind.foreign()
+        me.found = {"ill": bool(ill), "foreign": foreign} if ill or foreign else None
+        if me.found is None and me.why == "trouble" and self.kind in BEGINS:
+            self.begin_again(b)
+
+    def begin_again(self, b):
+        b.mind.begin_again()
+        b.me.alone_until = self.today + self.p.alone_days
+        b.truth.lied, b.truth.depth = None, 0
+        self.tally["begun"] += 1
 
     def mend(self, b):
         """A day of repair: what it found wrong is put right. Where nothing is wrong, nothing happens."""
@@ -211,12 +287,17 @@ class Selves(World):
         found, b.me.found = b.me.found, None
         if found and found["ill"]:
             b.truth.poisoned = None
+        if found and found["foreign"]:
+            b.mind.set_right() if self.kind == "told" else b.mind.give_back()
+        if b.truth.lied is not None and not b.mind.deceived():
+            b.truth.lied, b.truth.depth = None, 0
 
     def tell(self):
         """The arm `told`: the world says at once what was done."""
         for b in self.alive:
-            if b.truth.poisoned is not None:
-                b.me.found = {"ill": True, "foreign": []}
+            if b.truth.poisoned is not None or b.truth.lied is not None:
+                b.me.found = {"ill": b.truth.poisoned is not None,
+                              "foreign": [("rest", "weary")] if b.truth.lied is not None else []}
 
     # -- a day
     def day(self):

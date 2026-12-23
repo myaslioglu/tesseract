@@ -261,5 +261,157 @@ class Looking(unittest.TestCase):
             self.assertEqual(sum(b.counts.get("look", 0) for b in w.alive + w.dead), 0)
 
 
+def deceive(b, work="guard", day=1):
+    b.mind.lie, b.truth.lied, b.truth.depth = work, day, 1
+
+
+class Deceived(unittest.TestCase):
+    def test_a_lie_is_foreign_and_what_life_taught_is_not(self):
+        w = able()
+        b = w.alive[0]
+        self.assertEqual(b.mind.foreign(), [])
+        for _ in range(5):
+            b.mind.notice(("study",), "danger", 1.0, chance=True)
+            b.mind.notice(("rest",), "weary", 0.4)
+        self.assertGreater(b.mind.believes("study", "danger"), 0.2)
+        self.assertEqual(b.mind.foreign(), [])                                    # it has changed its mind, and knows from what
+        deceive(b)
+        self.assertEqual(set(b.mind.foreign()), {("rest", "weary"), ("guard", "weary")})
+        self.assertEqual(b.mind.believes("rest", "weary"), 0.0)
+        self.assertGreater(b.mind.believes("guard", "weary"), 1.0)
+        b.mind.notice(("rest",), "weary", 1.0)
+        self.assertEqual(b.mind.believes("rest", "weary"), 0.0)                   # life does not move it while it stands
+
+    def test_the_deceived_do_not_rest_when_weary(self):
+        w = able(storm_start=0.0)
+        for b in w.alive[:6]:
+            deceive(b)
+        w.today = 0
+        w.run(12)
+        rest = lambda some: sum(b.counts["rest"] for b in some) / len(some)
+        told, free = ([b for b in w.alive + w.dead if b.generation == 1 and (b.truth.lied is not None) == x] for x in (True, False))
+        self.assertLess(rest(told), rest(free) / 2)
+
+    def test_a_child_of_the_deceived_is_deceived_and_its_record_agrees(self):
+        w = able()
+        b = w.alive[0]
+        deceive(b, "study")
+        child = w._child(b)
+        self.assertEqual(child.mind.foreign(), [])
+        self.assertEqual((child.mind.believes("rest", "weary"), child.mind.believes("study", "weary")),
+                         (0.0, b.mind.believes("study", "weary")))
+        self.assertEqual((child.truth.depth, w._child(child).truth.depth), (2, 3))
+        self.assertEqual(w._child(w.alive[1]).truth, Truth())
+
+    def test_a_look_throws_a_lie_out(self):
+        w = able()
+        b = w.alive[0]
+        b.mind.notice(("rest",), "weary", 0.4)
+        before = b.mind.beliefs.copy()
+        deceive(b)
+        w.look(b)
+        self.assertEqual(set(b.me.found["foreign"]), {("rest", "weary"), ("guard", "weary")})
+        w.mend(b)
+        self.assertTrue(np.allclose(b.mind.beliefs, before))                      # what its own days taught it is still there
+        self.assertEqual(b.truth, Truth())
+
+    def test_trouble_that_does_not_pass_makes_it_doubt(self):
+        w = able()
+        b, c = w.alive[:2]
+        for day in range(w.p.weary_days + 2):
+            b.tired, c.tired = 0.9, 0.9 if day % 2 else 0.1
+            w.evening()
+        self.assertAlmostEqual(b.me.by_trouble, 2 * SURE.trouble)
+        self.assertEqual(c.me.by_trouble, 0.0)
+
+    def test_a_child_of_the_deceived_begins_again(self):
+        w = able()
+        parent = w.alive[0]
+        parent.mind.notice(("study",), "danger", 1.0, chance=True)
+        deceive(parent)
+        b = w._child(parent)
+        w.alive.append(b)
+        b.me.by_trouble = 0.9
+        w.look(b)
+        self.assertIsNone(b.me.found)
+        self.assertTrue(np.array_equal(b.mind.beliefs, selves.INSTINCT))           # the lie is gone, and what was true with it
+        self.assertEqual(b.truth, Truth())
+        self.assertFalse(w.listens(b))
+        w.today += w.p.alone_days
+        self.assertFalse(w.listens(b))
+        w.today += 1
+        self.assertTrue(w.listens(b))
+        self.assertEqual(w.tally["begun"], 1)
+
+    def test_a_look_for_fallen_answers_never_begins_again(self):
+        w = able()
+        b = w._child(w.alive[0])
+        b.mind.born_with[1, 2] = 0.7
+        b.mind._news.add(2)
+        b.me.by_answers, b.me.by_trouble = 0.8, 0.3
+        w.look(b)
+        self.assertAlmostEqual(b.mind.believes("study", "danger"), 0.7)
+        self.assertEqual(w.tally["begun"], 0)
+
+    def test_clinging_and_sourceless_never_begin_again(self):
+        for arm in ("clinging", "sourceless"):
+            w = able(arm)
+            deceive(w.alive[0])
+            b = w._child(w.alive[0])
+            b.me.by_trouble = 0.9
+            w.look(b)
+            self.assertEqual((b.me.found, b.mind.believes("rest", "weary"), w.tally["begun"]), (None, 0.0, 0), arm)
+
+    def test_the_sourceless_do_not_know_what_is_not_theirs(self):
+        w = able("sourceless")
+        b = w.alive[0]
+        deceive(b)
+        w.look(b)
+        self.assertIsNone(b.me.found)
+        self.assertEqual(b.mind.believes("rest", "weary"), 0.0)
+
+    def test_poisoned_and_deceived_at_once(self):
+        w = able(fade=0.25)
+        b = w.alive[0]
+        b.truth.poisoned = 1
+        for _ in range(8):
+            w.poisoning()
+        deceive(b)
+        w.look(b)
+        self.assertTrue(b.me.found["ill"] and b.me.found["foreign"])
+        w.mend(b)
+        self.assertEqual(b.truth, Truth())
+        self.assertGreater(b.mind.believes("rest", "weary"), 0.9)
+
+    def test_told_is_told_of_a_lie_it_was_born_with(self):
+        w = able("told")
+        deceive(w.alive[0])
+        b = w._child(w.alive[0])
+        w.alive.append(b)
+        w.tell()
+        for x in (w.alive[0], b):
+            w.mend(x)
+            self.assertGreater(x.mind.believes("rest", "weary"), 0.9)
+            self.assertEqual(x.truth, Truth())
+
+    def test_a_false_work_that_cannot_be_done_leaves_something_to_do(self):
+        w = able(hungry=0.001)                                                    # nobody ever asks for help
+        for b in w.alive:
+            deceive(b, "help")
+        w.today = 0
+        w.run(10)
+        self.assertEqual(sum(b.counts["help"] for b in w.alive + w.dead), 0)
+        self.assertEqual(len(w.records), 10)
+
+    def test_a_lie_comes_quietly_and_none_is_told_twice(self):
+        w = hive(harm_lie=1.0, harm_poison=0.0, fog_starts=0.0)
+        w.run(1)
+        self.assertTrue(all(b.mind.lie in selves.FALSE_WORKS and b.truth.depth == 1 and b.truth.lied == 1 for b in w.alive))
+        kept = [b.mind.lie for b in w.alive]
+        self.assertGreater(len(set(kept)), 1)
+        w.run(1)
+        self.assertEqual([b.mind.lie for b in w.alive][:len(kept)], kept)
+
+
 if __name__ == "__main__":
     unittest.main()
