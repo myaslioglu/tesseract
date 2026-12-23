@@ -1,4 +1,5 @@
 """The colony of evolve-6: its days, bodies, hive, weather, arms and records."""
+import dataclasses
 import gzip
 import importlib.util
 import io
@@ -372,6 +373,38 @@ class Ways(unittest.TestCase):
                 self.assertGreater(of_study, 0.0)
             else:
                 self.assertEqual((of_guard, of_study), (1.0, 0.0), arm)
+
+    def test_every_being_is_born_knowing_luck(self):
+        w = World(Params(**CALM), 7, "whole")
+        w.alive[0].energy = w.alive[0].start_energy = 40.0
+        w.alive[0].born = -30
+        with scripted(w, lambda being, possible: "breed" if "breed" in possible else "rest"):
+            w.day()
+        self.assertEqual(len(w.alive), 13)
+        self.assertAlmostEqual(w.luck(), 0.2 / 0.7)
+        self.assertEqual({b.mind.luck for b in w.alive}, {w.luck()})
+
+    def test_nobody_is_told_its_own_tale(self):
+        w = self.hive("study", arm="whole", founder_energy=39.0, attack=0.999)
+        del w.alive[1:]                                                                   # alone in the hive
+        only = w.alive[0]
+        with scripted(w, lambda being, possible: "guard"):
+            w.day()
+        once = only.mind.believes("guard", "danger")
+        w.p = dataclasses.replace(w.p, attack=0.0)
+        with scripted(w, lambda being, possible: "feed"):
+            w.day()
+        self.assertLess(once, 1.0)
+        self.assertAlmostEqual(only.mind.believes("guard", "danger"), once, delta=0.02)     # it only fades a little
+
+    def test_the_deaf_hear_the_tales_of_another_day(self):
+        w = self.hive("study", arm="deaf", founder_energy=39.0)
+        quiet = w.alive[0]
+        w.heard = [{"alarm": 0.0, "need": 0.0, "crowd": 0.3, "tales": [("b9999", ("guard",), 0.0)] * 20}]      # one day, long gone
+        w.p = dataclasses.replace(w.p, attack=0.0)
+        with scripted(w, lambda being, possible: "rest"):
+            w.day()
+        self.assertLess(quiet.mind.believes("guard", "danger"), 0.7)
 
     def test_a_being_feels_as_safe_as_it_believes(self):
         w = World(Params(ways=0, **CALM), 7, "whole")

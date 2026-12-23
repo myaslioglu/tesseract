@@ -178,6 +178,15 @@ class Choosing(unittest.TestCase):
         self.assertEqual((c, why.by, why.lesson[:4]), ("feed", "judgement", ("guard", "danger", False, False)))
         self.assertLess(why.lesson[4], 0.1)
 
+    def test_feeling_safe_by_what_it_learned_is_judgement(self):
+        """An alarm stands. Plain instinct would go on guard; it studied, believes that this keeps it safe, and feeds."""
+        m = self.taught(("study", "danger", 1.0))
+        s = senses(alarm=0.9, energy=0.4, guarded=0.9)                       # as safe as it believes
+        c, why, _ = self.draws(s, m, 1, on_guard=0.0, safe_by="study")[0]
+        self.assertEqual((c, why.by, why.drive, why.lesson[:4]), ("feed", "judgement", "hunger", ("study", "danger", True, False)))
+        c, why, _ = self.draws(s, m, 1, on_guard=0.9, safe_by="guard")[0]    # on guard, as instinct has it: nothing learned here
+        self.assertEqual((c, why.by), ("feed", "instinct"))
+
     def test_what_was_learned_before_its_birth_is_told_apart(self):
         parent = self.taught(("rest", "danger", 2.0))
         child = parent.child(plain_genes(trust=0.02))

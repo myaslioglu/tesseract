@@ -49,7 +49,8 @@ Tried on seeds 1-26, which no later round and no study uses.
 - Storms come harder and guarding helps more: an attack a day with chance 0.3 (was 0.15), through an unguarded being
   with 0.8 (0.6), a guarded one with 0.1 (0.15), at a cost of 9 (5). A day on guard now saves more than it costs in a
   storm, and is still wasted in calm.
-- Food for fewer: 5 full meals of each food a day (was 10), upkeep 2.0 (1.6). Food, not the limit of 40, bounds the hive.
+- Food for fewer: 5 full meals of each food a day (was 10), upkeep 2.0 (1.6). Food, not the limit of 40, bounded the hive in
+  round 2; in round 4 the limit does again, see there.
 - A full body takes no more food, tiredness costs up to 0.8 of a meal (0.5), and a being remembers what a meal brought
   it, its share included, so that a crowd spreads over the foods.
 - Need shows below 12 energy (8), and a gift is up to 6 (4).
@@ -191,22 +192,66 @@ How often the unhurt were sheltered while an alarm stood, in the first third of 
 | alone | 0.53, 0.51 | 0.06, 0.14 |
 | instinct | 0.59, 0.61 | 0.07, 0.09 |
 
+What becomes of the beings, and how often a hive stands at its limit (39 or 40 alive, days 201-400):
+
+| arm | died of old age | killed by storms | starved | attacks that got through | days at the limit |
+|---|---|---|---|---|---|
+| told | 90 % | 4 % | 7 % | 19 % | 72 % |
+| fixed | 62 % | 21 % | 17 % | 71 % | 57 % |
+| whole | 88 % | 11 % | 1 % | 57 % | 37 % |
+| instinct | 87 % | 12 % | 1 % | 64 % | 31 % |
+| alone | 86 % | 13 % | 1 % | 66 % | 29 % |
+
 What forty hives show. They are a pilot: these comparisons were not planned before it, and the study will ask them again.
 - **There is something to learn, and beings learn it from each other.** Where instinct is wrong about what shelters, a
-  *whole* hive finds out within the first third of the run and lives longer for it. A being that learns from its own days
-  alone hardly finds out, and over all hives lives no longer than one that never learns.
-- **Over all hives learning pays, but modestly,** and where instinct is right it has not been seen to pay at all.
-- **A good rule written by hand still does better than the beings,** by about 300 days, though it knows nothing of its hive:
-  it never guards, studies twice as much and has more children. What instinct and mind are missing is not only the shelter.
-- **What a hive could still learn is worth more than what it did learn:** the same rule, told what shelters, lives 838 days
-  longer.
+  *whole* hive finds out within the first third of the run and keeps more beings alive for it. Beings that learn from
+  their own days alone hardly come to know it.
+- **Where instinct is right, learning costs a little.** *alone* has 558 days of life fewer there, *whole* 158, though that
+  one may be chance. The belief a being is born with is the truth in these hives, so a learner can only do as well or
+  worse. The difference over all hives is a mixture of a large gain in one half and a small loss in the other, and its
+  size hangs on how many hives of each kind there are.
+- **The rule written by hand keeps more alive at once and loses far more of them.** It never guards, studies twice as much
+  and has children faster than its beings die, but more than a third of them are killed or starve, one in eight in
+  *whole*. The main number does not see this. What the beings are missing beside it is not only the shelter.
+- **The limit of 40 cuts the best hives off,** *told* most of all: every difference from it is a lower bound.
+
+## A second reader's forty hives
+
+A second independent check ran the same programs on 40 fresh hives (seeds 9300-9339), and added arms of its own. Its
+records are not kept here; the study will run the first two of these arms itself.
+
+| | where guarding shelters (22) | where studying shelters (18) |
+|---|---|---|
+| whole - instinct | -166 (-368 to +7), better in 8 | +856 (+27 to +1631), better in 16 |
+| instinct born knowing that studying shelters - instinct | -432 (-931 to -89) | +1174 (+791 to +1646), better in 18 |
+| instinct that answers danger with nothing - instinct | -505 (-823 to -238) | +173 (-557 to +823) |
+| whole whose children inherit no belief - instinct | not run | +1070 (+602 to +1705), better in 17 |
+
+- **The main difference repeats,** over all 40 hives +294 (-104 to +708), better in 24.
+- **It is the shelter,** and not that beings who study more are abler, or that they stop guarding to no end: studying
+  when the alarm stands is worth 1001 days where it shelters and 74 where it does not.
+- **It is learned within lives.** Without inherited beliefs the gain is as large.
+- **A hive that learns comes close to one born knowing.**
+- What beings learn from each other is worth less there than in the pilot: *whole* less *alone* is +252 (-189 to +626),
+  better in 27 of 40.
+
+## What is so by construction
+
+The hives were given ways of their own after round 2 had shown that there was nothing to learn, and the mind was rebuilt as
+a table of which work meets which need. That such a mind finds out which work shelters shows that the loop closes, from
+what happens to a being, to what it believes, does, and tells the others, in a world made for it. It is not a discovery
+about a world found. Instinct is wrong by definition where studying shelters, and right by definition where guarding
+does. The ancestors' genes were chosen among beings that cannot learn, which leans against *whole*.
 
 ## For the study
 
-- By this spread a difference like +355 days is found four times in five with some 60 hives, and nineteen times in twenty
-  with some 100. The number is 0 for a hive that dies out, so the test should go by ranks.
-- Seeds already used: 1-58 for tuning, 101-106, 201-206, 301-312 and 401-440 for the pilot, 9000-9200 by the review, and
-  10000-11115 and 20000-20011 for the ancestors. The study takes others.
+- By the 80 hives of the two samples (+325, standard deviation 1154), a test by ranks finds the difference over all hives
+  seven times in ten with 60 hives and nine times in ten with 100. Where studying shelters 30 hives are enough. The number
+  is 0 for a hive that dies out, so the test should go by ranks.
+- What kind a hive is can be read from its seed before any run (`beings.Ways.of`), so the study can take as many of each
+  kind as it wants without having seen a result.
+- Seeds already used: 1-58 for tuning, 101-106, 201-206, 301-312 and 401-440 for the pilot, 9000-9200 and 9300-9339 by the
+  two reviews, 10000-11115 and 20000-20011 for the ancestors. The study takes others.
 
 ## To see it
 
@@ -218,4 +263,5 @@ python3 diary.py runs/whole-417
 A hive of *whole* where studying shelters, the middle one of nineteen by its main number (7016); with `--arm instinct` the
 same hive never learns (5385). `data/evolve6/pilot/` holds what was measured in every run of the four rounds.
 `data/evolve6/ancestors.json` are the ancestors of round 4. The earlier rounds need the programs and the ancestors of
-their time, which their files name by hash; those of round 1 were not kept, and it cannot be made again to the byte.
+their time. Their files name each program by its hash (round 2 was run just before its code was committed); the
+ancestors of round 1 were not kept, and it cannot be made again to the byte.

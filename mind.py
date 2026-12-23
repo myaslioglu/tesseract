@@ -163,21 +163,31 @@ def _scaled(v):
     return v / max(float(v.std()), LEAST_SPREAD)
 
 
-def _lesson(mind, felt, chosen, by_instinct):
-    """The belief that made the difference: the chosen work helps more than instinct holds, or instinct's own helps less."""
+def _lesson(mind, felt, plain, chosen, by_instinct, safe_by):
+    """The belief that made the difference: the chosen work helps more than instinct holds, instinct's own helps less, or
+    something it has done keeps it safe already, so that the danger instinct would answer is not felt."""
     beliefs = mind.beliefs
     more = felt * (beliefs[chosen] - INSTINCT[chosen])
     less = felt * (INSTINCT[by_instinct] - beliefs[by_instinct])
-    work, change = (chosen, more) if more.max() >= less.max() else (by_instinct, less)
+    danger = DRIVES.index("danger")
+    calmed = plain[danger] - felt[danger] if safe_by and INSTINCT[by_instinct, danger] else 0.0
+    work, change, helps = (chosen, more, True) if more.max() >= less.max() else (by_instinct, less, False)
     need = int(np.argmax(change))
+    if calmed > change.max():
+        work, need, helps = CHOICES.index(safe_by), danger, True
     was, now = mind.born_with[work, need] - INSTINCT[work, need], beliefs[work, need] - INSTINCT[work, need]
     known = was * now > 0 and abs(was) >= abs(now) / 2           # its line had moved the same way, and at least half as far
-    return CHOICES[work], DRIVES[need], work == chosen, bool(known), float(beliefs[work, need])
+    return CHOICES[work], DRIVES[need], helps, bool(known), float(beliefs[work, need])
 
 
-def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT):
-    """One day's choice, the true reason for it, and the drives as felt. Without `learned`, by instinct alone."""
+def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT, on_guard=None, safe_by=None):
+    """One day's choice, the true reason for it, and the drives as felt. Without `learned`, by instinct alone.
+
+    A being that learns feels as safe as it believes; `on_guard` is how safe plain instinct would feel in its place, and
+    `safe_by` the work it feels safe by. They change no choice, only what is told of it.
+    """
     felt = np.nan_to_num(drives(s, genes))
+    plain = felt if on_guard is None else np.nan_to_num(drives(dict(s, guarded=on_guard), genes))
     index = [CHOICES.index(c) for c in possible]
     worth = np.nan_to_num(mind.values(felt)[index] if learned else felt[index], posinf=1.0)      # a broken belief stops nothing
     value = _scaled(worth)
@@ -185,7 +195,7 @@ def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT):
     got = int(rng.choice(len(index), p=p / p.sum()))
     order = np.argsort(-value, kind="stable")
     best, next_best = int(order[0]), int(order[1]) if len(order) > 1 else int(order[0])
-    by_instinct = index[int(np.argmax(felt[index]))]
+    by_instinct = index[int(np.argmax(plain[index]))]
     lesson = None
     if worth.max() <= 0:
         return possible[got], Reason("idle", "", None, 0.0), felt
@@ -194,7 +204,7 @@ def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT):
     elif not learned or index[best] == by_instinct:
         by = "instinct"
     else:
-        by, lesson = "judgement", _lesson(mind, felt, index[best], by_instinct)
+        by, lesson = "judgement", _lesson(mind, felt, plain, index[best], by_instinct, safe_by)
     spoke = felt * (mind.beliefs[index[got]] if learned else INSTINCT[index[got]])
     drive = DRIVES[int(np.argmax(spoke))] if spoke.max() > 0 else DRIVES[index[got]]
     return possible[got], Reason(by, drive, lesson, float(value[best] - value[next_best])), felt

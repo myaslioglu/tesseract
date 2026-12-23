@@ -306,8 +306,7 @@ class World:
         change = 0.0 if b.morning_energy is None else b.energy - b.morning_energy
         return {"energy": min(1.0, max(0.0, b.energy / p.full)), "energy_change": min(1.0, max(0.0, 0.5 + change / 20)),
                 "tired": b.tired, "seal": 0.0 if b.hurt_since is not None else 1.0,
-                "guarded": min(1.0, max((left * (b.mind.believes(w, "danger") if self.arm in LEARNS else float(w == "guard"))
-                                         for w, left in self.recent(b).items()), default=0.0)),
+                "guarded": self.feels_safe(b)[0],
                 "age": min(1.0, (d - b.born) / max(1, b.lifespan)),
                 "skill_lore": b.estimate["lore"], "skill_count": b.estimate["count"], "skill_recall": b.estimate["recall"],
                 "progress": min(1.0, 8 * sum(b.gain.values())), "food": max(b.richness.values()) / p.rich,
@@ -318,6 +317,13 @@ class World:
         days = self.p.shelter_days
         left = {w: (days - (self.today - day)) / days for w, day in b.last.items()}
         return {w: share for w, share in left.items() if share > 0}
+
+    def feels_safe(self, b, by_instinct=False):
+        """How safe a being feels, 0 to 1, and by which work: as it believes, or by instinct only while it is on guard."""
+        believes = self.arm in LEARNS and not by_instinct
+        safe = [(min(1.0, left * (b.mind.believes(w, "danger") if believes else float(w == "guard"))), w)
+                for w, left in self.recent(b).items()]
+        return max(safe, default=(0.0, None))
 
     def possible(self, b):
         p = self.p
@@ -334,7 +340,8 @@ class World:
     # -- the arms
     def decide(self, b, s, possible):
         if self.arm == "instinct" or self.arm in LEARNS:
-            choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, learned=self.arm in LEARNS)
+            choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, learned=self.arm in LEARNS,
+                                    on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1])
             return choice, why
         if self.arm in ("fixed", "told"):
             choice, by = self.fixed_rule(b, s, possible), "rule"
