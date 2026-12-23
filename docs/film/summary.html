@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Tesseract: küçük dijital varlıkların dünyası (iki sayfalık özet)</title>
+<!-- ?lang=tr (default) or ?lang=en. Two A4 pages, one under the other; made for paper: node render.mjs summary.html tr --pdf x.pdf -->
+<style>
+  @font-face { font-family: 'Baloo 2'; src: url(fonts/Baloo2-wght.ttf); font-weight: 400 800; }
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0; background: #8b959b; color: #0d2530; font-family: 'Baloo 2', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* one sheet of A4; everything stays 10 mm inside its edges */
+  .page { width: 210mm; height: 297mm; box-sizing: border-box; padding: 10mm; background: #fbf6ea; margin: 0 auto 14px; position: relative; overflow: hidden; break-after: page; break-inside: avoid; }
+  .page:last-child { break-after: auto; }
+  .bar { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #149c9a, #86c2a0, #f6b83a); margin: 3px 46px 5px 0; }
+  .pn { position: absolute; right: 10mm; top: 10mm; font-size: 13px; line-height: 1; font-weight: 700; color: #33474f; }
+  h1 { font-size: 46px; line-height: .9; margin: 4px 0 0; font-weight: 800; }
+  .sub { font-size: 20px; font-weight: 600; margin: 2px 0 0; line-height: 1.15; }
+  h2 { font-size: 23px; line-height: 1.1; margin: 7px 0 3px; font-weight: 800; }
+  h2 small { font-size: 15px; font-weight: 600; margin-left: 8px; }
+  p, li { font-size: 15.4px; line-height: 1.22; margin: 0; font-weight: 500; }
+  b { font-weight: 800; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; }
+  .what { display: flex; gap: 14px; align-items: center; margin-top: 14px; }
+  .what ul { margin: 0; padding: 0; list-style: none; }
+  .what li { margin: 0 0 2px; padding-left: 16px; position: relative; font-size: 14.8px; line-height: 1.16; }
+  .what li::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 3px; background: #149c9a; border: 2px solid #0d2530; box-sizing: border-box; }
+  .note { background: #0d2530; color: #fff6df; border-radius: 10px; padding: 4px 11px; font-size: 14.6px; font-weight: 600; line-height: 1.2; margin-top: 4px; }
+  .p1 h2 { margin: 2px 0 1px; }
+  .storyhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .strip { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+  .cell { position: relative; }
+  .cell.wide { grid-column: 1 / 3; }
+  .cell svg { display: block; width: 100%; border-radius: 12px; border: 3px solid #0d2530; box-sizing: border-box; }
+  .cell .n { position: absolute; left: 8px; top: 8px; width: 28px; height: 28px; border-radius: 50%; background: #fff6df; border: 3px solid #0d2530; font-size: 18px; font-weight: 800; text-align: center; line-height: 29px; }
+  .cell p { font-size: 14.2px; line-height: 1.17; margin-top: 2px; }
+  .legend { display: flex; align-items: center; gap: 7px; font-size: 13.4px; font-weight: 600; white-space: nowrap; margin: 5px 0 6px; }
+  .legend i { display: block; width: 110px; height: 13px; border-radius: 7px; border: 2px solid #0d2530; background: linear-gradient(90deg, #149c9a, #86c2a0, #f6b83a); }
+  .steps { display: grid; grid-template-columns: 124px 1fr; gap: 5px 14px; align-items: center; }
+  .steps svg { width: 124px; display: block; background: #fff; border: 3px solid #0d2530; border-radius: 12px; box-sizing: border-box; }
+  .charts { display: grid; grid-template-columns: 1.12fr 1fr; gap: 14px; }
+  .chart { background: #fff; border: 3px solid #0d2530; border-radius: 14px; padding: 8px 11px 6px; display: flex; flex-direction: column; }
+  .chart h3 { font-size: 18px; line-height: 1.1; margin: 0 0 2px; font-weight: 800; }
+  .chart p { font-size: 13.6px; line-height: 1.16; }
+  .chart svg { display: block; width: 100%; margin-top: auto; }
+  .limits { background: #fff; border: 3px dashed #0d2530; border-radius: 14px; padding: 7px 12px; }
+  .limits ul { margin: 0; padding-left: 18px; }
+  .limits li { margin-bottom: 1px; }
+  .next { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .next div { border: 3px dashed #0d2530; border-radius: 14px; padding: 6px 8px; font-size: 15px; font-weight: 700; line-height: 1.15; display: flex; align-items: center; gap: 8px; background: #fff; }
+  .next svg { width: 72px; flex: none; display: block; border-radius: 50%; }
+  .where { background: #0d2530; color: #fff6df; border-radius: 14px; padding: 9px 14px; }
+  .where p { font-size: 15.4px; line-height: 1.3; } .where .big { font-size: 25px; font-weight: 800; line-height: 1.15; }
+  @media print { html, body { background: #fbf6ea; } .page { margin: 0; } }
+</style>
+
+<div id="doc"></div>
+<script src="characters.js"></script>
+<script src="scenes.js"></script>
+<script>
+  const lang = new URLSearchParams(location.search).get("lang") || "tr", T = TS;
+  document.documentElement.lang = lang;
+  const X = {
+    tr: {
+      doc: "Tesseract: küçük dijital varlıkların dünyası (iki sayfalık özet)", title: "Tesseract", sub: "Küçük dijital varlıkların dünyası",
+      whatH: "Tesseract nedir?",
+      what: ["Bir araştırma projesi. İçinde küçük dijital varlıklar var: her biri, <b>küçük bir beyni olan küçük bir program</b>.", "Beslenirler, dinlenirler, çocukları olur. <b>Çocuklar ebeveynlerinden biraz farklıdır.</b>", "Soruları yanıtlayarak beslenirler. Besinleri bir fraktalın, yani sonsuz kıvrımlı bir şeklin kıyısından gelir."],
+      note: "Canlı değiller, hiçbir şey hissetmezler; yalnızca çalıştırıldıkları bilgisayarda dururlar.",
+      storyH: "Bir kovanın hikâyesi", storyS: "Gerçek bir kayıt: 400 gün, 373 varlık, 13 kuşak.",
+      legend: ["Renk ve sayı = kuşak:", "", ""],
+      cells: [
+        "<b>Fırtınada saldırılar gelir.</b> İçgüdü “nöbet tut” der. Ama bu kovanda nöbet tutmak işe yaramaz.",
+        "<b>Oysa burada ders çalışan üç gün korunur:</b> 10 saldırıdan 9’u giremez. Bunu kimse söylemez.",
+        "<b>Pelin meraktan ders çalışır,</b> fırtınanın ortasında. Beş saldırı gelir, hiçbiri giremez.",
+        "<b>Alarmı, ne yaptığını kovana anlatır.</b> Güneş duyar, her seferinde biraz daha inanır.",
+        "<b>94. gün Güneş’in tek çocuğu Asya doğar,</b> Güneş’in inandığına inanarak. Bilgi, on kuşak boyunca çocuktan çocuğa geçer. <b>Yıldız</b> hayatı boyunca hiç fırtına görmez, yine de bilgiyi çocuğuna verir. <b>Nehir</b> (11. kuşak) hayatının ilk fırtınasında doğruca ders çalışır; o gün gelen ilk saldırı giremez.",
+      ],
+      howH: "Buraya nasıl gelindi?",
+      steps: [
+        "<b>1. Farklılaşan kopyalar.</b> İlk organizmalar, kendini küçük değişikliklerle kopyalayan dosyalardı. Her biri küçük bir beyin taşıyordu. Çocuğun beyni, ebeveyninin bildiğini unutmadan yeni bir katman edinebiliyordu.",
+        "<b>2. Paylaşılan savunma.</b> Karşılarında gittikçe güçlenen bir saldırgan vardı. Savunmasını akrabası olmayan komşularına da aktaranlara saldırıların %52’si girdi; savunmayı yalnızca ebeveyninden devralanlara %79’u. Ama 20 çalıştırmanın 10’unda bir sahtekâr bu paylaşım yolunu zehirledi ve savunma çöktü.",
+        "<b>3. Seçen varlıklar.</b> Bu özetteki kovan. Her gün her varlık yedi işten birini kendi seçer: beslen, ders çalış, nöbet tut, kendini onar, yardım et, çocuk yap, dinlen.",
+      ],
+      foundH: "Ne bulundu?",
+      c1: ["Hikâyedeki kovan öğrendi", "Her 100 saldırıdan kaçı geçti (50’şer günlük dilimler)", "gün", ["fırtına", "yok"]],
+      c2: ["100 yeni kovanda da denendi", "<b>Sayılan:</b> bir çalıştırmanın ikinci yarısındaki yaşam günleri. Çubuklar, öğrenen kovanların yalnız içgüdüyle yaşayan aynı varlıklardan yüzde kaç fazla gün yaşadığını gösterir.", [["içgüdü yanlışken", "50 kovanın 49’unda"], ["içgüdü doğruyken", "50 kovanın 38’inde"]], "fazla"],
+      foundP: "Deney, ilk çalıştırmadan önce planlandı: 100 kovan, 1100 çalıştırma. Yalnız kendi günlerinden öğrenen varlıklar sığınağı pek bulamadı; <b>bilginin çoğu, başkalarının anlattıklarından geldi.</b>",
+      limH: "Neyi göstermiyor?",
+      lim: ["Varlıklar canlı değildir, hiçbir şey hissetmez. Ağ bağlantısı açmaz, başka bir yere yayılmazlar.", "Elle yazılmış basit bir kural da aynı ölçüte göre varlıklar kadar iyi sonuç verdi.", "Bu dünya, öğrenilecek bir şey olsun diye kuruldu. Öğrenilen şey küçük bir inanç tablosudur.", "Hikâyedeki kovanı yalnızca bu bilginin kurtardığı kayıttan çıkmıyor."],
+      nextH: "Sırada ne var?", nextS: "Planlandı, henüz yapılmadı.",
+      next: ["Kendini tanıyan varlıklar", "Üyeleri gittikten sonra da hatırlayan bir kovan", "Kendilerine bakan insanla konuşan varlıklar"],
+      whereH: "Nereye bakmalı?",
+      where: ["Kod ve makale (4. sürüm) burada. Lisans: MIT.", "2.2.0 sürümünün DOI’si: 10.5281/zenodo.25576456", "Yazar: Muhsin Murat Yaşlıoğlu, İstanbul Üniversitesi İşletme Fakültesi"],
+    },
+    en: {
+      doc: "Tesseract: a world of small digital beings (two-page summary)", title: "Tesseract", sub: "A world of small digital beings",
+      whatH: "What is Tesseract?",
+      what: ["A research project. In it are small digital beings: each is <b>a little program with a little brain</b>.", "They feed, rest and have children. <b>The children differ a little from their parents.</b>", "They feed by answering questions. Their food comes from the edge of a fractal, a shape with endless curls."],
+      note: "They are not alive and feel nothing. They stay on the computer that runs them.",
+      storyH: "The story of one hive", storyS: "A real record: 400 days, 373 beings, 13 generations.",
+      legend: ["Colour and number = generation:", "", ""],
+      cells: [
+        "<b>In a storm, attacks come.</b> Instinct says: stand guard. In this hive guarding does nothing.",
+        "<b>Yet here, studying shelters for three days:</b> 9 attacks in 10 are kept out. Nobody tells them.",
+        "<b>Pelin studies out of curiosity,</b> in the middle of a storm. Five attacks come. Not one gets in.",
+        "<b>Its alarm tells the hive what it had done.</b> Güneş hears, and believes a little more each time.",
+        "<b>On day 94 Güneş’s only child, Asya, is born,</b> believing what Güneş believed. The knowledge goes from child to child through ten generations. <b>Yıldız</b> never sees a storm, and still hands it down. <b>Nehir</b> (11th generation) goes straight to study in its first storm; the first attack, that day, does not get in.",
+      ],
+      howH: "How did it get here?",
+      steps: [
+        "<b>1. Copies that differ.</b> The first organisms were files that copied themselves with small changes. Each carried a small brain. A child’s brain could grow a new layer without forgetting what its parent knew.",
+        "<b>2. A defence that is shared.</b> They faced an attacker that kept growing stronger. Organisms that also passed their defence to neighbours that are not kin were breached by 52% of attacks; those that only inherited it, by 79%. But in 10 of 20 runs a forger poisoned this channel and the defence collapsed.",
+        "<b>3. Beings that choose.</b> The hive in this summary. Every day each being chooses one of seven works: feed, study, guard, repair, help, have a child, rest.",
+      ],
+      foundH: "What was found?",
+      c1: ["The hive of the story learned", "Out of every 100 attacks, how many got through (blocks of 50 days)", "day", ["no", "storm"]],
+      c2: ["Tried in 100 fresh hives too", "<b>Counted:</b> days of life in the second half of a run. The bars show how many more of them hives that learn had than the same beings by instinct alone.", [["instinct is wrong", "in 49 of 50 hives"], ["instinct is right", "in 38 of 50 hives"]], "more"],
+      foundP: "The study was planned before the first run: 100 hives, 1100 runs. Beings that learned only from their own days hardly found the shelter; <b>most of it came from what others told.</b>",
+      limH: "What does it not show?",
+      lim: ["The beings are not alive and feel nothing. They open no network connection and spread nowhere.", "A simple rule written by hand did as well as the beings by that number.", "The world was built so that there is something to learn. What is learned is a small table of beliefs.", "The record does not show that this knowledge alone saved the hive of the story."],
+      nextH: "What comes next?", nextS: "Planned, not done yet.",
+      next: ["Beings that know themselves", "A hive that remembers after its members are gone", "Beings that talk with the person who keeps them"],
+      whereH: "Where to look?",
+      where: ["Code and paper (4th version) are here. Licence: MIT.", "DOI of version 2.2.0: 10.5281/zenodo.25576456", "Author: Muhsin Murat Yaşlıoğlu, Istanbul University, School of Business"],
+    },
+  }[lang];
+  document.title = X.doc;
+  const sc = (id, t, extra = {}) => { const s = FILM.byId(id), vb = extra.vb || "0 165 1920 765"; return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" role="img">${s.draw(t == null ? s.still : t, Object.assign({ lang, chips: false, hold: true, print: true }, extra))}</svg>`; };
+  const svg = (vb, inner, style = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" style="${style}" role="img">${inner}</svg>`;
+
+  // ---------- page 1 ----------
+  const trio = svg("0 0 520 200", T.cast("pelin", { x: 80, y: 168, size: 104, pose: "study", expr: "curious", look: [0, 1], labelSize: 26 }) + T.cast("gunes", { x: 215, y: 168, size: 104, pose: "listen", side: -1, look: [-1, 0], patched: true, labelSize: 26 }) + T.cast("yildiz", { x: 345, y: 168, size: 96, expr: "calm", belief: true, labelSize: 27 }) + T.cast("nehir", { x: 462, y: 168, size: 104, pose: "wave", side: 1, expr: "happy", belief: true, labelSize: 26 }), "width:262px;display:block;overflow:visible;margin:0 0 2px");
+  const fr = svg("0 0 400 350", T.fractal({ x: 0, y: 0, w: 400 }) + T.question({ x: 330, y: 60, s: 54 }) + T.question({ x: 368, y: 130, s: 44, rot: 12 }) + T.question({ x: 345, y: 300, s: 50, answered: true }), "width:106px;flex:none;display:block");
+  let p1 = `<section class="page p1"><div class="bar"></div><div class="head"><div><h1>${X.title}</h1><p class="sub">${X.sub}</p><div class="legend">${X.legend[0]} <span>1</span><i></i><span>13</span></div></div>${trio}</div>
+    <div class="what" aria-label="${X.whatH}">${fr}<div><ul>${X.what.map(w => `<li>${w}</li>`).join("")}</ul><div class="note">${X.note}</div></div></div>
+    <h2>${X.storyH}<small>${X.storyS}</small></h2>
+    <div class="strip">
+      <div class="cell">${sc("storm", null, { vb: "0 200 1920 700" })}<span class="n">1</span><p>${X.cells[0]}</p></div>
+      <div class="cell">${sc("secret", null, { vb: "0 200 1920 700" })}<span class="n">2</span><p>${X.cells[1]}</p></div>
+      <div class="cell">${sc("pelin")}<span class="n">3</span><p>${X.cells[2]}</p></div>
+      <div class="cell">${sc("alarm")}<span class="n">4</span><p>${X.cells[3]}</p></div>
+      <div class="cell wide">${sc("line", 1, { vb: "0 0 1920 890", finale: true })}<span class="n">5</span><p>${X.cells[4]}</p></div>
+    </div>
+    <span class="pn">1 / 2</span></section>`;
+
+  // ---------- page 2 ----------
+  const st1 = svg("0 0 300 190", T.being({ x: 80, y: 170, size: 92, gen: 1, badge: false, halo: false }) + T.arrow({ x1: 140, y1: 100, x2: 178, y2: 100, w: 7, head: 14 }) + T.being({ x: 228, y: 170, size: 80, gen: 3, variant: 1, badge: false, halo: false, expr: "happy" }));
+  const st2 = svg("0 0 300 190", T.being({ x: 70, y: 170, size: 84, gen: 5, badge: false, halo: false, look: [1, 0], pose: "give", giveCard: false }) + T.shield({ x: 152, y: 78, h: 70 }) + T.being({ x: 236, y: 170, size: 84, gen: 5, badge: false, halo: false, look: [-1, 0], variant: 0.6 }) + T.attack({ x1: 280, y1: 4, x2: 250, y2: 48, w: 16 }));
+  const st3 = svg("0 0 300 190", T.shelter({ x: 150, y: 176, r: 138, color: T.PAL.ink }) + T.being({ x: 150, y: 176, size: 80, gen: 11, pose: "study", look: [0, 1], halo: false, badge: false }));
+  const vals = [86, 72, 61, 58, 65, 47, null, 41], labs = ["1", "51", "101", "151", "201", "251", "301", "351"];
+  const ch1 = svg("0 30 900 470", T.bars({ x: 30, y: 80, w: 840, h: 310, labelSize: 36, valueSize: 48, data: vals.map((v, i) => ({ value: v, label: labs[i], text: v == null ? "" : String(v), note: X.c1[3] })), colors: vals.map((v, i) => T.genColor(1 + i * 12 / 7)) }) + T.text(450, 486, X.c1[2] + "  →", { size: 36, weight: 700 }));
+  const pc = v => lang === "en" ? v + "% " + X.c2[3] : "%" + v + " " + X.c2[3];
+  const ch2 = svg("0 20 780 400", T.bars({ x: 40, y: 70, w: 700, h: 240, max: 34, gap: 0.55, labelSize: 38, valueSize: 54, data: [{ value: 29, label: X.c2[2][0], text: pc(29) }, { value: 5, label: X.c2[2][1], text: pc(5) }], colors: [T.PAL.gold, T.PAL.teal] }));
+  const nx = i => { const s = FILM.byId("next"), cx = [400, 960, 1520][i]; return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${cx - 166} ${262 - 166} 332 332" role="img">${s.draw(1, { lang, chips: false, hold: true })}</svg>`; };
+  let p2 = `<section class="page"><div class="bar"></div>
+    <h2 style="margin-top:4px">${X.howH}</h2><div class="steps">${[st1, st2, st3].map((s, i) => `${s}<p>${X.steps[i]}</p>`).join("")}</div>
+    <h2>${X.foundH}</h2><div class="charts"><div class="chart"><h3>${X.c1[0]}</h3><p>${X.c1[1]}</p>${ch1}</div><div class="chart"><h3>${X.c2[0]}</h3><p>${X.c2[1]}</p>${ch2}</div></div>
+    <p style="margin-top:6px">${X.foundP}</p>
+    <h2>${X.limH}</h2><div class="limits"><ul>${X.lim.map(l => `<li>${l}</li>`).join("")}</ul></div>
+    <h2>${X.nextH}<small>${X.nextS}</small></h2><div class="next">${X.next.map((n, i) => `<div>${nx(i)}<span>${n}</span></div>`).join("")}</div>
+    <h2>${X.whereH}</h2><div class="where"><p class="big">github.com/myaslioglu/tesseract</p>${X.where.map(w => `<p>${w}</p>`).join("")}</div>
+    <span class="pn">2 / 2</span></section>`;
+  document.getElementById("doc").innerHTML = p1 + p2;
+  // room left at the foot of each page, in px (negative = something goes past the 10 mm line)
+  window.__room = [...document.querySelectorAll(".page")].map(p => { const r = p.getBoundingClientRect(), mm = r.height / 297; return Math.round(r.bottom - 10 * mm - Math.max(...[...p.children].filter(c => c.className !== "pn").map(c => c.getBoundingClientRect().bottom))); });
+  document.body.dataset.room = __room.join(",");
+</script>
+</html>
