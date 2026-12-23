@@ -179,10 +179,11 @@ class Page(unittest.TestCase):
             World(Params(), 7, "whole").run(70, Path(tmp), choices=True)
             _, _, lives, _ = diary.read(tmp)
             told = self.data(Path(tmp))["beings"]
-        by_name = {(b["n"], b["b"]): b["t"]["en"] for b in told}
-        for life in lives:
+        lives.sort(key=lambda life: (life["born"], life["id"]))                      # as on the page; two may share a name
+        self.assertEqual([b["n"] for b in told], [life["name"] for life in lives])
+        for life, being in zip(lives, told):
             best = max(life["beliefs"]["danger"], key=life["beliefs"]["danger"].get)
-            lines = [text for _, text in by_name[life["name"], life["born"]]]
+            lines = [text for _, text in being["t"]["en"]]
             self.assertTrue(any("here %s shelters best" % diary.WORDS["en"]["noun"][best] in t for t in lines), lines[-2:])
 
     def test_a_colony_that_died_out_is_told(self):
