@@ -1,5 +1,7 @@
 """The colony of evolve-6: its days, bodies, hive, weather, arms and records."""
+import gzip
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -25,22 +27,58 @@ def world(arm="fixed", seed=7, **changed):
 
 def scripted(w, plan):
     """The world, with each being's choice taken from `plan(being, possible)`."""
-    def decide(being, senses, possible, felt_day):
+    def decide(being, senses, possible):
         return plan(being, possible), Reason("instinct", "hunger", None, 0.0)
     return mock.patch.object(w, "decide", decide)
 
 
 class Bodies(unittest.TestCase):
     def test_energy_is_accounted_for(self):
-        w = world("lottery")
-        seen = {}
+        w = world("lottery", income=25.0, supply=60.0)              # plenty: every work is done, and children are born
         for _ in range(60):
             w.day()
-            for b in w.alive + w.dead:
-                seen[b.id] = b
-        self.assertGreater(len(seen), 12)
+        seen = {b.id: b for b in w.alive + w.dead}
+        self.assertGreater(sum(r["births"] for r in w.records), 5)
+        self.assertGreater(sum(b.received for b in seen.values()), 0)
         for b in seen.values():
             self.assertAlmostEqual(b.start_energy + b.income + b.received - b.spent - b.given, b.energy, places=9, msg=b.id)
+
+    def after(self, work, b_changes=None, **changed):
+        """A being after one day of a work in a calm hive of its own ways, and what its energy changed by."""
+        w = World(Params(**dict(dict(CALM, ways=0, upkeep=3.0, founder_energy=30.0), **changed)), 7, "alone")
+        b = w.alive[0]
+        b.genes.eff = 1.0
+        for k, v in (b_changes or {}).items():
+            setattr(b, k, v)
+        with scripted(w, lambda being, possible: work if being is b else "rest"):
+            w.day()
+        return w, b, b.energy - 30.0
+
+    def test_every_work_costs_what_it_says(self):
+        self.assertAlmostEqual(self.after("rest")[2], -1.5)                                # half the upkeep
+        self.assertAlmostEqual(self.after("study", study_cost=0.7)[2], -3.7)
+        self.assertAlmostEqual(self.after("guard", guard_cost=0.4)[2], -3.4)
+        self.assertAlmostEqual(self.after("repair", dict(hurt_since=0), repair_cost=2.5)[2], -5.5)
+        w, b, change = self.after("breed", dict(born=-20), child_energy=11.0)
+        self.assertAlmostEqual(change, -14.0)
+        self.assertEqual([c.start_energy for c in w.alive if c.parent == b.id], [11.0])
+        storm = dict(storm_start=1.0, storm_end=0.0, attack=0.9999, breach=1.0, breach_sheltered=0.0, breach_cost=4.0)
+        self.assertAlmostEqual(self.after("study", study_cost=0.0, **storm)[2], -7.0)      # an attack got through
+        self.assertAlmostEqual(self.after("guard", guard_cost=0.0, **storm)[2], -3.0)      # and here it did not
+
+    def test_a_meal_is_skill_times_richness(self):
+        for skill in (0.25, 1.0):
+            with mock.patch.object(beings.crafts, "skill", return_value=skill):
+                w, b, change = self.after("feed", dict(estimate={"lore": 1.0, "count": 0.0, "recall": 0.0}), income=4.0, supply=99.0)
+            self.assertAlmostEqual(change + 3.0, 4.0 * skill * w.records[0]["richness"][0])
+
+    def test_study_goes_at_the_pace_of_the_hive(self):
+        with mock.patch.object(beings.crafts, "study", wraps=crafts.study) as study:
+            w = World(Params(**CALM), 7, "alone")
+            with scripted(w, lambda being, possible: "study"):
+                w.day()
+        self.assertEqual({call.kwargs["pace"] for call in study.call_args_list[-12:]}, {w.ways.pace})
+        self.assertNotEqual(w.ways.pace, 1.0)
 
     def test_each_choice_does_what_it_says(self):
         rows = {"rest": lambda b, e, t: self.assertLess(b.tired, t),
@@ -158,6 +196,46 @@ class Bodies(unittest.TestCase):
         self.assertGreater(b.received, 0)
         self.assertEqual(b.received, rich.given)
 
+    def test_help_goes_to_the_neediest_and_once(self):
+        w = world(**CALM)
+        first, second, needy, needier = w.alive[:4]
+        for b in w.alive:
+            b.energy = 30.0
+        needy.energy, needier.energy = 9.0, 5.0
+        w.board.needs = {needy.id: 0.6 / 0.6, needier.id: 0.9 / 0.6}
+        with scripted(w, lambda being, possible: "help" if being is first else "rest"):
+            w.day()
+        self.assertGreater(needier.received, 0)
+        self.assertEqual((needy.received, first.came), (0, needier.id))
+        self.assertNotIn(needier.id, {k for k, v in w.board.needs.items() if v > 0.9})      # its mark was taken down
+        w = world(**CALM)
+        w.alive[2].energy = 5.0
+        w.board.needs = {w.alive[2].id: 1.0}
+        with scripted(w, lambda being, possible: "help" if being in w.alive[:2] and "help" in possible else "rest"):
+            w.day()
+        self.assertEqual(sorted(b.came is None for b in w.alive[:2]), [False, True])        # one came too late: it gave nothing
+        self.assertEqual(sum(b.given > 0 for b in w.alive[:2]), 1)
+
+    def test_a_full_hive_has_no_place_for_a_child(self):
+        w = world(most=13, founder_energy=39.0, **CALM)
+        for b in w.alive:
+            b.born = -20
+        with scripted(w, lambda being, possible: "breed"):
+            w.day()
+        self.assertEqual(w.records[0]["births"], 1)
+        came = [b.came for b in w.alive[:12]]
+        self.assertEqual(sum(c is not None for c in came), 1)
+        self.assertEqual([c for c in came if c][0], w.alive[-1].id)
+
+    def test_a_storm_kills_only_when_it_gets_through(self):
+        storm = dict(storm_start=1.0, storm_end=0.0, attack=0.9999, breach=1.0, breach_sheltered=0.0, breach_cost=5.0, ways=0,
+                     founder_energy=1.0, upkeep=3.0)
+        for work, cause in (("guard", "starved"), ("study", "killed")):
+            w = World(Params(**dict(storm, upkeep=3.0 if work == "guard" else 0.01, study_cost=0.0)), 7, "alone")
+            with scripted(w, lambda being, possible: work):
+                w.day()
+            self.assertEqual({b.cause for b in w.dead}, {cause}, work)
+
     def test_starving_and_old_age_end_a_life(self):
         w = world(**CALM)
         a, b = w.alive[:2]
@@ -215,12 +293,23 @@ class Hive(unittest.TestCase):
         self.assertGreater(w.board.alarm_level(), 0)
 
     def test_deaf_beings_hear_other_days(self):
-        w = world("deaf")
+        w = world("deaf", storm_start=0.3)
         for _ in range(20):
             w.day()
-        w.board.alarm("x", 1.0)
-        heard = [w.senses(b, deaf=True)["alarm"] for b in w.alive for _ in range(8)]
-        self.assertLess(np.mean(heard), 1.0)
+        heard = [w.hears() for _ in range(60)]
+        self.assertGreater(len({h["alarm"] for h in heard}), 3)                              # now one day's hive, now another's
+        days = {json.dumps([h["alarm"], h["need"], h["crowd"], h["tales"]]) for h in w.heard}
+        self.assertTrue({json.dumps([h["alarm"], h["need"], h["crowd"], h["tales"]]) for h in heard} <= days)      # whole days, tales and all
+        self.assertTrue(any(h["tales"] for h in heard))
+        self.assertEqual(world("whole").hears(), None)                                       # the others hear their own day
+
+    def test_the_lore_drifts_alike_in_every_arm(self):
+        w, other = World(Params(), 7, "fixed"), World(Params(), 7, "instinct")
+        for _ in range(31):
+            w.day()
+            other.day()
+        self.assertNotEqual([r["alive"] for r in w.records], [r["alive"] for r in other.records])
+        self.assertTrue(np.array_equal(w.facts, other.facts))
 
 
 class Ways(unittest.TestCase):
@@ -270,7 +359,7 @@ class Ways(unittest.TestCase):
         self.assertAlmostEqual(np.mean([b.mind.believes("guard", "danger") for b in w.alive]), 1.0, delta=0.2)
 
     def test_a_whole_being_learns_from_what_others_tell(self):
-        for arm in ("whole", "alone", "deaf"):
+        for arm in ("whole", "alone"):
             w = self.hive("study", arm=arm, founder_energy=39.0)
             studies, watches = w.alive[:2]
             with scripted(w, lambda being, possible: "study" if being is studies else "guard"):
@@ -387,6 +476,14 @@ class Arms(unittest.TestCase):
             self.assertEqual(w.fixed_rule(b, s, w.possible(b)), shelter)
             self.assertEqual(plain.fixed_rule(plain.alive[0], s, plain.possible(plain.alive[0])), "guard")
 
+    def test_the_rule_may_wait_until_the_hive_has_room(self):
+        w = world(rule_crowd=0.5, rule_starving=1.0, rule_weary=0.9)
+        b = w.alive[0]
+        b.energy, b.born, b.tired = 39.0, -20, 0.0
+        s = w.senses(b)
+        self.assertEqual(w.fixed_rule(b, dict(s, crowd=0.4), w.possible(b)), "breed")
+        self.assertNotEqual(w.fixed_rule(b, dict(s, crowd=0.6), w.possible(b)), "breed")
+
     def test_the_rota_does_its_shares(self):
         w = World(Params(**CALM), 7, "rota", shares={"feed": 1, "rest": 3})
         for _ in range(30):
@@ -413,12 +510,52 @@ class Records(unittest.TestCase):
                 self.assertEqual(file.read_bytes(), (Path(tmp) / "b" / file.name).read_bytes(), file.name)
 
     def test_a_run_writes_only_in_its_folder(self):
+        written = []
+        real = io.open
         with tempfile.TemporaryDirectory() as tmp:
-            inside, outside = Path(tmp) / "run", Path(tmp) / "before"
-            outside.mkdir()
-            World(Params(), 7, "instinct").run(5, inside)
-            self.assertEqual({p.name for p in Path(tmp).iterdir()}, {"run", "before"})
-            self.assertEqual({p.name for p in inside.iterdir()}, {"config.json", "days.jsonl", "lives.jsonl"})
+            inside = Path(tmp) / "run"
+            w = World(Params(), 7, "instinct")
+
+            def watched(file, mode="r", *args, **kw):
+                if set(mode) & set("wax+"):
+                    written.append(Path(file).resolve())
+                return real(file, mode, *args, **kw)
+            with mock.patch("builtins.open", watched), mock.patch("io.open", watched):
+                w.run(5, inside, choices=True)
+            self.assertEqual({p.name for p in written}, {"config.json", "days.jsonl", "lives.jsonl", "choices.jsonl.gz"})
+            self.assertEqual({p.parent for p in written}, {inside.resolve()})
+
+    def test_a_run_leaves_nothing_of_the_one_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            World(Params(), 7, "whole").run(5, Path(tmp), choices=True)
+            (Path(tmp) / "diary.html").write_text("of the first run", encoding="utf-8")
+            World(Params(), 8, "instinct").run(5, Path(tmp))
+            self.assertEqual({p.name for p in Path(tmp).iterdir()}, {"config.json", "days.jsonl", "lives.jsonl"})
+
+    def test_the_records_say_who_was_sheltered_and_what_came_of_a_day(self):
+        for shelter in beings.SHELTERS:
+            seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == shelter)
+            with tempfile.TemporaryDirectory() as tmp:
+                World(Params(), seed, "lottery").run(25, Path(tmp), choices=True)
+                with gzip.open(Path(tmp) / "choices.jsonl.gz", "rt", encoding="utf-8") as fh:
+                    rows = [json.loads(line) for line in fh]
+                births = sum(json.loads(line)["births"] for line in (Path(tmp) / "days.jsonl").read_text().splitlines())
+            last = {}
+            for r in rows:
+                if r["choice"] == shelter:
+                    last[r["id"]] = r["day"]
+                self.assertEqual(r["sheltered"], r["day"] - last.get(r["id"], -9) < 3, r)
+            self.assertEqual({r["sheltered"] for r in rows}, {True, False})
+            self.assertEqual(sum(r["choice"] == "breed" and r["came"] is not None for r in rows), births)
+            self.assertTrue(all(r["came"] is None for r in rows if r["choice"] not in ("breed", "help")))
+
+    def test_flags_that_make_no_world_are_refused(self):
+        for flags in (["--shelter-days", "0"], ["--rest-mends", "0"], ["--seed", "-1"], ["--life-min", "90"], ["--questions", "0"],
+                      ["--founders", "0"], ["--days", "0"], ["--breach", "0.1"]):
+            with self.subTest(flags=flags), mock.patch("sys.stderr", io.StringIO()) as said, self.assertRaises(SystemExit) as stop:
+                beings.options(["--out", "x"] + flags)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn(flags[0], said.getvalue())
 
     def test_a_colony_that_dies_out_says_when(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -577,13 +714,20 @@ class Pilot(unittest.TestCase):
             out = Path(tmp) / "p.json"
             script = Path(self.pilot.__file__)
             done = subprocess.run([sys.executable, str(script), "--seeds", "1", "--days", "24", "--jobs", "1", "--out", str(out),
-                                   "--upkeep", "0.8"], capture_output=True, text=True, timeout=600)
+                                   "--upkeep", "0.8", "--keep", str(Path(tmp) / "kept")], capture_output=True, text=True, timeout=600)
             self.assertEqual(done.returncode, 0, done.stderr[-2000:])
             got = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual([r["arm"] for r in got["runs"]], ["whole", "alone", "instinct", "fixed", "told", "lottery", "deaf",
                                                                "rota", "rota of fixed"])
             self.assertEqual(got["params"]["upkeep"], 0.8)
             self.assertEqual(len(got["verdict"]), 5)
+            self.assertIsNone(got["ancestors"])
+            kept = Path(tmp) / "kept"
+            for rota, model in (("rota", "whole"), ("rota-of-fixed", "fixed")):              # each copies its own model
+                shares = json.loads((kept / (rota + "-1") / "config.json").read_text(encoding="utf-8"))["shares"]
+                self.assertEqual(shares, beings.shares_of(kept / (model + "-1") / "days.jsonl"))
+            days = [json.loads(line) for line in (kept / "whole-1" / "days.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(got["runs"][0]["main"], sum(d["alive"] for d in days if d["day"] > 12))
 
 
 if __name__ == "__main__":

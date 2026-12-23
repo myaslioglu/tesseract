@@ -17,11 +17,12 @@ its own days teach it better. Eight arms, the same weather and the same ways for
   instinct  the same being, which never learns
   fixed     one good rule written by hand, which reads the being's state
   told      the fixed rule, told what shelters in its hive
-  rota      the same amounts of each work as another run (--shares), whatever the being's state
+  rota      the amounts of each work of another run (--shares), as near as can be, whatever the being's state
   lottery   anything possible, by lot
-  deaf      alone, and it hears the hive of another day
+  deaf      whole, but what it hears of the hive, tales too, is another day's
 
-Usage: python3 beings.py --days 400 --seed 7 --arm whole --out runs/s7 --choices   # then: python3 diary.py runs/s7
+Usage: python3 beings.py --seed 7 --arm whole --ancestors data/evolve6/ancestors.json --out runs/s7 --choices
+       python3 diary.py runs/s7
 Beings are data: no code in them runs, nothing opens a connection, and a run writes only in its --out folder.
 """
 import argparse
@@ -44,6 +45,7 @@ from world_net import code_version, fertility
 
 ARMS = ("whole", "alone", "instinct", "fixed", "told", "rota", "lottery", "deaf")
 LEARNS = ("whole", "alone", "deaf")
+HEARS = ("whole", "deaf")              # who hears what the attacked tell
 SHELTERS = ("guard", "study")
 NAMES = ("Ada Asya Aras Bora Beren Cem Ceren Deniz Defne Duru Ege Ece Elif Emir Eser Filiz Gece Gonca Güneş Hazal "
          "İdil İpek Kaan Kuzey Lale Leyla Mavi Mert Mira Nehir Nil Ömür Pelin Poyraz Rüya Rüzgar Selin Sima Su Tan "
@@ -56,7 +58,7 @@ class Params:
     # the colony
     founders: int = 12
     most: int = 40
-    founder_blocks: int = 6         # study days of each craft behind the founders' brains
+    founder_blocks: int = 12        # study days of each craft behind the founders' brains: with 6, hives starved unbegun
     founder_energy: float = 20.0
     full: float = 40.0              # energy at which a body is full: it holds no more
     life_min: int = 40
@@ -108,6 +110,7 @@ class Params:
     rule_studies: float = 20.0       # with at least this much energy
     rule_hungry: float = 34.0        # above breed_from: a rule that fed only when starving never bred, and died out
     rule_gives: float = 38.0
+    rule_crowd: float = 1.0          # it has a child only while the hive is no fuller than this
 
 
 @dataclass(frozen=True)
@@ -208,6 +211,7 @@ class Being:
     tired: float = 0.0
     last: dict = field(default_factory=dict)       # the last day it did each work
     hurt_since: int = None
+    came: str = None            # what came of its day: the child it bore or the being it helped, None if nothing did
     attacked: int = None        # the day of the last attack on it,
     kept: bool = None           # and whether that was kept out
     last_child: int = None
@@ -244,9 +248,10 @@ class World:
         self.shares = shares or dict.fromkeys(CHOICES, 1)
         self.done = dict.fromkeys(CHOICES, 0)                  # the rota's work so far
         self.weather, self.ways = Weather(params, seed), Ways.of(params, seed)
-        self.world_rng = np.random.default_rng([seed, 2])      # order of the day, the lore, its drift
+        self.world_rng = np.random.default_rng([seed, 2])      # the order of the day
         self.rng = np.random.default_rng([seed, 3])            # the beings: births, choices, learning
-        self.facts = crafts.make_facts(self.world_rng)
+        self.lore_rng = np.random.default_rng([seed, 6])       # the lore and its drift: the same in every arm
+        self.facts = crafts.make_facts(self.lore_rng)
         self.board, self.today, self.born_count = Board(), 0, 0
         self.alive, self.dead, self.records, self.heard = [], [], [], []
         self._found(ancestors)
@@ -263,7 +268,7 @@ class World:
         for i in range(self.p.founders):
             genes = Genes.read(ancestors[i % len(ancestors)]) if ancestors else Genes.random(self.rng)
             brains = {c: crafts.mutate_brain(teacher[c], self.rng) for c in CRAFTS}
-            self.alive.append(self._bear(None, genes, Mind.born(genes), brains, self.p.founder_energy, born=0))
+            self.alive.append(self._bear(None, genes, Mind.born(genes, self.luck()), brains, self.p.founder_energy, born=0))
 
     def _bear(self, parent, genes, mind, brains, energy, born):
         self.born_count += 1
@@ -277,16 +282,28 @@ class World:
         being.skills["birth"] = {c: crafts.skill(brains[c], c, self.rng, self.facts) for c in CRAFTS}
         return being
 
+    def shelter_worth(self):
+        """How many more of the attacks a true shelter keeps out: what a being means by a work that keeps it safe."""
+        return max(0.1, self.p.breach - self.p.breach_sheltered)
+
+    def luck(self):
+        """The share of attacks that fail by themselves, by the same measure: a being is born knowing it."""
+        return (1 - self.p.breach) / self.shelter_worth()
+
     # -- what a being senses and may do
-    def senses(self, b, deaf=False):
+    def hears(self):
+        """For a deaf being the hive of some earlier day, one drawn for each morning; for the others None: their own day's."""
+        return self.heard[int(self.rng.integers(0, len(self.heard)))] if self.arm == "deaf" and self.heard else None
+
+    def senses(self, b, heard=None):
         p, d = self.p, self.today
         level, mine = self.board.alarm_level(), self.board.needs.get(b.id, 0.0)
         hive = {"alarm": level, "need": min(1.0, sum(self.board.needs.values()) - mine),
                 "kin": sum(b.kin_of(x) for x in self.alive if x is not b) / max(1, len(self.alive) - 1),
                 "crowd": len(self.alive) / p.most}
         childed = 0.0 if b.last_child is None else max(0.0, 1 - (d - b.last_child) / p.breed_rest)
-        if deaf and self.heard:
-            hive.update(self.heard[int(self.rng.integers(0, len(self.heard)))])
+        if heard:
+            hive.update({k: heard[k] for k in ("alarm", "need", "crowd")})
         change = 0.0 if b.morning_energy is None else b.energy - b.morning_energy
         return {"energy": min(1.0, max(0.0, b.energy / p.full)), "energy_change": min(1.0, max(0.0, 0.5 + change / 20)),
                 "tired": b.tired, "seal": 0.0 if b.hurt_since is not None else 1.0,
@@ -316,7 +333,7 @@ class World:
         return tuple(out + ["rest"])
 
     # -- the arms
-    def decide(self, b, s, possible, felt_day):
+    def decide(self, b, s, possible):
         if self.arm == "instinct" or self.arm in LEARNS:
             choice, why, _ = choose(s, b.genes, b.mind, possible, self.rng, learned=self.arm in LEARNS)
             return choice, why
@@ -339,7 +356,7 @@ class World:
             return "feed"
         if b.tired > p.rule_weary:
             return "rest"
-        if "breed" in possible:
+        if "breed" in possible and s["crowd"] <= p.rule_crowd:
             return "breed"
         if "help" in possible and b.energy > p.rule_gives:
             return "help"
@@ -349,7 +366,7 @@ class World:
         return "feed" if b.energy < p.rule_hungry else "study"
 
     def next_on_the_rota(self, possible):
-        """The same amounts of each work as another colony, in an order that ignores the being's state.
+        """The amounts of each work of another colony, as near as can be, in an order that ignores the being's state.
 
         Work is drawn by how much of it is owed. What was not possible for a while (nobody could breed, nobody was
         hurt) stays owed until it is: with a plain draw by shares, the rota would breed and repair less than its
@@ -372,26 +389,27 @@ class World:
         food = dict(zip(CRAFTS, self.weather.richness(d)))
         self.board.fade()
         if d % 30 == 0:
-            self.facts = crafts.drift(self.facts, p.facts_drift, self.world_rng)
+            self.facts = crafts.drift(self.facts, p.facts_drift, self.lore_rng)
         record = {"day": d, "storm": bool(storm), "richness": list(food.values()), "alarm": self.board.alarm_level(),
                   "choices": dict.fromkeys(CHOICES, 0), "breaches": 0, "attacks": 0, "births": 0, "deaths": {}}
         plan, told = [], []
         tales, self.board.tales = self.board.tales, []
         for b in self.alive:                                       # everyone wakes and chooses
-            if self.arm == "whole":
-                for who, works, kept in tales:
+            heard = self.hears()
+            if self.arm in HEARS:
+                for who, works, kept in heard["tales"] if heard else tales:
                     if who != b.id:
-                        b.mind.notice(works, "danger", kept)
-            s = self.senses(b, deaf=self.arm == "deaf")
+                        b.mind.notice(works, "danger", kept, chance=True)
+            s = self.senses(b, heard)
             felt = drives(s, b.genes)
-            choice, why = self.decide(b, s, self.possible(b), felt)
-            b.morning_energy = b.energy
+            choice, why = self.decide(b, s, self.possible(b))
+            b.morning_energy, b.came = b.energy, None
             b.counts[choice] += 1
             record["choices"][choice] += 1
             plan.append((b, choice))
             told.append((b, s, felt, choice, why, b.kept if b.attacked == d - 1 else None))
         self.heard.append({"alarm": self.board.alarm_level(), "need": min(1.0, sum(self.board.needs.values())),
-                           "crowd": len(self.alive) / p.most})
+                           "crowd": len(self.alive) / p.most, "tales": tales})
         order = [plan[i] for i in self.world_rng.permutation(len(plan))]
         self._feed([b for b, c in order if c == "feed"], food)
         newborn = []
@@ -407,8 +425,8 @@ class World:
                 works = tuple(self.recent(b))                          # what it did these days, today included
                 held = draws[i, 1] >= (p.breach_sheltered if self.ways.shelter in works else p.breach)
                 b.kept = bool(held)
-                kept = held / max(0.1, p.breach - p.breach_sheltered)      # 1: as much as a true shelter keeps out
-                self._learn(b, works, "danger", kept)
+                kept = float(held) / self.shelter_worth()
+                self._learn(b, works, "danger", kept, chance=True)
                 self.board.tales.append((b.id, works, kept))
                 if not held:
                     record["breaches"] += 1
@@ -431,10 +449,10 @@ class World:
         self._close(record, told)
         return record
 
-    def _learn(self, b, works, need, much):
+    def _learn(self, b, works, need, much, chance=False):
         """What a day has shown of how well these works meet a need here. Only beings that learn take note."""
         if self.arm in LEARNS:
-            b.mind.notice(works, need, much)
+            b.mind.notice(works, need, much, chance)
 
     def _feed(self, eaters, food):
         """Each feeder picks the craft it thinks will pay most; each food is shared by those who came for it.
@@ -490,14 +508,17 @@ class World:
                 b.energy, b.given = b.energy - gift, b.given + gift
                 needy.energy, needy.received = needy.energy + gift, needy.received + gift
                 del self.board.needs[needy.id]
+                b.came = needy.id
         elif choice == "breed" and crowd < p.most and b.energy >= p.breed_from:
             b.energy, b.given = b.energy - p.child_energy, b.given + p.child_energy
-            return [self._child(b)]                                # it joins the hive at the day's end
+            child = self._child(b)
+            b.came = child.id
+            return [child]                                         # it joins the hive at the day's end
         return []
 
     def _child(self, b):
         genes = b.genes.mutated(self.rng)
-        child = self._bear(b, genes, b.mind.child(genes, self.rng),
+        child = self._bear(b, genes, b.mind.child(genes),
                            {c: crafts.mutate_brain(b.brains[c], self.rng) for c in CRAFTS}, self.p.child_energy, self.today)
         b.last_child = self.today
         b.children.append(child.id)
@@ -507,7 +528,7 @@ class World:
         staying = []
         for b in self.alive:
             if b.energy <= 0:
-                b.cause = "killed" if b.attacked == self.today and b.energy + self.p.breach_cost > 0 else "starved"
+                b.cause = "killed" if b.attacked == self.today and not b.kept and b.energy + self.p.breach_cost > 0 else "starved"
             elif self.today - b.born >= b.lifespan:
                 b.cause = "old age"
             else:
@@ -544,6 +565,7 @@ class World:
                     "day": self.today, "id": b.id, "choice": choice, "energy": rounded(b.energy), "wellbeing": rounded(wellbeing(s)),
                     "senses": {k: rounded(v) for k, v in s.items()}, "drives": [rounded(v) for v in felt],
                     "by": why.by, "drive": why.drive, "lesson": why.lesson, "margin": rounded(why.margin),
+                    "came": b.came,                                    # the child born, or the being helped
                     "kept": kept,                                      # an attack yesterday: was it kept out
                     "sheltered": self.ways.shelter in self.recent(b)}) + "\n")         # the world's truth: no being is told
 
@@ -553,6 +575,8 @@ class World:
         if out is not None:
             out = Path(out)
             out.mkdir(parents=True, exist_ok=True)
+            for left in ("choices.jsonl.gz", "diary.html"):        # of a run before this one
+                (out / left).unlink(missing_ok=True)
             (out / "config.json").write_text(json.dumps({
                 "arm": self.arm, "seed": self.seed, "days": days, "shares": self.shares if self.arm == "rota" else None,
                 "ways": dataclasses.asdict(self.ways),
@@ -613,8 +637,17 @@ def options(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     pill.refuse_repeats(p, argv)
     opt = p.parse_args(argv)
-    if opt.days < 1:
-        p.error("--days takes 1 or more")
+    for name, least in (("days", 1), ("seed", 0), ("founders", 1), ("most", 1), ("life_min", 1), ("questions", 1), ("shelter_days", 1),
+                        ("breed_rest", 1)):
+        if getattr(opt, name) < least:
+            p.error("--%s takes %d or more" % (name.replace("_", "-"), least))
+    for name in ("full", "rest_mends", "meal", "lesson", "rich"):
+        if not getattr(opt, name) > 0:
+            p.error("--%s takes more than 0" % name.replace("_", "-"))
+    if opt.life_min > opt.life_max:
+        p.error("--life-min is more than --life-max")
+    if not opt.breach_sheltered < opt.breach <= 1:
+        p.error("--breach takes a chance above --breach-sheltered")
     if (opt.shares is not None) != (opt.arm == "rota"):
         p.error("--shares goes with --arm rota, and rota needs it")
     return opt

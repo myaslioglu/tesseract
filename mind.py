@@ -84,30 +84,31 @@ class Mind:
 
     It is born believing its instincts, or what its parent believed, and holds to that as if it had met it `firm` times
     before. Every day that shows how well a need was met is weighed with the days before it, which fade. When several
-    works may have done it, a work that was only there when another helped gets no credit, and luck gets its own
-    (ridge regression on which works were done). So instinct decides at birth, and experience takes over with the days.
+    works may have done it, a work that was only there when another helped gets no credit (ridge regression on which
+    works were done). Where chance alone may meet a need, it gets its own part: `luck` is how much of that a being
+    expects from birth. So instinct decides at birth, and experience takes over with the days.
     """
 
-    def __init__(self, born_with, firm):
+    def __init__(self, born_with, firm, luck=0.0):
         works, wants = INSTINCT.shape
-        self.born_with, self.firm, self._beliefs, self._news = born_with, firm, born_with.copy(), set()
+        self.born_with, self.firm, self.luck, self._beliefs, self._news = born_with, firm, luck, born_with.copy(), set()
         self.together = np.zeros((wants, works + 1, works + 1))      # which works were done together, for each need
         self.met = np.zeros((wants, works + 1))                      # and how well it was met then; the last is luck
 
     @staticmethod
-    def born(genes=None):
+    def born(genes=None, luck=0.0):
         """A mind that believes its instincts."""
-        return Mind(INSTINCT.copy(), 0.2 / (genes.trust if genes else 0.1))
+        return Mind(INSTINCT.copy(), 0.2 / (genes.trust if genes else 0.1), luck)
 
-    def child(self, genes, rng):
-        """A child's mind: its parent's beliefs, a little changed. What the parent believes useless stays so."""
-        return Mind(self.beliefs * np.exp(rng.normal(0, 0.05, INSTINCT.shape)), 0.2 / genes.trust)
+    def child(self, genes):
+        """A child's mind: what its parent believes now, no more and no less. How firmly it holds to it is its own."""
+        return Mind(self.beliefs.copy(), 0.2 / genes.trust, self.luck)
 
     @property
     def beliefs(self):
         """How well each work (a row) meets each need, as it believes now: found anew when there is news."""
         for n in self._news:
-            held = np.append(self.born_with[:, n], 0.0)
+            held = np.append(self.born_with[:, n], self.luck)
             found = np.linalg.solve(self.together[n] + self.firm * np.eye(len(held)), self.met[n] + self.firm * held)
             self._beliefs[:, n] = np.clip(found[:-1], 0.0, 2.0)
         self._news.clear()
@@ -116,13 +117,16 @@ class Mind:
     def believes(self, work, need):
         return float(self.beliefs[CHOICES.index(work), DRIVES.index(need)])
 
-    def notice(self, works, need, much):
-        """A day has shown how well these works, together, met a need: 0 not at all, 1 as well as instinct promises."""
+    def notice(self, works, need, much, chance=False):
+        """A day has shown how well these works, together, met a need: 0 not at all, 1 as well as instinct promises.
+
+        `chance`: it may also have been met by chance, whatever was done.
+        """
         if not np.isfinite(much):
             return
         n, done = DRIVES.index(need), np.zeros(len(CHOICES) + 1)
         done[[CHOICES.index(w) for w in works]] = 1.0
-        done[-1] = float(len(works) > 1)                             # with one work, luck cannot be told from it
+        done[-1] = float(chance)
         self.together[n] += np.outer(done, done)
         self.met[n] += min(2.0, max(0.0, much)) * done
         self._news.add(n)
@@ -141,9 +145,11 @@ class Mind:
 class Reason:
     """What moved a choice.
 
-    by      instinct: experience changed nothing; judgement: instinct alone would have chosen otherwise; or a whim
-    drive   the need that spoke most for the choice
-    lesson  for judgement, the belief that changed it: (work, need, whether it helps, whether it was born knowing)
+    by      instinct: experience changed nothing; judgement: instinct alone would have chosen otherwise; a whim; or
+            idle: it felt nothing that any work it could do would meet
+    drive   the need that spoke most for the choice, none when idle
+    lesson  for judgement, the belief that changed it: (work, need, whether it helps more than instinct holds, whether
+            it was born knowing, how well the work meets the need as it believes: 1 is what instinct promises of its own)
     margin  how far the choice stood above the next best
     """
     by: str
@@ -164,22 +170,25 @@ def _lesson(mind, felt, chosen, by_instinct):
     less = felt * (INSTINCT[by_instinct] - beliefs[by_instinct])
     work, change = (chosen, more) if more.max() >= less.max() else (by_instinct, less)
     need = int(np.argmax(change))
-    at = work, need
-    known = abs(mind.born_with[at] - INSTINCT[at]) >= abs(beliefs[at] - INSTINCT[at]) / 2
-    return CHOICES[work], DRIVES[need], work == chosen, bool(known)
+    was, now = mind.born_with[work, need] - INSTINCT[work, need], beliefs[work, need] - INSTINCT[work, need]
+    known = was * now > 0 and abs(was) >= abs(now) / 2           # its line had moved the same way, and at least half as far
+    return CHOICES[work], DRIVES[need], work == chosen, bool(known), float(beliefs[work, need])
 
 
 def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT):
     """One day's choice, the true reason for it, and the drives as felt. Without `learned`, by instinct alone."""
-    felt = drives(s, genes)
+    felt = np.nan_to_num(drives(s, genes))
     index = [CHOICES.index(c) for c in possible]
-    value = _scaled(mind.values(felt)[index] if learned else felt[index])
+    worth = np.nan_to_num(mind.values(felt)[index] if learned else felt[index], posinf=1.0)      # a broken belief stops nothing
+    value = _scaled(worth)
     p = np.exp((value - value.max()) / heat)
     got = int(rng.choice(len(index), p=p / p.sum()))
     order = np.argsort(-value, kind="stable")
     best, next_best = int(order[0]), int(order[1]) if len(order) > 1 else int(order[0])
     by_instinct = index[int(np.argmax(felt[index]))]
     lesson = None
+    if worth.max() <= 0:
+        return possible[got], Reason("idle", "", None, 0.0), felt
     if got != best:
         by = "whim"
     elif not learned or index[best] == by_instinct:

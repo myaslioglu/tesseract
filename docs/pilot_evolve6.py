@@ -7,13 +7,13 @@ the *fixed* rule in a blind order. Prints what each arm did, and five conditions
 (beings.Params), never an arm's rule to favour it, and the pilot runs again on fresh seeds; docs/EVOLVE6.md tells the
 rounds.
 
-Usage: python3 docs/pilot_evolve6.py --seeds 301 302 303 304 305 306 --ancestors data/evolve6/ancestors.json \\
-           --out data/evolve6/pilot/round-3.json
+Usage: python3 docs/pilot_evolve6.py --seeds 1 2 3 4 5 6 --ancestors data/evolve6/ancestors.json --out runs/pilot.json
 Every number of the world is a flag here too, as in beings.py. --keep FOLDER keeps the records of every run.
 """
 import argparse
 import dataclasses
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -266,7 +266,8 @@ def main():
         print("%s  %s: %s" % ("holds" if holds else "FAILS", what, seen))
     opt.out.parent.mkdir(parents=True, exist_ok=True)
     opt.out.write_text(json.dumps({
-        "seeds": opt.seeds, "days": opt.days, "params": params, "ancestors": opt.ancestors is not None,
+        "seeds": opt.seeds, "days": opt.days, "params": params,
+        "ancestors": hashlib.sha256(opt.ancestors.read_bytes()).hexdigest() if opt.ancestors else None,
         "verdict": [{"condition": w, "holds": h, "seen": s} for w, h, s in judged], "runs": runs, "numpy": np.__version__,
         "code": code_version(("beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py"))}, indent=1) + "\n", encoding="utf-8")
     return 0
