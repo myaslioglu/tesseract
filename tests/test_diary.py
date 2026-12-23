@@ -12,11 +12,11 @@ from beings import ARMS, Params, World                    # noqa: E402
 from mind import CHOICES, DRIVES, SENSES                   # noqa: E402
 
 
-def entry(day, choice="feed", by="instinct", drive="hunger", lesson=None, energy=20.0, **senses):
+def entry(day, choice="feed", by="instinct", drive="hunger", lesson=None, energy=20.0, kept=None, **senses):
     base = dict.fromkeys(SENSES, 0.0)
     base.update({"seal": 1.0}, **senses)
     return {"day": day, "id": "b0001", "choice": choice, "by": by, "drive": drive, "lesson": lesson, "energy": energy,
-            "wellbeing": 0.0, "senses": base, "drives": [0] * 7, "margin": 0.1}
+            "wellbeing": 0.0, "kept": kept, "senses": base, "drives": [0] * 7, "margin": 0.1}
 
 
 LIFE = {"id": "b0001", "name": "Ada", "parent": "", "generation": 1, "born": 0, "died": 50, "cause": "old age",
@@ -63,9 +63,11 @@ class Days(unittest.TestCase):
         self.assertEqual([d for d, _ in lines][:2], ["3–5", "6"])
 
     def test_what_happened_to_it_is_told(self):
-        days = [entry(3), entry(4, "repair", drive="hurt", seal=0.0, attacked=1.0), entry(5)]
+        days = [entry(3), entry(4, "repair", drive="hurt", seal=0.0, attacked=1.0, kept=False), entry(5)]
         text = " | ".join(self.tell(*days))
         self.assertIn("I was attacked, and my seal is broken", text)
+        self.assertIn("I was attacked, but it was kept out", " | ".join(self.tell(entry(3, attacked=1.0, kept=True))))
+        self.assertIn("I was attacked, but it was kept out", " | ".join(self.tell(entry(3, seal=0.0, attacked=1.0, kept=True))))
         life = dict(LIFE, births={5: "Lale"})
         self.assertIn("a child is born to me: Lale", " | ".join(t for _, t in diary.tell(life, days, {"b0002": "Lale"}, "en")))
         self.assertIn("I die of old age", self.tell(entry(50))[-1])
@@ -107,9 +109,12 @@ class Page(unittest.TestCase):
         words = diary.WORDS["en"]
         told = sum(text in (words["attacked"], words["hurt"]) for life in lives
                    for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
+        hurt = sum(text == words["hurt"] for life in lives for _, text in diary.tell(life, by_being.get(life["id"], []), {}, "en"))
         self.assertGreater(felt, 5)
         self.assertEqual(told, felt)
         self.assertLessEqual(felt, sum(d["attacks"] for d in days))
+        lost = sum(d["attacks"] for d in days) - felt                         # of those who did not live to tell, or on the last day
+        self.assertTrue(0 < hurt <= sum(d["breaches"] for d in days) <= hurt + lost)
 
     def test_the_page_says_what_is_true_in_this_hive(self):
         html = self.page(days=5)

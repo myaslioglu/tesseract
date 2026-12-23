@@ -129,8 +129,8 @@ Tried on seeds 1-26 again.
 - **A mind learns which work meets which need here,** in place of a learner of values. The learner of values never
   found the shelter. One mind taught by every day of a whole hive did find it, and then its hives died out: taught to
   feel well, it stopped having children. Now the drives say what matters and experience says only what helps.
-- **An alarm says what its author had done and whether it kept the attack out.** One being sees some seven attacks in
-  its life; a hive sees that many in a day of storm. *alone* is the same being without this.
+- **An alarm says what its author had done and whether it kept the attack out.** One being sees some five attacks in
+  its life; a hive sees twice as many in a day of storm. *alone* is the same being without this.
 - **The opponents were made strong again** for this world: the ancestors are the best of 16 draws from the living of the
   last round, each tried in 12 hives; the fixed rule is the best of 64 settings, and it never stands guard. Evolution came
   to the same: the drive to heed danger fell to less than half of where it began.
@@ -163,8 +163,8 @@ hives where guarding does not shelter.
 
 What it shows, twelve hives, not yet a study:
 - **There is something to learn, and beings learn it.** Where instinct is wrong about what shelters, *whole* lived 1005
-  days more than *instinct* (standard deviation between hives 803), a sixth of all its days, and was sheltered more than
-  three times as often in the end. Judgement now moves 14 % of the choices.
+  days more than *instinct* (18 %; standard deviation between hives 803), and was sheltered more than three times as
+  often in the end. Judgement now moves 14 % of the choices.
 - **Told by others, a hive knows early; alone, its lines learn slowly.** Where studying shelters, *whole* is sheltered on
   0.60 of the alarmed days in the first third of the run already; *alone* rises from 0.33 to 0.45. On the main number
   the two do not differ (-18, standard deviation 818).

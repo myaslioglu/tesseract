@@ -342,7 +342,7 @@ times how well it believes the work meets it.
 - A choice is called judgement when experience changed it: when the being did not do what instinct alone would have done.
 - A being feels as safe as it believes in what it has done. *instinct* is the same being that never learns.
 - **An alarm says what its author had done and whether it kept the attack out,** and the others learn from that as from
-  their own days. One being sees some seven attacks in its life; a hive sees that many in a day of storm.
+  their own days. One being sees some five attacks in its life; a hive sees twice as many in a day of storm.
 - How well a being feels is recorded and no longer steers it, so the gene for its children's lot goes.
 
 **Two arms more:** *told*, the fixed rule that is told what shelters in its hive: what knowing is worth. *alone*, *whole*

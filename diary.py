@@ -48,7 +48,7 @@ WORDS = {
         "ways": "In this hive %s shelters from a storm. Rest mends %s and study pays %s. Nobody tells the beings.",
         "mends": ("slowly", "as usual", "quickly"), "pays": ("poorly", "as usual", "well"),
         "in_alarm": "What they do while the alarm stands (shelter: %s)",
-        "attacked": "I was attacked, but my guard held", "hurt": "I was attacked, and my seal is broken",
+        "attacked": "I was attacked, but it was kept out", "hurt": "I was attacked, and my seal is broken",
         "child": "a child is born to me: %s", "born": "I am born, child of %s", "first": "I am one of the first",
         "title": "The diary of a hive", "groups": {"food": "feed", "watch": "guard, repair", "growth": "study, help, breed", "rest": "rest"},
         "died_out": "The colony died out on day %d.", "lives_on": "%d beings are alive on day %d.",
@@ -84,7 +84,7 @@ WORDS = {
         "ways": "Bu kovanda fırtınadan %s koruyor. Dinlenmek %s iyileştiriyor, çalışmak %s öğretiyor. Bunu bireylere kimse söylemiyor.",
         "mends": ("yavaş", "her zamanki kadar", "çabuk"), "pays": ("az", "her zamanki kadar", "çok"),
         "in_alarm": "Alarm varken ne yapıyorlar (koruyan: %s)",
-        "attacked": "saldırıya uğradım ama nöbetim tuttu", "hurt": "saldırıya uğradım, mührüm kırıldı",
+        "attacked": "saldırıya uğradım ama zarar görmedim", "hurt": "saldırıya uğradım, mührüm kırıldı",
         "child": "çocuğum doğdu: %s", "born": "doğdum, beni %s dünyaya getirdi", "first": "ilklerdenim",
         "title": "Bir kovanın günlüğü", "groups": {"food": "beslenme", "watch": "nöbet, onarım", "growth": "çalışma, yardım, üreme", "rest": "dinlenme"},
         "died_out": "Koloni %d. günde yok oldu.", "lives_on": "%d birey yaşıyor (%d. gün).",
@@ -115,7 +115,6 @@ def tell(life, days, names, lang):
     """A being's life as lines: (which days, what). Days alike in what and why are told once."""
     words, lines = WORDS[lang], []
     births = life.get("births") or {}
-    hurt = False
 
     def add(day, text, fold=False):
         if fold and lines and lines[-1][2] and lines[-1][1] == text:
@@ -128,10 +127,8 @@ def tell(life, days, names, lang):
     elif days and days[0]["day"] == 1:
         add(1, words["first"])
     for d in days:
-        if d["senses"]["attacked"] >= 1:                     # yesterday, told on the morning it was felt
-            broken = d["senses"]["seal"] == 0 and not hurt
-            add(d["day"], words["hurt"] if broken else words["attacked"])
-        hurt = d["senses"]["seal"] == 0
+        if d["kept"] is not None:                            # an attack yesterday, told on the morning after
+            add(d["day"], words["attacked"] if d["kept"] else words["hurt"])
         add(d["day"], "%s: %s" % (words["choice"][d["choice"]], reason(d, words)), fold=True)
         if d["day"] in births:
             add(d["day"], words["child"] % births[d["day"]])

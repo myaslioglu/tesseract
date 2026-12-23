@@ -208,7 +208,8 @@ class Being:
     tired: float = 0.0
     last: dict = field(default_factory=dict)       # the last day it did each work
     hurt_since: int = None
-    attacked: int = None
+    attacked: int = None        # the day of the last attack on it,
+    kept: bool = None           # and whether that was kept out
     last_child: int = None
     children: list = field(default_factory=list)
     days_studied: int = 0
@@ -388,7 +389,7 @@ class World:
             b.counts[choice] += 1
             record["choices"][choice] += 1
             plan.append((b, choice))
-            told.append((b, s, felt, choice, why))
+            told.append((b, s, felt, choice, why, b.kept if b.attacked == d - 1 else None))
         self.heard.append({"alarm": self.board.alarm_level(), "need": min(1.0, sum(self.board.needs.values())),
                            "crowd": len(self.alive) / p.most})
         order = [plan[i] for i in self.world_rng.permutation(len(plan))]
@@ -405,6 +406,7 @@ class World:
                 self.board.alarm(b.id, 0.6)
                 works = tuple(self.recent(b))                          # what it did these days, today included
                 held = draws[i, 1] >= (p.breach_sheltered if self.ways.shelter in works else p.breach)
+                b.kept = bool(held)
                 kept = held / max(0.1, p.breach - p.breach_sheltered)      # 1: as much as a true shelter keeps out
                 self._learn(b, works, "danger", kept)
                 self.board.tales.append((b.id, works, kept))
@@ -537,11 +539,12 @@ class World:
         if self._days is not None:
             self._days.write(json.dumps(record) + "\n")
         if self._choices is not None:
-            for b, s, felt, choice, why in told:
+            for b, s, felt, choice, why, kept in told:
                 self._choices.write(json.dumps({
                     "day": self.today, "id": b.id, "choice": choice, "energy": rounded(b.energy), "wellbeing": rounded(wellbeing(s)),
                     "senses": {k: rounded(v) for k, v in s.items()}, "drives": [rounded(v) for v in felt],
                     "by": why.by, "drive": why.drive, "lesson": why.lesson, "margin": rounded(why.margin),
+                    "kept": kept,                                      # an attack yesterday: was it kept out
                     "sheltered": self.ways.shelter in self.recent(b)}) + "\n")         # the world's truth: no being is told
 
     def run(self, days, out=None, choices=False):
