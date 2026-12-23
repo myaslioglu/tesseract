@@ -91,7 +91,7 @@ class Params:
     attack: float = 0.4             # in a storm, for each being, each day
     breach: float = 0.8
     breach_sheltered: float = 0.1
-    breach_cost: float = 9.0
+    breach_cost: float = 5.0
     poison: float = 0.03            # noise in every brain, each evening a being is hurt
     # the ways of a hive: what differs from one to another
     ways: int = 1                   # 0: every hive alike, and guarding shelters
@@ -101,6 +101,7 @@ class Params:
     poor: float = 0.6               # and where it pays poorly
     # the rule of the fixed arm: the best of 96 settings drawn at random, on seeds no study uses (docs/EVOLVE6.md)
     rule_alarm: float = 0.1
+    told_alarm: float = 0.3          # the same for the rule that is told what shelters
     rule_starving: float = 4.0       # below this it feeds, however tired
     rule_weary: float = 0.45
     rule_learned: float = 0.8        # below this (the mean of its two best crafts) it studies before it feeds
@@ -330,8 +331,8 @@ class World:
         p = self.p
         if "repair" in possible:
             return "repair"
-        refuge = self.ways.shelter if self.arm == "told" else "guard"
-        if s["alarm"] > p.rule_alarm and refuge not in self.recent(b):
+        refuge, alarm = (self.ways.shelter, p.told_alarm) if self.arm == "told" else ("guard", p.rule_alarm)
+        if s["alarm"] > alarm and refuge not in self.recent(b):
             return refuge
         if b.energy < p.rule_starving:
             return "feed"

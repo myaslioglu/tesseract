@@ -90,7 +90,7 @@ class Mind:
 
     def __init__(self, born_with, firm):
         works, wants = INSTINCT.shape
-        self.born_with, self.firm, self.beliefs = born_with, firm, born_with.copy()
+        self.born_with, self.firm, self._beliefs, self._news = born_with, firm, born_with.copy(), set()
         self.together = np.zeros((wants, works + 1, works + 1))      # which works were done together, for each need
         self.met = np.zeros((wants, works + 1))                      # and how well it was met then; the last is luck
 
@@ -102,6 +102,16 @@ class Mind:
     def child(self, genes, rng):
         """A child's mind: its parent's beliefs, a little changed. What the parent believes useless stays so."""
         return Mind(self.beliefs * np.exp(rng.normal(0, 0.05, INSTINCT.shape)), 0.2 / genes.trust)
+
+    @property
+    def beliefs(self):
+        """How well each work (a row) meets each need, as it believes now: found anew when there is news."""
+        for n in self._news:
+            held = np.append(self.born_with[:, n], 0.0)
+            found = np.linalg.solve(self.together[n] + self.firm * np.eye(len(held)), self.met[n] + self.firm * held)
+            self._beliefs[:, n] = np.clip(found[:-1], 0.0, 2.0)
+        self._news.clear()
+        return self._beliefs
 
     def believes(self, work, need):
         return float(self.beliefs[CHOICES.index(work), DRIVES.index(need)])
@@ -115,9 +125,7 @@ class Mind:
         done[-1] = float(len(works) > 1)                             # with one work, luck cannot be told from it
         self.together[n] += np.outer(done, done)
         self.met[n] += min(2.0, max(0.0, much)) * done
-        held = np.append(self.born_with[:, n], 0.0)
-        found = np.linalg.solve(self.together[n] + self.firm * np.eye(len(done)), self.met[n] + self.firm * held)
-        self.beliefs[:, n] = np.clip(found[:-1], 0.0, 2.0)
+        self._news.add(n)
 
     def fade(self):
         self.together *= FADES

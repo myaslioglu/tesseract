@@ -360,7 +360,7 @@ class Arms(unittest.TestCase):
                 self.assertNotIn("NaN", text)
 
     def test_the_fixed_rule_follows_its_list(self):
-        w = world(rule_starving=8.0, rule_weary=0.7, rule_learned=0.4, rule_studies=16.0, rule_hungry=30.0)
+        w = world(rule_alarm=0.1, rule_starving=8.0, rule_weary=0.7, rule_learned=0.4, rule_studies=16.0, rule_hungry=30.0)
         b = w.alive[0]
         b.tired, b.energy, b.estimate = 0.0, 39.0, dict.fromkeys(crafts.CRAFTS, 0.8)
         cases = [(dict(hurt_since=0, energy=1.0), {"alarm": 0.5}, "repair"), (dict(energy=1.0), {"alarm": 0.5}, "guard"),
@@ -378,8 +378,10 @@ class Arms(unittest.TestCase):
     def test_the_told_rule_shelters(self):
         for shelter in beings.SHELTERS:
             seed = next(s for s in range(100) if beings.Ways.of(Params(), s).shelter == shelter)
-            w = World(Params(), seed, "told")
-            b, plain = w.alive[0], World(Params(), seed, "fixed")
+            w = World(Params(rule_alarm=0.1), seed, "told")
+            b, plain = w.alive[0], World(Params(rule_alarm=0.1), seed, "fixed")
+            deaf = World(Params(rule_alarm=2.0), seed, "told")                           # it is told, and heeds alarms by a measure of its own
+            self.assertEqual(deaf.fixed_rule(deaf.alive[0], dict(deaf.senses(deaf.alive[0]), alarm=0.9), ("feed", "rest")), shelter)
             b.energy = plain.alive[0].energy = 20.0
             s = dict(w.senses(b), alarm=0.9)
             self.assertEqual(w.fixed_rule(b, s, w.possible(b)), shelter)

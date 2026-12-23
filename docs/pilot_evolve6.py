@@ -142,7 +142,7 @@ def verdict(runs, days):
 
 def other_world(theirs, ours):
     """The numbers in which two worlds differ, but for the fixed rule's, which no instinct follows."""
-    return sorted(k for k in ours if not k.startswith("rule_") and theirs.get(k) != ours[k])
+    return sorted(k for k in ours if not k.startswith(("rule_", "told_")) and theirs.get(k) != ours[k])
 
 
 # ------------------------------------------------------------------ the runs
