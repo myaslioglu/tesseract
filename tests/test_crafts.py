@@ -69,9 +69,9 @@ class Crafts(unittest.TestCase):
         rng = np.random.default_rng(4)
         facts = crafts.make_facts(rng)
         brain = crafts.new_brain("lore", rng)
-        for tired, steps in ((0.0, crafts.STUDY_STEPS), (1.0, crafts.STUDY_STEPS // 2)):
+        for tired, pace, steps in ((0.0, 1.0, crafts.STUDY_STEPS), (1.0, 1.0, crafts.STUDY_STEPS // 2), (0.0, 1.5, 90), (1.0, 0.5, 15)):
             with mock.patch.object(pill, "backward", wraps=pill.backward) as backward:
-                crafts.study(brain, "lore", rng, facts, tired=tired)
+                crafts.study(brain, "lore", rng, facts, tired=tired, pace=pace)
                 self.assertEqual(backward.call_count, steps)
 
     def test_drifting_facts_cost_lore_its_share(self):

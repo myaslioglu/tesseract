@@ -75,9 +75,10 @@ def new_brain(craft, rng):
     return pill.init_params({"d": WIDTH, "mlp": MLP, "layers": LAYERS[craft]}, rng, vocab, length)
 
 
-def study(brain, craft, rng, facts, tired=0.0):
-    """One study day: a new brain, a little better. A tired being studies less; a brain that broke is not kept."""
-    steps = round(STUDY_STEPS * (1 - 0.5 * tired))
+def study(brain, craft, rng, facts, tired=0.0, pace=1.0):
+    """One study day: a new brain, a little better. A tired being studies less, and so does one where learning is slow
+    (`pace`); a brain that broke is not kept."""
+    steps = round(STUDY_STEPS * pace * (1 - 0.5 * tired))
     new = {k: v.copy() for k, v in brain.items()}
     with np.errstate(all="ignore"):
         pill.train_online(new, {"layers": LAYERS[craft]}, steps, LR[craft], rng, batch=lambda n, r: questions(craft, n, r, facts))

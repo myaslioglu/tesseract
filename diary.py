@@ -15,11 +15,12 @@ import json
 import sys
 from pathlib import Path
 
-from mind import CHOICES, DRIVES
+from beings import LEARNS
+from mind import CHOICES
 
-DOUBTS = 0.15                        # below this trust a young being's judgement is not worth telling
-EVENTS = ("guarded", "attacked", "alarm", "need", "new_child", "danger", "hurt", "care")      # what can also be absent
 GROUPS = {"feed": "food", "guard": "watch", "repair": "watch", "study": "growth", "breed": "growth", "help": "growth", "rest": "rest"}
+
+WINDOWS = 8                          # parts of a run in which the page shows what beings do while the alarm stands
 
 WORDS = {
     "en": {
@@ -29,22 +30,24 @@ WORDS = {
                   "breed": "having a child", "rest": "resting"},
         "drive": {"hunger": "I am hungry", "curiosity": "I am curious", "danger": "there is danger", "hurt": "I am hurt",
                   "care": "someone is in need", "urge": "I want a child", "weary": "I am tired"},
-        "sense": {"energy": "my energy", "energy_change": "how my energy goes", "tired": "my tiredness", "seal": "my seal",
-                  "guarded": "being on guard", "age": "my age", "skill_lore": "how much lore I know",
-                  "skill_count": "how well I count", "skill_recall": "how well I recall", "progress": "what I learned lately",
-                  "food": "how rich the food is", "attacked": "the attack on me", "alarm": "the alarm",
-                  "need": "someone's need", "kin": "my kin", "crowd": "how full the hive is", "new_child": "my new child",
-                  "hunger": "my hunger", "curiosity": "my curiosity", "danger": "the danger", "hurt": "my wound",
-                  "care": "someone's trouble", "urge": "wanting a child", "weary": "my weariness", "habit": "my habit"},
-        "none": {"guarded": "not on guard", "attacked": "no attack on me", "alarm": "no alarm", "need": "nobody in need",
-                 "new_child": "no new child", "danger": "no danger", "hurt": "no wound", "care": "nobody in trouble"},
+        "noun": {"feed": "feeding", "study": "studying", "guard": "standing guard", "repair": "mending myself", "help": "helping",
+                 "breed": "having a child", "rest": "resting"},
+        "meets": {"hunger": "fills me", "curiosity": "teaches me", "danger": "keeps me safe", "hurt": "heals me",
+                  "care": "ends another's need", "urge": "stills my wish for a child", "weary": "restores me"},
+        "fails": {"hunger": "hardly fills me", "curiosity": "hardly teaches me", "danger": "hardly keeps me safe",
+                  "hurt": "hardly heals me", "care": "hardly ends another's need", "urge": "hardly stills my wish for a child",
+                  "weary": "hardly restores me"},
         "by": {"rule": "the rule says so", "rota": "it is the rota's turn", "lot": "by lot"},
         "cause": {"old age": "I die of old age", "starved": "I starve", "killed": "the storm kills me", "alive": "I live on"},
         "arm": {"whole": "drives and a mind that learns", "instinct": "instinct alone", "fixed": "one fixed rule",
-                "rota": "a rota", "lottery": "everything by lot", "deaf": "a mind that hears another day's hive"},
-        "agrees": "; my judgement agrees", "doubts": ", though my judgement says otherwise",
-        "overrules": "my judgement overrules instinct (%s)", "judges": "my judgement says so (%s); instinct agrees",
-        "whim": "a whim",
+                "told": "the fixed rule, told what shelters here", "rota": "a rota", "lottery": "everything by lot",
+                "deaf": "a mind that hears another day's hive", "telling": "minds that tell each other of attacks"},
+        "learned": "I have learned that here %s %s", "known": "my line knows that here %s %s", "whim": "a whim",
+        "knew": "what I knew: here %s is the best shelter from a storm",
+        "knows": "what I know: here %s is the best shelter from a storm",
+        "ways": "In this hive %s shelters from a storm. Rest mends %s and study pays %s. Nobody tells the beings.",
+        "mends": ("slowly", "as usual", "quickly"), "pays": ("poorly", "as usual", "well"),
+        "in_alarm": "What they do while the alarm stands (shelter: %s)",
         "attacked": "I was attacked, but my guard held", "hurt": "I was attacked, and my seal is broken",
         "child": "a child is born to me: %s", "born": "I am born, child of %s", "first": "I am one of the first",
         "title": "The diary of a hive", "groups": {"food": "feed", "watch": "guard, repair", "growth": "study, help, breed", "rest": "rest"},
@@ -62,24 +65,25 @@ WORDS = {
                   "breed": "çocuk yapıyor", "rest": "dinleniyor"},
         "drive": {"hunger": "açım", "curiosity": "merak ediyorum", "danger": "tehlike var", "hurt": "yaralıyım",
                   "care": "birinin derdi var", "urge": "çocuk istiyorum", "weary": "yorgunum"},
-        "sense": {"energy": "enerjim", "energy_change": "enerjimin gidişi", "tired": "yorgunluğum", "seal": "mührüm",
-                  "guarded": "nöbette oluşum", "age": "yaşım", "skill_lore": "ne kadar bilgi bildiğim",
-                  "skill_count": "saymayı ne kadar bildiğim", "skill_recall": "ne kadar iyi hatırladığım",
-                  "progress": "son öğrendiklerim", "food": "yiyeceğin bolluğu", "attacked": "uğradığım saldırı",
-                  "alarm": "alarm", "need": "birinin ihtiyacı", "kin": "akrabalarım", "crowd": "kovanın kalabalığı",
-                  "new_child": "yeni çocuğum", "hunger": "açlığım", "curiosity": "merakım", "danger": "tehlike", "hurt": "yaram",
-                  "care": "başkasının derdi", "urge": "çocuk isteğim", "weary": "bitkinliğim", "habit": "alışkanlığım"},
-        "none": {"guarded": "nöbette değilim", "attacked": "saldırıya uğramadım", "alarm": "alarm yok",
-                 "need": "kimsenin ihtiyacı yok", "new_child": "yeni çocuğum yok", "danger": "tehlike yok", "hurt": "yaram yok",
-                 "care": "kimsenin derdi yok"},
+        "noun": {"feed": "beslenmek", "study": "çalışmak", "guard": "nöbet tutmak", "repair": "onarılmak", "help": "yardım etmek",
+                 "breed": "çocuk yapmak", "rest": "dinlenmek"},
+        "meets": {"hunger": "doyuruyor", "curiosity": "öğretiyor", "danger": "koruyor", "hurt": "iyileştiriyor",
+                  "care": "derde deva oluyor", "urge": "çocuk isteğimi dindiriyor", "weary": "dinlendiriyor"},
+        "fails": {"hunger": "pek doyurmuyor", "curiosity": "pek öğretmiyor", "danger": "pek korumuyor",
+                  "hurt": "pek iyileştirmiyor", "care": "derde pek deva olmuyor", "urge": "çocuk isteğimi pek dindirmiyor",
+                  "weary": "pek dinlendirmiyor"},
         "by": {"rule": "kural böyle", "rota": "sıra onda", "lot": "kura böyle çıktı"},
         "cause": {"old age": "yaşlılıktan ölüyorum", "starved": "açlıktan ölüyorum", "killed": "fırtınada ölüyorum",
                   "alive": "yaşamaya devam ediyorum"},
         "arm": {"whole": "dürtüler ve öğrenen bir zihin", "instinct": "yalnızca içgüdü", "fixed": "tek bir sabit kural",
-                "rota": "nöbet çizelgesi", "lottery": "her şey kurayla", "deaf": "başka günün kovanını duyan zihin"},
-        "agrees": "; yargım da aynı fikirde", "doubts": "; yargım başka diyor",
-        "overrules": "yargım içgüdümü bastırdı (%s)", "judges": "yargım böyle diyor (%s); içgüdüm de aynı fikirde",
-        "whim": "içimden öyle geldi",
+                "told": "neyin koruduğu söylenmiş sabit kural", "rota": "nöbet çizelgesi", "lottery": "her şey kurayla",
+                "deaf": "başka günün kovanını duyan zihin", "telling": "saldırıları birbirine anlatan zihinler"},
+        "learned": "öğrendim, burada %s %s", "known": "soyumdan biliyorum, burada %s %s", "whim": "içimden öyle geldi",
+        "knew": "bildiğim şuydu: burada fırtınadan en iyi %s koruyor",
+        "knows": "bildiğim: burada fırtınadan en iyi %s koruyor",
+        "ways": "Bu kovanda fırtınadan %s koruyor. Dinlenmek %s iyileştiriyor, çalışmak %s öğretiyor. Bunu bireylere kimse söylemiyor.",
+        "mends": ("yavaş", "her zamanki kadar", "çabuk"), "pays": ("az", "her zamanki kadar", "çok"),
+        "in_alarm": "Alarm varken ne yapıyorlar (koruyan: %s)",
         "attacked": "saldırıya uğradım ama nöbetim tuttu", "hurt": "saldırıya uğradım, mührüm kırıldı",
         "child": "çocuğum doğdu: %s", "born": "doğdum, beni %s dünyaya getirdi", "first": "ilklerdenim",
         "title": "Bir kovanın günlüğü", "groups": {"food": "beslenme", "watch": "nöbet, onarım", "growth": "çalışma, yardım, üreme", "rest": "dinlenme"},
@@ -100,15 +104,11 @@ def reason(day, words):
         return words["by"][by]
     if by == "whim":
         return words["whim"]
+    said = words["drive"][day["drive"]]
     if by == "instinct":
-        said = words["drive"][day["drive"]]
-        if day["trust"] < DOUBTS:
-            return said
-        return said + (words["agrees"] if day["agreed"] else words["doubts"])
-    name = day["sense"]
-    level = day["drives"][DRIVES.index(name)] if name in DRIVES else day["senses"].get(name, 1.0)      # habit has none
-    sense = words["none"][name] if name in EVENTS and level < 0.05 else words["sense"][name]
-    return (words["judges"] if day["agreed"] else words["overrules"]) % sense
+        return said
+    work, need, helps, known = day["lesson"]
+    return "%s; %s" % (said, words["known" if known else "learned"] % (words["noun"][work], words["meets" if helps else "fails"][need]))
 
 
 def tell(life, days, names, lang):
@@ -135,6 +135,9 @@ def tell(life, days, names, lang):
         add(d["day"], "%s: %s" % (words["choice"][d["choice"]], reason(d, words)), fold=True)
         if d["day"] in births:
             add(d["day"], words["child"] % births[d["day"]])
+    last = days[-1]["day"] if days else life["born"]
+    if life.get("knows"):
+        add(last, words["knows" if life["cause"] == "alive" else "knew"] % words["noun"][life["knows"]])
     if life["cause"] != "alive":
         add(life["died"], words["cause"][life["cause"]])
     return [("%d" % a if a == b else "%d–%d" % (a, b), text) for (a, b), text, _ in lines]
@@ -162,6 +165,8 @@ def write(folder, lang=None):
     for life in sorted(lives, key=lambda x: (x["born"], x["id"])):
         life["births"] = {born[c]: names[c] for c in life["children"] if c in names}
         rows = by_being.get(life["id"], [])
+        if config["arm"] in LEARNS and life.get("beliefs"):
+            life["knows"] = max(life["beliefs"]["danger"], key=life["beliefs"]["danger"].get)
         beings.append({
             "n": life["name"], "g": life["generation"], "b": life["born"], "k": len(life["children"]),
             "d": len(rows), "c": life["cause"], "s": rows[0]["day"] if rows else life["born"],
@@ -170,7 +175,16 @@ def write(folder, lang=None):
     last = days[-1]
     head = {lang: (WORDS[lang]["died_out"] % last["day"] if last["alive"] == 0 else WORDS[lang]["lives_on"] % (last["alive"], last["day"]))
             for lang in WORDS}
-    data = {"beings": beings, "head": head, "seed": config["seed"], "arm": config["arm"], "lang": lang,
+    ways, alarm = config["ways"], [[0] * len(CHOICES) for _ in range(WINDOWS)]
+    for rows in by_being.values():
+        for r in rows:
+            if r["senses"]["alarm"] > 0.3 and r["senses"]["seal"] == 1:
+                alarm[(r["day"] - 1) * WINDOWS // last["day"]][CHOICES.index(r["choice"])] += 1
+    here = {}
+    for tongue, words in WORDS.items():
+        level = [words[k][1 + (ways[w] > usual) - (ways[w] < usual)] for k, w, usual in (("mends", "mends", 0.5), ("pays", "pace", 1.0))]
+        here[tongue] = [words["ways"] % (words["noun"][ways["shelter"]], *level), words["in_alarm"] % words["noun"][ways["shelter"]]]
+    data = {"beings": beings, "head": head, "here": here, "alarm": alarm, "seed": config["seed"], "arm": config["arm"], "lang": lang,
             "days": [[d["day"], d["alive"], int(d["storm"]), [round(r, 2) for r in d["richness"]],
                       [d["choices"][c] for c in CHOICES]] for d in days]}
     words = {lang: {k: v for k, v in WORDS[lang].items() if k in SHOWN} for lang in WORDS}
@@ -204,13 +218,14 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
 h2 { font-size: 15px; margin: 0 0 10px; }
 p { margin: 0; }
+#here { margin-top: 10px; font-size: 15px; }
 .soft { color: var(--soft); font-size: 14px; }
 .lang { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
 .lang button { font: inherit; font-size: 14px; padding: 6px 12px; border: 0; background: var(--card); color: var(--soft); cursor: pointer; }
 .lang button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
 canvas { display: block; width: 100%; touch-action: manipulation; }
-#work { height: clamp(150px, 24vw, 230px); } #alive { height: 72px; } #rich { height: 66px; }
+#work { height: clamp(150px, 24vw, 230px); } #alive { height: 72px; } #rich { height: 66px; } #alarm { height: 96px; }
 .axis { display: flex; justify-content: space-between; color: var(--soft); font-size: 12px; margin-top: 4px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: var(--soft); margin-bottom: 10px; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; margin-right: 6px; vertical-align: -1px; }
@@ -238,9 +253,11 @@ button:focus-visible { outline: 2px solid var(--food); outline-offset: 2px; }
   <div><h1 id="title"></h1><p id="head"></p><p class="soft" id="sub"></p></div>
   <div class="lang" role="group"><button data-lang="tr" aria-pressed="true">TR</button><button data-lang="en" aria-pressed="false">EN</button></div>
 </header>
+<p id="here"></p>
 <section><h2 id="h-work"></h2><div class="legend" id="legend"></div><canvas id="work" role="img"></canvas>
   <h2 id="h-alive" style="margin-top:16px"></h2><div class="legend" id="storms"></div><canvas id="alive" role="img"></canvas>
   <h2 id="h-rich" style="margin-top:16px"></h2><canvas id="rich" role="img"></canvas>
+  <h2 id="h-alarm" style="margin-top:16px"></h2><canvas id="alarm" role="img"></canvas>
   <p class="axis"><span id="from"></span><span id="to"></span></p>
   <p id="told" class="soft" aria-live="polite"></p></section>
 <section><h2 id="h-beings"></h2><div class="controls" id="order"></div><div id="list"></div><button id="more"></button></section>
@@ -274,13 +291,17 @@ function marker(c, w, h) {
   if (picked === null) return; const x = (picked + .5) / DATA.days.length * w;
   c.strokeStyle = css("ink"); c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke();
 }
+function stack(c, x, wide, h, sums) {      // one bar of the four kinds of work, as shares of the whole
+  const all = sums.reduce((a, n) => a + n, 0); if (!all) return; let y = h;
+  sums.forEach((n, g) => { const t = n / all * h; if (t > 0) { c.fillStyle = css(KEYS[g]); c.fillRect(x, y - t, wide, Math.max(0, t - 1)); } y -= t; });
+}
+const kinds = counts => { const sums = [0, 0, 0, 0]; counts.forEach((n, k) => sums[groupOf[k]] += n); return sums; };
 function charts() {
   canvas($("work"), (c, w, h) => {
     const bs = buckets(w), step = w / bs.length;
     bs.forEach((b, i) => {
-      const sums = [0, 0, 0, 0]; b.forEach(d => d[4].forEach((n, k) => sums[groupOf[k]] += n));
-      const all = sums.reduce((a, x) => a + x, 0); if (!all) return; let y = h;
-      sums.forEach((n, g) => { const t = n / all * h; if (t > 0) { c.fillStyle = css(KEYS[g]); c.fillRect(snap(i * step), y - t, Math.max(1, snap((i + 1) * step) - snap(i * step) - 1), Math.max(0, t - 1)); } y -= t; });
+      const counts = CHOICES.map((_, k) => b.reduce((a, d) => a + d[4][k], 0));
+      stack(c, snap(i * step), Math.max(1, snap((i + 1) * step) - snap(i * step) - 1), h, kinds(counts));
     });
     marker(c, w, h);
   });
@@ -289,6 +310,9 @@ function charts() {
     c.strokeStyle = css("ink"); c.lineWidth = 2; c.beginPath();
     DATA.days.forEach((d, i) => { const x = (i + .5) * step, y = h - 3 - d[1] / top * (h - 8); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke();
     c.fillStyle = css("soft"); c.font = "12px system-ui"; c.fillText(String(top), 4, 13); marker(c, w, h);
+  });
+  canvas($("alarm"), (c, w, h) => {
+    const step = w / DATA.alarm.length; DATA.alarm.forEach((counts, i) => stack(c, snap(i * step), snap((i + 1) * step) - snap(i * step) - 2, h, kinds(counts)));
   });
   canvas($("rich"), (c, w, h) => {
     const step = w / DATA.days.length, row = h / 3;
@@ -332,6 +356,7 @@ function list() {
 function all() {
   const W = WORDS[lang]; document.documentElement.lang = lang;
   $("title").textContent = W.title; $("head").textContent = DATA.head[lang];
+  $("here").textContent = DATA.here[lang][0]; $("h-alarm").textContent = DATA.here[lang][1]; $("alarm").setAttribute("aria-label", DATA.here[lang][1]);
   $("sub").textContent = [W.arm[DATA.arm], fill(W.seed, DATA.seed), fill(W.lived, DATA.beings.length)].join(" · ");
   for (const [id, key] of [["h-work", "work"], ["h-alive", "alive"], ["h-rich", "rich"], ["h-beings", "beings"]]) $(id).textContent = W[key];
   $("legend").innerHTML = KEYS.map(k => `<span><i style="background:var(--${k})"></i>${W.groups[k]}</span>`).join("");

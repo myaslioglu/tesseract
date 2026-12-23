@@ -8,8 +8,9 @@ twelve founders for each new colony are drawn from all who are still alive, in a
 nobody. The world hardens over the first rounds; put into its full hardness at once, nearly every colony of random
 genes dies. The ancestors are twelve of the living of the last round.
 
-Two genes do nothing by instinct alone, how fast a being trusts its judgement and how much it feels for its children.
-What they drifted to means nothing, so the ancestors get them anew.
+One gene does nothing by instinct alone: how readily a being believes its own experience. What it drifted to means
+nothing, so the ancestors get it anew. Every colony has ways of its own (beings.Ways), so these are the best general
+instincts, not those of one kind of hive.
 
 Usage: python3 docs/evolve_ancestors.py --out data/evolve6/ancestors.json
 Every number of the world (beings.Params) is a flag here too, as in beings.py.
@@ -82,7 +83,7 @@ def main():
                             "genes": {k: spread(living, k) for k in ("w", "theta", "eff")}})
             print("round %d, hardness %.2f: %d of %d colonies lasted, %d alive" % (
                 r + 1, part, history[-1]["lasted"], opt.colonies, len(living)), flush=True)
-    genes = [dict(g, **{k: v for k, v in Genes.random(rng).record().items() if k in ("trust", "child")}) for g in draw(DRAWN)]
+    genes = [dict(g, trust=Genes.random(rng).record()["trust"]) for g in draw(DRAWN)]
     opt.out.parent.mkdir(parents=True, exist_ok=True)
     head = {"rounds": opt.rounds, "colonies": opt.colonies, "days": opt.days, "ease": opt.ease, "seed": opt.seed, "params": params,
             "code": code_version(("beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py")), "history": history}

@@ -1,4 +1,4 @@
-"""How a being of evolve-6 chooses: needs, drives, a mind that learns, trust, and the reason it can give."""
+"""How a being of evolve-6 chooses: needs, drives, a mind that learns what helps, and the reason it can give."""
 import sys
 import unittest
 from pathlib import Path
@@ -20,9 +20,7 @@ def senses(**changed):
 
 
 def plain_genes(**changed):
-    return Genes(**dict(dict(w=np.ones(7), theta=np.zeros(7), child=0.5, trust=0.1, eff=1.0), **changed))
-
-SURE = 1e9                                                # evidence that leaves no doubt
+    return Genes(**dict(dict(w=np.ones(7), theta=np.zeros(7), trust=0.1, eff=1.0), **changed))
 
 
 class Body(unittest.TestCase):
@@ -46,190 +44,128 @@ class Body(unittest.TestCase):
         self.assertAlmostEqual(mind.needs(senses(crowd=0.2, age=0.1))["urge"], 0.0)
         self.assertAlmostEqual(mind.needs(senses(crowd=0.2, new_child=1.0))["urge"], 0.0)   # a child just born contents it
 
-    def test_no_sense_and_no_drive_share_a_name(self):
-        self.assertEqual(len(set(mind.INPUTS)), len(SENSES) + len(DRIVES))      # a shared name would hide a reason
-
     def test_drives_have_a_threshold_and_a_ceiling(self):
         genes = plain_genes(w=np.full(7, 2.0), theta=np.full(7, 0.3))
         self.assertAlmostEqual(mind.drives(senses(energy=0.8), genes)[0], 0.0)
         self.assertAlmostEqual(mind.drives(senses(energy=0.5), genes)[0], 0.4)
         self.assertAlmostEqual(mind.drives(senses(energy=0.0), genes)[0], 1.0)
 
-    def test_a_being_cannot_feel_better_by_not_caring(self):
-        s = senses(energy=0.2, seal=0.0, alarm=0.6)
-        eager, numb = plain_genes(w=np.full(7, 2.0)), plain_genes(w=np.full(7, 0.2), theta=np.full(7, 0.6))
-        self.assertEqual(mind.wellbeing(s, 0.0, eager), mind.wellbeing(s, 0.0, numb))
-        self.assertLess(mind.wellbeing(s, 0.0, eager), mind.wellbeing(senses(), 0.0, eager))
-        self.assertGreater(mind.wellbeing(senses(), 0.8, eager), mind.wellbeing(senses(), 0.0, eager))
+    def test_wellbeing_is_the_want_of_nothing(self):
+        self.assertAlmostEqual(mind.wellbeing(senses()), 0.0)
+        self.assertAlmostEqual(mind.wellbeing(senses(energy=0.5, tired=0.5)), -0.5)
 
 
-class Judgement(unittest.TestCase):
-    def test_parts_sum_to_the_value(self):
-        rng = np.random.default_rng(0)
-        for _ in range(200):
-            m, genes = Mind.random(rng), Genes.random(rng)
-            s = {name: float(rng.random()) for name in SENSES}
-            f = mind.features(s, mind.drives(s, genes))
-            for i, choice in enumerate(CHOICES):
-                parts = m.parts(f, choice)
-                self.assertEqual(set(parts), set(SENSES) | set(DRIVES) | {"habit"})
-                self.assertAlmostEqual(sum(parts.values()), m.values(f)[i], places=9)
+class Experience(unittest.TestCase):
+    """What a being learns: which work meets which need, here."""
 
-    def life(self, rng, m, pays, days=60, genes=None):
-        """Sixty days in a toy world where the alarm and the energy are drawn anew each day and `pays` says a day's reward."""
-        genes, memory = genes or plain_genes(), []
-        for _ in range(days):
-            s = senses(alarm=float(rng.random()), energy=float(rng.random()), crowd=0.5)
-            f = mind.features(s, mind.drives(s, genes))
-            c = int(rng.integers(0, len(CHOICES)))
-            day = (f, c, pays(CHOICES[c], s), f)
-            m.weigh(day)
-            memory.append(day)
-            m.learn(memory)
-        return m
+    def test_a_being_is_born_believing_its_instincts(self):
+        m = Mind.born()
+        felt = np.arange(7) / 10
+        self.assertTrue(np.array_equal(m.values(felt), felt))                    # each work meets its own need
 
-    def test_the_mind_learns_what_pays(self):
-        """Guarding pays when the alarm is high, nothing else ever does; three lives, each born with the last one's mind."""
-        def pays(choice, s):
-            return 0.0 if choice != "guard" else 1.0 if s["alarm"] > 0.5 else -0.3
-        rng, genes, m = np.random.default_rng(1), plain_genes(), Mind.nothing()
+    def test_experience_moves_a_belief_and_a_ready_being_faster(self):
+        slow, ready = (Mind.born(plain_genes(trust=t)) for t in (0.02, 0.2))
+        for m in (slow, ready):
+            for _ in range(3):
+                m.notice("guard", "danger", 0.0)                                 # three times on guard, and hurt all the same
+                m.notice("rest", "danger", 1.0)
+        for m in (slow, ready):
+            self.assertLess(m.believes("guard", "danger"), 1.0)
+            self.assertGreater(m.believes("rest", "danger"), 0.0)
+        self.assertAlmostEqual(ready.believes("guard", "danger"), 1 / 4)         # its birth belief counts as one experience
+        self.assertAlmostEqual(slow.believes("guard", "danger"), 10 / 13)        # and here as ten
+        self.assertEqual(ready.believes("feed", "hunger"), 1.0)                  # what it did not meet it believes as before
+
+    def test_old_experience_fades(self):
+        m = Mind.born(plain_genes(trust=0.2))
+        m.notice("rest", "danger", 1.0)
+        fresh = m.believes("rest", "danger")
+        for _ in range(100):
+            m.fade()
+        self.assertLess(m.believes("rest", "danger"), fresh / 5)
+
+    def test_no_number_and_no_wild_number_is_believed(self):
+        m = Mind.born(plain_genes(trust=0.2))
+        m.notice("feed", "hunger", float("nan"))
+        self.assertEqual(m.believes("feed", "hunger"), 1.0)
+        m.notice("feed", "hunger", 1e9)
+        self.assertLessEqual(m.believes("feed", "hunger"), 2.0)
+        m.notice("feed", "hunger", -5.0)
+        self.assertGreater(m.believes("feed", "hunger"), 0.0)
+
+    def test_a_child_is_born_with_what_its_parent_believes(self):
+        rng, parent = np.random.default_rng(3), Mind.born(plain_genes(trust=0.2))
+        for _ in range(20):
+            parent.notice("rest", "danger", 1.0)
+        child = parent.child(plain_genes(trust=0.02), rng)
+        self.assertAlmostEqual(child.believes("rest", "danger"), parent.believes("rest", "danger"), delta=0.25)
+        self.assertNotEqual(child.believes("rest", "danger"), parent.believes("rest", "danger"))
+        self.assertEqual(child.believes("study", "danger"), 0.0)                 # and invents nothing
         for _ in range(3):
-            m = self.life(rng, m.mutated(rng), pays)
-        m.evidence = SURE
-        counts = {0.9: 0, 0.0: 0}
-        for alarm in counts:
-            for _ in range(300):
-                got, _, _ = mind.choose(senses(alarm=alarm, crowd=0.5), genes, m, ALL, rng)
-                counts[alarm] += got == "guard"
-        self.assertGreater(counts[0.9] / 300, 0.7)
-        self.assertLess(counts[0.0] / 300, 0.2)
-
-    def test_a_good_day_is_not_the_choice_s_merit(self):
-        """When the state alone makes a day good, no choice comes out better than another."""
-        rng, m = np.random.default_rng(5), Mind.nothing()
-        self.life(rng, m, lambda choice, s: s["energy"])
-        rich, poor = (mind.features(senses(energy=e, crowd=0.5), mind.drives(senses(energy=e, crowd=0.5), plain_genes())) for e in (1.0, 0.0))
-        self.assertGreater(m.worth(rich) - m.worth(poor), 0.5)
-        self.assertLess(np.ptp(m.values(rich)), (m.worth(rich) - m.worth(poor)) / 2)
-
-    def test_what_was_never_tried_is_believed_as_at_birth(self):
-        rng = np.random.default_rng(6)
-        m = Mind.random(rng)
-        f = mind.features(senses(), np.zeros(7))
-        m.learn([(f, 0, 1.0, f)] * 5)
-        self.assertTrue(np.array_equal(m.weights[1:7], m.born_with[1:7]))
-        self.assertFalse(np.array_equal(m.weights[0], m.born_with[0]))
-
-    def test_days_that_are_no_number_are_passed_over(self):
-        m = Mind.nothing()
-        f = mind.features(senses(), np.zeros(7))
-        bad = (f, 0, float("nan"), f)
-        m.weigh(bad)
-        m.learn([bad, (f, 1, 1.0, f)])
-        self.assertTrue(np.isfinite(m.weights).all() and np.isfinite(m.evidence))
-        self.assertGreater(m.values(f)[1], 0)
-        self.assertEqual(m.values(f)[0], 0)
-        m.learn([bad])                                          # nothing to learn from: nothing changes
-
-    def test_trust_starts_at_zero_and_ends_at_ninety_percent(self):
-        genes = plain_genes(trust=0.1)
-        self.assertEqual(mind.trust(genes, 0.0), 0.0)
-        self.assertEqual(mind.trust(genes, -1.0), 0.0)
-        self.assertLess(mind.trust(genes, 1.0), mind.trust(genes, 4.0))
-        self.assertAlmostEqual(mind.trust(genes, SURE), 0.9)
-
-    def test_trust_is_earned_by_foreseeing(self):
-        def pays(choice, s):
-            return 0.4 if choice == "guard" else -0.1
-        rng = np.random.default_rng(7)
-        seer = self.life(rng, Mind.nothing(), pays)
-        wrong = Mind.nothing()
-        wrong.weights[CHOICES.index("rest"), -1] = 1.0           # it was born believing that rest is best, and it is not
-        first = [(mind.features(senses(), np.zeros(7)), CHOICES.index("rest"), -0.1, mind.features(senses(), np.zeros(7)))] * 5
-        for day in first:
-            wrong.weigh(day)
-        self.assertGreater(seer.evidence, 2.0)
-        self.assertLess(wrong.evidence, 0.0)
-
-    def test_a_child_mind_is_close_to_its_parents(self):
-        rng = np.random.default_rng(3)
-        parent = Mind.random(rng)
-        parent.evidence = 5.0
-        child = parent.mutated(rng)
-        self.assertFalse(np.array_equal(parent.weights, child.weights))
-        self.assertLess(np.abs(parent.weights - child.weights).mean(), 0.01)
-        self.assertTrue(np.array_equal(child.weights, child.born_with))
-        self.assertEqual(child.evidence, 0.0)                    # it has to earn its own trust
+            child.notice("rest", "danger", 0.0)
+        self.assertGreater(parent.believes("rest", "danger"), child.believes("rest", "danger"))
 
 
 class Choosing(unittest.TestCase):
-    def draws(self, s, m, evidence, n=300, possible=ALL, genes=None, **kw):
+    def draws(self, s, m, n=300, possible=ALL, genes=None, **kw):
         rng = np.random.default_rng(4)
-        m.evidence = evidence
         return [mind.choose(s, genes or plain_genes(), m, possible, rng, **kw) for _ in range(n)]
+
+    def taught(self, *lessons):
+        m = Mind.born(plain_genes(trust=0.2))
+        for work, need, much in lessons:
+            for _ in range(20):
+                m.notice(work, need, much)
+        return m
 
     def test_only_possible_choices_are_drawn(self):
         possible = ("feed", "study", "rest")
-        got = {c for c, _, _ in self.draws(senses(seal=0.0, alarm=1.0), Mind.nothing(), 0, 500, possible)}
+        got = {c for c, _, _ in self.draws(senses(seal=0.0, alarm=1.0), Mind.born(), 500, possible)}
         self.assertTrue(got <= set(possible))
 
     def test_at_birth_instinct_decides(self):
-        wrong = Mind.nothing()
-        wrong.weights[CHOICES.index("rest"), -1] = 5.0         # a mind that always says: rest
-        got = [c for c, _, _ in self.draws(senses(seal=0.0, energy=0.8), wrong, 0)]
-        self.assertGreater(got.count("repair") / len(got), 0.8)
+        got = self.draws(senses(alarm=0.9, energy=0.8), Mind.born())
+        self.assertGreater(sum(c == "guard" for c, _, _ in got) / len(got), 0.8)
+        self.assertEqual({why.by for c, why, _ in got if c == "guard"}, {"instinct"})
 
-    def test_instinct_mode_ignores_the_mind(self):
-        wrong = Mind.nothing()
-        wrong.weights[CHOICES.index("rest"), -1] = 5.0
-        got = [c for c, _, _ in self.draws(senses(seal=0.0, energy=0.8), wrong, SURE, mode="instinct")]
-        self.assertGreater(got.count("repair") / len(got), 0.8)
+    def test_what_it_learned_changes_what_it_does(self):
+        m = self.taught(("guard", "danger", 0.0), ("rest", "danger", 1.0))
+        got = self.draws(senses(alarm=0.9, energy=0.8), m)
+        self.assertGreater(sum(c == "rest" for c, _, _ in got) / len(got), 0.8)
 
-    def test_the_reason_names_what_moved_it(self):
-        c, why, felt = self.draws(senses(energy=0.1), Mind.nothing(), 0, 1)[0]
-        self.assertEqual((c, why.by, why.drive), ("feed", "instinct", "hunger"))
+    def test_a_being_that_never_learns_follows_its_instinct(self):
+        m = self.taught(("guard", "danger", 0.0), ("rest", "danger", 1.0))
+        got = self.draws(senses(alarm=0.9, energy=0.8), m, learned=False)
+        self.assertGreater(sum(c == "guard" for c, _, _ in got) / len(got), 0.8)
+        self.assertNotIn("judgement", {why.by for _, why, _ in got})
+
+    def test_the_reason_names_the_need_that_spoke(self):
+        c, why, felt = self.draws(senses(energy=0.1), Mind.born(), 1)[0]
+        self.assertEqual((c, why.by, why.drive, why.lesson), ("feed", "instinct", "hunger", None))
         self.assertAlmostEqual(felt[DRIVES.index("hunger")], 0.9)
-        watchful = Mind.nothing()                               # a mind that turns on the alarm alone
-        k = mind.first_feature("alarm")
-        watchful.weights[CHOICES.index("guard"), k:k + 4] = [0.0, 1.0, 2.0, 3.0]
-        # hunger and danger felt alike: instinct is undecided, the mind is not
-        s = senses(alarm=0.7, energy=0.3)
-        got = [(c, w) for c, w, _ in self.draws(s, watchful, SURE) if w.by != "whim"]
-        self.assertTrue(all(c == "guard" and w.by == "judgement" and w.sense == "alarm" for c, w in got), got[:3])
-        self.assertGreater(len(got), 200)
+        c, why, _ = self.draws(senses(alarm=0.9), self.taught(("guard", "danger", 0.0), ("rest", "danger", 1.0)), 1)[0]
+        self.assertEqual((c, why.by, why.drive), ("rest", "judgement", "danger"))          # it rests, and not from weariness
 
-    def test_what_is_always_so_is_no_reason(self):
-        """A being that was never attacked must not say that an attack moved it: what never changes is its habit."""
-        m, genes = Mind.nothing(), plain_genes()
-        m.weights[CHOICES.index("guard"), mind.first_feature("attacked")] = 1.0       # it likes guarding when unattacked,
-        k = mind.first_feature("alarm")
-        m.weights[CHOICES.index("guard"), k:k + 4] = [0.0, 0.2, 0.4, 0.6]             # and a little more in an alarm
-        m.born_with = m.weights.copy()
-        calm = mind.features(senses(), mind.drives(senses(), genes))
-        m.learn([(calm, CHOICES.index("feed"), 0.0, calm)] * 20)                      # twenty days without attack or alarm
-        s = senses(alarm=0.9)
-        f = mind.features(s, mind.drives(s, genes))
-        parts = m.parts(f, "guard")
-        self.assertAlmostEqual(parts["attacked"], 0.0)
-        self.assertAlmostEqual(parts["habit"], 1.0)
-        self.assertAlmostEqual(sum(parts.values()), m.values(f)[CHOICES.index("guard")])
-        self.assertEqual(max((n for n in parts if n != "habit"), key=parts.get), "alarm")
+    def test_the_reason_tells_the_lesson(self):
+        """What it learned that changed its choice: a work that helps, or its instinct's own that does not."""
+        shelter = self.taught(("rest", "danger", 2.0))
+        c, why, _ = self.draws(senses(alarm=0.9), shelter, 1)[0]
+        self.assertEqual((c, why.lesson), ("rest", ("rest", "danger", True, False)))
+        useless = self.taught(("guard", "danger", 0.0))
+        c, why, _ = self.draws(senses(alarm=0.9, energy=0.3), useless, 1)[0]
+        self.assertEqual((c, why.by, why.lesson), ("feed", "judgement", ("guard", "danger", False, False)))
+
+    def test_what_was_learned_before_its_birth_is_told_apart(self):
+        parent = self.taught(("rest", "danger", 2.0))
+        child = parent.child(plain_genes(trust=0.02), np.random.default_rng(3))
+        c, why, _ = self.draws(senses(alarm=0.9), child, 1)[0]
+        self.assertEqual((c, why.lesson), ("rest", ("rest", "danger", True, True)))
 
     def test_a_whim_is_called_a_whim(self):
-        hot = self.draws(senses(energy=0.1), Mind.nothing(), 0, 400, heat=5.0)
+        hot = self.draws(senses(energy=0.1), Mind.born(), 400, heat=5.0)
         whims = [(c, w) for c, w, _ in hot if w.by == "whim"]
         self.assertGreater(len(whims), 100)
-        self.assertTrue(all(c != "feed" for c, _ in whims))
-
-    def test_agreement_is_told(self):
-        agree = Mind.nothing()
-        agree.weights[CHOICES.index("feed"), -1] = 3.0
-        c, why, _ = self.draws(senses(energy=0.1), agree, SURE, 1)[0]
-        self.assertTrue(why.agreed and c == "feed")
-        against = Mind.nothing()
-        against.weights[CHOICES.index("study"), -1] = 3.0
-        got = [w for c, w, _ in self.draws(senses(energy=0.1), against, SURE) if c == "study"]
-        self.assertTrue(got and not any(w.agreed for w in got))
+        self.assertTrue(all(c != "feed" and w.lesson is None for c, w in whims))
 
 
 if __name__ == "__main__":

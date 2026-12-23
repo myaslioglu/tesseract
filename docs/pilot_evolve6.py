@@ -2,12 +2,13 @@
 # -*- coding: utf-8 -*-
 """The pilot of evolve-6: does this world reward a being that reads its own state? Asked before any study is run.
 
-Runs the six arms on the same seeds, and a second rota that does the amounts of the *fixed* rule in a blind order.
-Prints what each arm did, and four conditions. If one fails, the world is changed (beings.Params), never an arm's
-rule to favour it, and the pilot runs again on fresh seeds; docs/EVOLVE6.md tells the rounds.
+And is there anything in it to learn? Runs every arm on the same seeds, and a second rota that does the amounts of
+the *fixed* rule in a blind order. Prints what each arm did, and five conditions. If one fails, the world is changed
+(beings.Params), never an arm's rule to favour it, and the pilot runs again on fresh seeds; docs/EVOLVE6.md tells the
+rounds.
 
-Usage: python3 docs/pilot_evolve6.py --seeds 101 102 103 104 105 106 --ancestors data/evolve6/ancestors.json \\
-           --out data/evolve6/pilot/round-1.json
+Usage: python3 docs/pilot_evolve6.py --seeds 301 302 303 304 305 306 --ancestors data/evolve6/ancestors.json \\
+           --out data/evolve6/pilot/round-3.json
 Every number of the world is a flag here too, as in beings.py. --keep FOLDER keeps the records of every run.
 """
 import argparse
@@ -28,14 +29,15 @@ for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VEC
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np                                        # noqa: E402
 
-from beings import Params, World, shares_of               # noqa: E402
+from beings import SHELTERS, Params, World, shares_of     # noqa: E402
 from crafts import CRAFTS                                 # noqa: E402
 from mind import CHOICES, DRIVES                          # noqa: E402
 from world_net import code_version                        # noqa: E402
 
-FIRST = ("whole", "instinct", "fixed", "lottery", "deaf")
+FIRST = ("whole", "instinct", "fixed", "told", "lottery", "deaf", "telling")
 ROTAS = (("rota", "whole"), ("rota of fixed", "fixed"))   # a rota, and whose amounts of work it does
-YOUNG, OLD, LIVED = (1, 15), (31, 45), 45                  # days of a life compared, and how long it must have been
+YOUNG, OLD = 15, 30                                        # up to this day of its life, and from the day after this one
+ALARMED = 0.3                                              # an alarm this strong counts as one
 
 
 # ------------------------------------------------------------------ the arithmetic
@@ -90,19 +92,24 @@ def turn(days, rows):
     return (float(np.mean(before)) if before else None, float(np.mean(after)) if after else None, storms)
 
 
-def early_and_late(rows):
-    """Mean wellbeing on days 1-15 and 31-45 of the same lives, those of 45 days or more; and how many they are."""
-    by_being = defaultdict(list)
+def sheltering(rows, shelter, first, last):
+    """How often the unhurt do what shelters while the alarm stands, on days `first` to `last`; None if it never did."""
+    did = [r["choice"] == shelter or (shelter == "guard" and r["senses"]["guarded"] > 0) for r in rows
+           if first <= r["day"] <= last and r["senses"]["alarm"] > ALARMED and r["senses"]["seal"] == 1]
+    return float(np.mean(did)) if did else None
+
+
+def early_and_late(rows, shelter):
+    """How often a being does what shelters while the alarm stands, in its first days and in its later ones."""
+    began = {}
     for r in rows:
-        by_being[r["id"]].append(r["wellbeing"])
-    lives = [w for w in by_being.values() if len(w) >= LIVED]
-    if not lives:
-        return None, None, 0
-    return tuple(float(np.mean([np.mean(w[a - 1:b]) for w in lives])) for a, b in (YOUNG, OLD)) + (len(lives),)
+        began[r["id"]] = min(r["day"], began.get(r["id"], r["day"]))
+    aged = [dict(r, day=r["day"] - began[r["id"]] + 1) for r in rows]
+    return sheltering(aged, shelter, 1, YOUNG), sheltering(aged, shelter, OLD + 1, 10_000)
 
 
 def verdict(runs, days):
-    """The four conditions: (what, whether it holds, what was seen)."""
+    """The five conditions: (what, whether it holds, what was seen)."""
     by = {(r["arm"], r["seed"]): r for r in runs}
     seeds = sorted({r["seed"] for r in runs})
     enough = math.ceil(5 / 6 * len(seeds))
@@ -111,6 +118,8 @@ def verdict(runs, days):
     most, least = max(mean, key=mean.get), min(mean, key=mean.get)
     lasted = {arm: sum(by[arm, s]["alive"] > 0 and by[arm, s]["last_day"] >= days for s in seeds) for arm in ("fixed", "lottery")}
     slowest = max(r["seconds"] for r in runs)
+    learn = [s for s in seeds if by["fixed", s]["shelter"] != "guard"]                      # hives the rule is wrong about
+    knew = sum(by["told", s]["main"] > by["fixed", s]["main"] for s in learn)
     return [
         ("fixed beats the rota that does its amounts blindly, in %d of %d seeds" % (enough, len(seeds)), wins >= enough,
          "in %d" % wins),
@@ -118,7 +127,9 @@ def verdict(runs, days):
          "%s %.1f %%, %s %.1f %%" % (most, 100 * mean[most], least, 100 * mean[least])),
         ("fixed lives to the last day in %d of %d seeds, lottery not always" % (enough, len(seeds)),
          lasted["fixed"] >= enough and lasted["lottery"] < len(seeds), "fixed in %(fixed)d, lottery in %(lottery)d" % lasted),
-        ("a run takes less than ten minutes", slowest < 600, "%.0f s at most" % slowest)]
+        ("a run takes less than ten minutes", slowest < 600, "%.0f s at most" % slowest),
+        ("where guarding does not shelter, told beats fixed in 5 of 6 hives", bool(learn) and knew >= 5 / 6 * len(learn),
+         "in %d of %d" % (knew, len(learn)))]
 
 
 def other_world(theirs, ours):
@@ -128,6 +139,8 @@ def other_world(theirs, ours):
 
 # ------------------------------------------------------------------ the runs
 def measure(folder, first):
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    shelter, third = config["ways"]["shelter"], config["days"] // 3
     days = [json.loads(line) for line in (folder / "days.jsonl").read_text(encoding="utf-8").splitlines()]
     lives = [json.loads(line) for line in (folder / "lives.jsonl").read_text(encoding="utf-8").splitlines()]
     with gzip.open(folder / "choices.jsonl.gz", "rt", encoding="utf-8") as fh:
@@ -142,7 +155,8 @@ def measure(folder, first):
     kinds = {"storm": [d for d in days if d["storm"]], "calm": [d for d in days if not d["storm"]],
              "rich": [d for d, r in zip(days, rich) if r > middle], "lean": [d for d, r in zip(days, rich) if r <= middle]}
     return {
-        "main": being_days(days, first), "last_day": days[-1]["day"], "alive": days[-1]["alive"], "lived": len(lives),
+        "ways": config["ways"], "shelter": shelter, "main": being_days(days, first),
+        "fed": sum(d["alive"] * d["energy"] for d in late) / config["params"]["full"], "last_day": days[-1]["day"], "alive": days[-1]["alive"], "lived": len(lives),
         "children": sum(d["births"] for d in days) / len(lives), "generations": max(x["generation"] for x in lives),
         "deaths": dict(deaths), "attacks": sum(d["attacks"] for d in days), "breaches": sum(d["breaches"] for d in days),
         "skill": {c: sum(d["skill"][c] * d["alive"] for d in late) / alive for c in CRAFTS} if alive else None,
@@ -150,7 +164,9 @@ def measure(folder, first):
         "wellbeing": float(np.mean([r["wellbeing"] for r in rows])),
         "shares": shares(days), "shares_by_day": {k: shares(v) for k, v in kinds.items()},
         "information": information([(strongest(r), r["choice"]) for r in rows]),
-        "turn": turn(days, rows), "early_and_late": early_and_late(rows),
+        "turn": turn(days, rows), "early_and_late": early_and_late(rows, shelter),
+        "sheltering": [sheltering(rows, shelter, 1, third), sheltering(rows, shelter, config["days"] - third + 1, config["days"])],
+        "guarding": [sheltering(rows, "guard", 1, third), sheltering(rows, "guard", config["days"] - third + 1, config["days"])],
         "by": {k: n / len(rows) for k, n in sorted(Counter(r["by"] for r in rows).items())}}
 
 
@@ -173,18 +189,26 @@ def table(runs):
     def mean(rows, get):
         got = [v for v in (get(r) for r in rows) if v is not None]
         return float(np.mean(got)) if got else float("nan")
-    lines = ["%-14s %18s %6s %6s %6s %5s  %-14s %5s %6s %5s  %-13s %-15s" % (
-        "arm", "main (least-most)", "lasted", "lived", "child", "gens", "lore/count/rec", "bits", "energy", "well", "guard turn", "young > old")]
+    lines = ["%-14s %18s %6s %6s %6s %6s %5s  %-14s %6s %6s %5s  %-13s %-15s" % (
+        "arm", "main (least-most)", "fed", "lasted", "lived", "child", "gens", "lore/count/rec", "bits", "energy", "well", "guard turn", "shelters young > old")]
     for a in arms:
         rows = of[a]
         main = [r["main"] for r in rows]
-        lines.append("%-14s %6.0f (%4d-%5d) %4d/%d %6.0f %6.2f %5.1f  %.2f %.2f %.2f %5.2f %6.1f %5.2f  %.2f > %.2f   %.2f > %.2f" % (
-            a, np.mean(main), min(main), max(main), sum(r["alive"] > 0 for r in rows), len(rows), mean(rows, lambda r: r["lived"]),
-            mean(rows, lambda r: r["children"]), mean(rows, lambda r: r["generations"]),
+        lines.append("%-14s %6.0f (%4d-%5d) %6.0f %4d/%d %6.0f %6.2f %5.1f  %.2f %.2f %.2f %6.2f %6.1f %5.2f  %.2f > %.2f   %.2f > %.2f" % (
+            a, np.mean(main), min(main), max(main), mean(rows, lambda r: r["fed"]), sum(r["alive"] > 0 for r in rows), len(rows),
+            mean(rows, lambda r: r["lived"]), mean(rows, lambda r: r["children"]), mean(rows, lambda r: r["generations"]),
             *(mean(rows, lambda r, c=c: r["skill"] and r["skill"][c]) for c in CRAFTS), mean(rows, lambda r: r["information"]),
             mean(rows, lambda r: r["energy"]), mean(rows, lambda r: r["wellbeing"]),
             mean(rows, lambda r: r["turn"][0]), mean(rows, lambda r: r["turn"][1]),
             mean(rows, lambda r: r["early_and_late"][0]), mean(rows, lambda r: r["early_and_late"][1])))
+    lines += ["", "by what shelters: main number; sheltering in an alarm, first third > last third; guarding, the same"]
+    for a in arms:
+        parts = []
+        for kind in SHELTERS:
+            rows = [r for r in of[a] if r["shelter"] == kind]
+            parts.append("%s (%d) %5.0f  %.2f > %.2f  %.2f > %.2f" % (kind, len(rows), mean(rows, lambda r: r["main"]), *(
+                mean(rows, lambda r, k=k, i=i: r[k][i]) for k in ("sheltering", "guarding") for i in (0, 1))))
+        lines.append("%-14s " % a + "   ".join(parts))
     lines += ["", "%-22s" % "choices, % of the days" + "".join("%8s" % c for c in CHOICES) + "   why"]
     for a in arms:
         why = Counter()
