@@ -2,6 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Changed on the way.** The learner of Task 2, the numbers, arms and hives of Task 3, the evolution of Task 4 and the
+> conditions of Task 6 are not what was built in the end. What was, and why, stands in the design's Amendment and in
+> docs/EVOLVE6.md; the text below is left as it was planned.
+
 **Goal:** a colony of small beings that choose each day what to do, from drives and a mind that learns, with the six arms, a diary the owner can read, and a pilot that shows whether this world rewards choosing.
 
 **Architecture:** four new programs beside the neural world. `crafts.py` holds the small tasks and a small `pill.py` brain for each; `mind.py` holds senses, drives, the learning mind, trust, choice and reason, and knows no world; `beings.py` is the world (hive, weather, storms, bodies, days, arms, logs); `diary.py` turns a run into one HTML file. `docs/evolve_ancestors.py` evolves the starting instincts; `docs/pilot_evolve6.py` runs the pilot. The study itself (part B) gets its own plan after the pilot, because its exact tests and numbers come from it.
