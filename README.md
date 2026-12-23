@@ -14,6 +14,16 @@
   <a href="CITATION.cff"><img src="https://img.shields.io/badge/cite-CITATION.cff-green.svg" alt="How to cite"></a>
 </p>
 
+<p align="center">
+  <a href="https://myaslioglu.github.io/tesseract/"><img src="docs/media/tesseract-film-preview.gif" width="640" alt="From the film: in a storm a small cube-shaped being sits down to study, and the attacks bounce off its shelter; what it found out is handed down from child to child, for ten generations"></a>
+</p>
+
+<p align="center">
+  <b>New here?</b> <a href="https://myaslioglu.github.io/tesseract/">Watch the film</a> (a minute and a half, English and Türkçe)
+  or read two pages with pictures: <a href="docs/media/tesseract-summary-en.pdf">English</a>, <a href="docs/media/tesseract-ozet-tr.pdf">Türkçe</a>.<br>
+  Its story is one real run of evolve-6 (<a href="docs/film/">how it was made and checked</a>).
+</p>
+
 ## Abstract
 
 Tesseract is an artificial-life system in which every organism is a file that

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesseract: a world of small digital beings</title>
+<meta name="description" content="A film of a minute and a half and two illustrated pages, in English and Turkish: what the research project Tesseract is, told very simply from a real record.">
+<link rel="canonical" href="https://myaslioglu.github.io/tesseract/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Tesseract: a world of small digital beings">
+<meta property="og:description" content="A storm comes. Instinct says: stand guard. In this hive that is wrong, and nobody tells them. A film of a minute and a half, from a real record.">
+<meta property="og:url" content="https://myaslioglu.github.io/tesseract/">
+<meta property="og:image" content="https://myaslioglu.github.io/tesseract/media/tesseract-film-poster-en.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light">
+<style>
+  @font-face { font-family: "Baloo 2"; src: url(baloo2.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fbf6ea; color: #0d2530; font: 500 19px/1.45 "Baloo 2", system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 18px 18px 40px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+  h1 { font-size: clamp(38px, 8vw, 58px); line-height: 1; margin: 0; font-weight: 800; }
+  header p { margin: 4px 0 0; font-size: 20px; font-weight: 600; }
+  .tongue { display: flex; flex: none; border: 3px solid #0d2530; border-radius: 16px; overflow: hidden; }
+  .tongue button { font: 700 17px/1 "Baloo 2", system-ui, sans-serif; color: #0d2530; background: transparent; border: 0; padding: 12px 14px; min-height: 44px; cursor: pointer; }
+  .tongue button[aria-pressed="true"] { background: #0d2530; color: #fff6df; }
+  :focus-visible { outline: 4px solid #0f7f7d; outline-offset: 2px; }
+  video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #0d2530; border: 3px solid #0d2530; border-radius: 18px; }
+  .true { margin: 14px 2px 18px; }
+  .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; padding: 0; margin: 0 0 20px; list-style: none; }
+  .ways a { display: block; height: 100%; padding: 12px 16px; border: 3px solid #0d2530; border-radius: 18px; background: #fff; color: inherit; text-decoration: none; }
+  .ways a:hover { background: #fff6df; }
+  .ways b { display: block; font-size: 21px; line-height: 1.2; font-weight: 800; }
+  .ways span { font-size: 17px; }
+  details { border: 3px dashed #0d2530; border-radius: 18px; padding: 10px 16px; }
+  summary { font-weight: 800; cursor: pointer; min-height: 32px; }
+  details ol { margin: 8px 0 6px; padding-left: 26px; }
+  footer { margin-top: 20px; font-size: 17px; }
+  a { color: #0b6765; }
+  html[lang="tr"] [data-l="en"], html[lang="en"] [data-l="tr"] { display: none; }
+</style>
+<main>
+  <header>
+    <div><h1>Tesseract</h1><p data-l="en">A world of small digital beings</p><p data-l="tr" lang="tr">Küçük dijital varlıkların dünyası</p></div>
+    <div class="tongue" role="group" aria-label="Language / Dil"><button type="button" data-to="en" aria-pressed="true">English</button><button type="button" data-to="tr" aria-pressed="false" lang="tr">Türkçe</button></div>
+  </header>
+
+  <video data-l="en" controls playsinline preload="metadata" poster="media/tesseract-film-poster-en.jpg" src="media/tesseract-film-en.mp4" aria-label="The film, a minute and a half, silent, with captions in the picture"></video>
+  <video data-l="tr" lang="tr" controls playsinline preload="none" poster="media/tesseract-film-poster-tr.jpg" src="media/tesseract-film-tr.mp4" aria-label="Film, bir buçuk dakika, sessiz, altyazıları resmin içinde"></video>
+
+  <p class="true" data-l="en">A minute and a half, without sound. Pelin, Güneş, Asya, Yıldız and Nehir come from one real run of the research: their names, the days and the numbers are in its record. Their faces are drawings. They are programs in a simulation, not alive.</p>
+  <p class="true" data-l="tr" lang="tr">Bir buçuk dakika, sessiz. Pelin, Güneş, Asya, Yıldız ve Nehir araştırmanın gerçek bir çalıştırmasından: adları, günler ve sayılar onun kaydında duruyor. Yüzleri ise çizim. Onlar bir bilgisayar simülasyonundaki programlar, canlı değiller.</p>
+
+  <ul class="ways" data-l="en">
+    <li><a href="media/tesseract-summary-en.pdf"><b>Two pages, with pictures</b><span>What it is, what was found, what it does not show (PDF)</span></a></li>
+    <li><a href="https://github.com/myaslioglu/tesseract/blob/master/paper/tesseract.pdf"><b>The paper</b><span>Fourth version, December 2026 (PDF)</span></a></li>
+    <li><a href="https://github.com/myaslioglu/tesseract"><b>Code and data</b><span>Everything is open, on GitHub</span></a></li>
+  </ul>
+  <ul class="ways" data-l="tr" lang="tr">
+    <li><a href="media/tesseract-ozet-tr.pdf"><b>Resimli iki sayfa</b><span>Nedir, ne bulundu, neyi göstermiyor (PDF)</span></a></li>
+    <li><a href="https://github.com/myaslioglu/tesseract/blob/master/paper/tesseract.pdf"><b>Makale</b><span>Dördüncü sürüm, Aralık 2026 (PDF, İngilizce)</span></a></li>
+    <li><a href="https://github.com/myaslioglu/tesseract"><b>Kod ve veriler</b><span>Hepsi açık, GitHub’da (İngilizce)</span></a></li>
+  </ul>
+
+  <details data-l="en"><summary>The film in words</summary>
+      <ol>
+        <li>Tesseract is a small world. In it are programs with little brains. Their food comes from the edge of a curly shape. Their children differ a little.</li>
+        <li>When a storm comes, instinct says: stand guard. But in this hive, standing guard does nothing.</li>
+        <li>Yet here, a being that has studied is sheltered for three days. Nobody tells them.</li>
+        <li>Pelin is curious. Mid-storm it studies: not for safety, out of curiosity. Five attacks come. Not one gets in.</li>
+        <li>Each time, Pelin raises an alarm. The alarm tells the whole hive what it had done. Güneş hears, and believes a little more each time.</li>
+        <li>Day 94, the storm still on: Güneş’s only child, Asya, is born. Asya is born believing what Güneş believed.</li>
+        <li>The knowledge goes from child to child, through ten generations. Yıldız never saw a storm. It still handed the knowledge down.</li>
+        <li>Nehir is from the 11th generation. It has never been attacked. In its first storm it goes straight to study. The first attack does not get in.</li>
+        <li>The hive learned: at first 86 of 100 attacks got through, at the end 41. Tried in 100 fresh hives too: hives that learn had more days of life.</li>
+        <li>They are not alive and feel nothing. This world was built so that there is something to learn.</li>
+        <li>What comes next? Planned, not done yet. It is all open: github.com/myaslioglu/tesseract</li>
+      </ol>
+  </details>
+  <details data-l="tr" lang="tr"><summary>Filmin metni</summary>
+      <ol>
+        <li>Tesseract küçük bir dünya. İçinde küçük beyinli programlar var. Besinleri kıvrımlı bir şeklin kıyısından gelir. Çocukları onlardan biraz farklıdır.</li>
+        <li>Fırtına gelince içgüdü “nöbet tut” der. Ama bu kovanda nöbet tutmak işe yaramaz.</li>
+        <li>Oysa burada ders çalışan üç gün korunur. Bunu onlara kimse söylemez.</li>
+        <li>Pelin meraklıdır. Fırtınanın ortasında ders çalışır; korunmak için değil, meraktan. Beş saldırı gelir, hiçbiri giremez.</li>
+        <li>Pelin her saldırıda alarm verir. Alarm, ne yaptığını bütün kovana anlatır. Güneş duyar, her seferinde biraz daha inanır.</li>
+        <li>94. gün, fırtına sürerken Güneş’in tek çocuğu doğar: Asya. Asya, Güneş’in inandığına inanarak doğar.</li>
+        <li>Bilgi çocuktan çocuğa geçer: on kuşak boyunca. Yıldız hiç fırtına görmedi. Yine de bilgiyi çocuğuna verdi.</li>
+        <li>Nehir 11. kuşaktandır. Daha hiç saldırıya uğramamıştır. İlk fırtınasında doğruca ders çalışır. İlk saldırı gelir, giremez.</li>
+        <li>Kovan öğrendi: başta 100 saldırıdan 86’sı geçiyordu, sonda 41’i. 100 yeni kovanda da denendi: öğrenen kovanlar daha çok gün yaşadı.</li>
+        <li>Canlı değiller, hiçbir şey hissetmezler. Bu dünya, öğrenilecek bir şey olsun diye kuruldu.</li>
+        <li>Sırada ne var? Planlandı, henüz yapılmadı. Hepsi açık: github.com/myaslioglu/tesseract</li>
+      </ol>
+  </details>
+
+  <footer>
+    <span data-l="en">Muhsin Murat Yaşlıoğlu, Istanbul University, School of Business. Version 2.2.0: <a href="https://doi.org/10.5281/zenodo.25576456">10.5281/zenodo.25576456</a>. MIT licence.</span>
+    <span data-l="tr" lang="tr">Muhsin Murat Yaşlıoğlu, İstanbul Üniversitesi İşletme Fakültesi. 2.2.0 sürümü: <a href="https://doi.org/10.5281/zenodo.25576456">10.5281/zenodo.25576456</a>. MIT lisansı.</span>
+  </footer>
+</main>
+<script>
+  // English or Turkish: what the address asks for (?lang=tr), else what the reader's browser speaks
+  const titles = { en: "Tesseract: a world of small digital beings", tr: "Tesseract: küçük dijital varlıkların dünyası" };
+  function speak(l) {
+    document.documentElement.lang = l; document.title = titles[l];
+    document.querySelectorAll(".tongue button").forEach(b => b.setAttribute("aria-pressed", b.dataset.to === l));
+    document.querySelectorAll("video").forEach(v => { if (v.dataset.l !== l) v.pause(); });
+  }
+  document.querySelectorAll(".tongue button").forEach(b => b.addEventListener("click", () => speak(b.dataset.to)));
+  const asked = new URLSearchParams(location.search).get("lang");
+  speak(asked in titles ? asked : /^tr/i.test(navigator.language || "") ? "tr" : "en");
+</script>
+</html>

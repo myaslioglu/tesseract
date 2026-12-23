@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Tesseract: the film</title>
+<!-- ?lang=tr (default) or ?lang=en. renderAt(seconds) draws one frame, always the same for the same second; render.mjs calls it.
+     Opened by a person, it plays in real time. ?hold: it waits for renderAt. -->
+<style>
+  @font-face { font-family: 'Baloo 2'; src: url(fonts/Baloo2-wght.ttf); font-weight: 400 800; }
+  html, body { margin: 0; background: #0d2530; overflow: hidden; }
+  svg { display: block; width: 100vw; height: 56.25vw; }
+</style>
+<div id="film"></div>
+<script src="characters.js"></script>
+<script src="scenes.js"></script>
+<script>
+  const q = new URLSearchParams(location.search), lang = q.get("lang") || "tr";
+  document.documentElement.lang = lang;
+  window.SECONDS = FILM.SECONDS;
+  // one second in, one picture out: always the same picture for the same second
+  window.renderAt = seconds => { document.getElementById("film").innerHTML = FILM.frame(seconds, { lang }); };
+  renderAt(0);
+  if (!q.has("hold")) { const t0 = performance.now(); (function play() { renderAt(((performance.now() - t0) / 1000) % SECONDS); requestAnimationFrame(play); })(); }
+</script>
+</html>
