@@ -1,5 +1,8 @@
 """The world of evolve-7 (selves.py): beings that can be harmed quietly and are told nothing."""
+import contextlib
 import dataclasses
+import gzip
+import io
 import json
 import sys
 import tempfile
@@ -48,7 +51,9 @@ class Harm(unittest.TestCase):
     def test_poison_spoils_every_craft_and_passes_to_a_child_only_as_brains(self):
         w = hive(**{**QUIET, "founder_blocks": 12})                             # who knows nothing has nothing to lose
         b = w.alive[0]
-        level = lambda x: np.mean([crafts.skill(x.brains[c], c, np.random.default_rng(1), w.facts, n=600) for c in CRAFTS])
+
+        def level(x):
+            return np.mean([crafts.skill(x.brains[c], c, np.random.default_rng(1), w.facts, n=600) for c in CRAFTS])
         before = level(b)
         b.truth.poisoned = 0
         for _ in range(10):
@@ -411,6 +416,133 @@ class Deceived(unittest.TestCase):
         self.assertGreater(len(set(kept)), 1)
         w.run(1)
         self.assertEqual([b.mind.lie for b in w.alive][:len(kept)], kept)
+
+
+class OtherArms(unittest.TestCase):
+    def test_routine_looks_as_often_as_it_is_given_and_not_by_its_state(self):
+        looks = days = begun = empty = 0
+        for seed in range(3):
+            w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.05, "again": 0.5}).run(150)
+            looks, days = looks + w.tally["looks"], days + w.tally["being_days"]
+            begun, empty = begun + w.tally["begun"], empty + w.tally["empty"]
+        self.assertAlmostEqual(looks / days, 0.05, delta=0.0075)
+        self.assertAlmostEqual(begun / empty, 0.5, delta=0.12)
+        w = Selves(Numbers(**{**EASY, **QUIET}), 3, "routine", given={"look": 0.0, "again": 0.0})
+        for b in w.alive:
+            b.me.by_answers = b.me.by_trouble = 1.0
+        w.run(3)
+        self.assertEqual(w.tally["looks"], 0)
+
+    def test_what_a_hive_gives_to_routine(self):
+        self.assertEqual(selves.given({"being_days": 1000, "looks": 20, "empty": 5, "begun": 2}), {"look": 0.02, "again": 0.4})
+        self.assertEqual(selves.given({"being_days": 0, "looks": 0, "empty": 0, "begun": 0}), {"look": 0.0, "again": 0.0})
+        with self.assertRaises(ValueError):
+            Selves(Numbers(), 1, "routine")
+        with self.assertRaises(ValueError):
+            Selves(Numbers(), 1, "whole", given={"look": 0.1, "again": 0.1})
+
+    def test_the_rule_looks_when_its_numbers_say(self):
+        w = able("rule", rule_short=0.3, rule_meals=2, rule_weary=4)
+        b, c, d = w.alive[:3]
+        for x in (b, c):
+            x.me.record["count"] = 0.9
+        for _ in range(2):
+            w.ate("count", w.alive[:6], [0.5, 0.8] + [w.alive[k].me.record["count"] for k in range(2, 6)])
+        d.me.weary_run = 4
+        self.assertEqual([w.by_rule(x) for x in (b, c, d)], ["answers", None, "trouble"])
+        w.look(b), w.look(d)
+        self.assertEqual([w.by_rule(x) for x in (b, d)], [None, None])
+        self.assertEqual((b.me.why, d.me.why), ("answers", "trouble"))
+        e = w.alive[3]
+        e.me.record["recall"], e.me.meals = 0.9, []
+        w.ate("recall", [e], [0.4])
+        self.assertIsNone(w.by_rule(e))                                           # one bad meal is not yet two
+        w.ate("recall", [e], [0.9])
+        self.assertIsNone(w.by_rule(e))                                           # and it is their mean that counts
+
+    def test_an_arm_that_never_doubts_has_no_look_among_its_works(self):
+        for arm in ("told", "blind"):
+            w = hive(arm, days=1)
+            self.assertNotIn("look", w.possible(w.alive[0]))
+
+
+class Counts(unittest.TestCase):
+    def test_the_tally_agrees_with_what_was_done(self):
+        w = able(fade=0.25)
+        ill, lied, well = w.alive[:3]
+        ill.truth.poisoned, ill.harmed = 1, [{"kind": "poison", "day": 1, "found": None}]
+        for _ in range(8):
+            w.poisoning()
+        deceive(lied)
+        lied.harmed = [{"kind": "lie", "day": 1, "found": None}]
+        w.today = 9
+        for b in (ill, lied, well):
+            w.look(b)
+        for b in (ill, lied):
+            w.mend(b)
+        self.assertEqual({k: w.tally[k] for k in ("looks", "for_nothing", "empty", "begun")}, {"looks": 3, "for_nothing": 1, "empty": 1, "begun": 0})
+        self.assertEqual([b.harmed[0]["found"] for b in (ill, lied)], [9, 9])
+        ill.harmed.append({"kind": "poison", "day": 15, "found": None})            # it is poisoned once more, and finds that too
+        w.today, ill.me.found = 20, {"ill": True, "foreign": []}
+        w.mend(ill)
+        self.assertEqual([h["found"] for h in ill.harmed], [9, 20])
+
+    def test_what_a_look_did_not_find_is_not_counted_as_found(self):
+        w = able("sourceless", fade=0.25)
+        b = w.alive[0]
+        b.truth.poisoned, b.harmed = 1, [{"kind": k, "day": 1, "found": None} for k in ("poison", "lie")]
+        for _ in range(8):
+            w.poisoning()
+        deceive(b)
+        w.look(b), w.mend(b)
+        self.assertEqual([h["found"] for h in b.harmed], [1, None])
+
+    def test_a_measured_hive(self):
+        w = hive("whole", days=80, harm_poison=1 / 40, harm_lie=1 / 40)
+        m = selves.measure(w)
+        self.assertEqual(m["main"], sum(r["alive"] for r in w.records if r["day"] > 40))
+        self.assertEqual(m["first"] + m["main"], sum(r["alive"] for r in w.records))
+        self.assertEqual((m["arm"], m["seed"], m["shelter"], m["alive"]), ("whole", 7, w.ways.shelter, w.records[-1]["alive"]))
+        done = [h for b in w.alive + w.dead for h in b.harmed]
+        self.assertEqual(m["harmed"], len(done))
+        self.assertEqual(m["found"], sum(h["found"] is not None for h in done))
+        self.assertTrue(0 <= m["found_long"] <= m["harmed_long"] <= m["harmed"])
+        self.assertAlmostEqual(sum(m["shares"].values()), 1.0)
+        self.assertGreater(m["shares"]["look"], 0)
+        self.assertEqual(json.loads(json.dumps(m)), m)
+
+    def test_a_hive_that_dies_out_can_be_measured(self):
+        w = hive("whole", days=60, upkeep=30.0)
+        m = selves.measure(w)
+        self.assertEqual((m["main"], m["alive"]), (0, 0))
+        self.assertEqual(selves.given(m["tally"])["again"] >= 0, True)
+
+
+class CommandLine(unittest.TestCase):
+    def test_a_run_and_the_one_that_copies_its_looks(self):
+        genes = Path(__file__).resolve().parent.parent / "data" / "evolve6" / "ancestors.json"
+        with tempfile.TemporaryDirectory() as folder:
+            a, b = Path(folder) / "a", Path(folder) / "b"
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(selves.main(["--seed", "3", "--days", "6", "--founder-blocks", "2", "--ancestors", str(genes), "--choices", "--out", str(a)]), 0)
+                self.assertEqual(selves.main(["--seed", "3", "--days", "6", "--founder-blocks", "2", "--arm", "routine", "--given", str(a / "tally.json"),
+                                              "--out", str(b)]), 0)
+            self.assertIn("whole, seed 3", said.getvalue())
+            self.assertEqual({p.name for p in a.iterdir()}, {"config.json", "days.jsonl", "lives.jsonl", "choices.jsonl.gz", "tally.json"})
+            config = json.loads((a / "config.json").read_text())
+            self.assertEqual((config["arm"], config["world"]), ("whole", "evolve-7"))
+            self.assertIn("selves.py", config["code"])
+            with gzip.open(a / "choices.jsonl.gz", "rt") as fh:
+                row = json.loads(fh.readline())
+            self.assertEqual(set(row["me"]) >= {"doubt"}, True)
+            self.assertEqual(set(row["truth"]), {"poisoned", "lied", "depth"})
+            life = json.loads((a / "lives.jsonl").read_text().splitlines()[0])
+            self.assertTrue({"doubt", "harmed", "depth"} <= set(life))
+
+    def test_flags_that_make_no_world_are_refused(self):
+        for flags in (["--arm", "routine"], ["--given", "x.json"], ["--fog-takes", "1.5"], ["--asks", "0"], ["--harm-lie", "2"], ["--sed", "3"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                selves.options([*flags, "--out", "nowhere"])
 
 
 if __name__ == "__main__":
