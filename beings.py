@@ -292,6 +292,32 @@ class World:
         """The share of attacks that fail by themselves, by the same measure: a being is born knowing it."""
         return (1 - self.p.breach) / self.shelter_worth()
 
+    # -- what a world built on this one may change (selves.py); here they are the plain things they say
+    works = CHOICES
+
+    def answers(self, b, craft):
+        """The share of right answers of one meal."""
+        return crafts.skill(b.brains[craft], craft, self.rng, self.facts, n=self.p.questions)
+
+    def ate(self, craft, crowd, got):
+        """Those who came for one food have eaten, and each has seen how the others answered."""
+
+    def breached(self, b):
+        """An attack got through."""
+        b.hurt_since = self.today if b.hurt_since is None else b.hurt_since
+        b.pay(self.p.breach_cost)
+
+    def listens(self, b):
+        """Whether it takes what others tell."""
+        return True
+
+    def more(self, b):
+        """What else the row of its choice should hold, and the row of its life."""
+        return {}
+
+    def more_of_life(self, b):
+        return {}
+
     # -- what a being senses and may do
     def hears(self):
         """For a deaf being the hive of some earlier day, one drawn for each morning; for the others None: their own day's."""
@@ -318,7 +344,7 @@ class World:
     def recent(self, b):
         """The works whose shelter would still stand today, and how much of their days is left."""
         days = self.p.shelter_days
-        left = {w: (days - (self.today - day)) / days for w, day in b.last.items()}
+        left = {w: (days - (self.today - day)) / days for w, day in b.last.items() if w in CHOICES}
         return {w: share for w, share in left.items() if share > 0}
 
     def feels_safe(self, b, by_instinct=False):
@@ -400,12 +426,12 @@ class World:
         if d % 30 == 0:
             self.facts = crafts.drift(self.facts, p.facts_drift, self.lore_rng)
         record = {"day": d, "storm": bool(storm), "richness": list(food.values()), "alarm": self.board.alarm_level(),
-                  "choices": dict.fromkeys(CHOICES, 0), "breaches": 0, "attacks": 0, "births": 0, "deaths": {}}
+                  "choices": dict.fromkeys(self.works, 0), "breaches": 0, "attacks": 0, "births": 0, "deaths": {}}
         plan, told = [], []
         tales, self.board.tales = self.board.tales, []
         for b in self.alive:                                       # everyone wakes and chooses
             heard = self.hears()
-            if self.arm in HEARS:
+            if self.arm in HEARS and self.listens(b):
                 for who, works, kept in heard["tales"] if heard else tales:
                     if who != b.id:
                         b.mind.notice(works, "danger", kept, chance=True)
@@ -413,7 +439,7 @@ class World:
             felt = drives(s, b.genes)
             choice, why = self.decide(b, s, self.possible(b))
             b.morning_energy, b.came = b.energy, None
-            b.counts[choice] += 1
+            b.counts[choice] = b.counts.get(choice, 0) + 1
             record["choices"][choice] += 1
             plan.append((b, choice))
             told.append((b, s, felt, choice, why, b.kept if b.attacked == d - 1 else None))
@@ -439,8 +465,7 @@ class World:
                 self.board.tales.append((b.id, works, kept))
                 if not held:
                     record["breaches"] += 1
-                    b.hurt_since = d if b.hurt_since is None else b.hurt_since
-                    b.pay(p.breach_cost)
+                    self.breached(b)
         rested = {b.id for b, c in plan if c == "rest"}
         for b in self.alive:                                       # evening
             if b.hurt_since is not None:
@@ -475,9 +500,10 @@ class World:
             craft = max(CRAFTS, key=lambda c: b.estimate[c] * b.richness[c])
             at.setdefault(craft, []).append(b)
         for craft, crowd in at.items():
-            share = min(1.0, p.supply / len(crowd))
+            share, right = min(1.0, p.supply / len(crowd)), []
             for b in crowd:
-                got = crafts.skill(b.brains[craft], craft, self.rng, self.facts, n=p.questions)
+                got = self.answers(b, craft)
+                right.append(got)
                 b.estimate[craft] += 0.3 * (got - b.estimate[craft])
                 b.richness[craft] += 0.5 * (food[craft] * share - b.richness[craft])
                 won = p.income * got * food[craft] * math.sqrt(b.genes.eff) * (1 - p.tired_costs * b.tired) * share
@@ -485,6 +511,7 @@ class World:
                 b.energy += won
                 b.income += won
                 self._learn(b, ("feed",), "hunger", max(won / p.meal, float(b.energy >= p.full)))
+            self.ate(craft, crowd, right)
 
     def _act(self, b, choice, crowd):
         """What the day's work does, beyond feeding. Returns a newborn, if there is one."""
@@ -554,7 +581,7 @@ class World:
         b.brains = {}
         self.dead.append(b)
         if self._lives is not None:
-            self._lives.write(json.dumps(life(b), ensure_ascii=False) + "\n")
+            self._lives.write(json.dumps({**life(b), **self.more_of_life(b)}, ensure_ascii=False) + "\n")
 
     # -- records
     _lives = _days = _choices = None
@@ -576,7 +603,7 @@ class World:
                     "by": why.by, "drive": why.drive, "lesson": why.lesson, "margin": rounded(why.margin),
                     "came": b.came,                                    # the child born, or the being helped
                     "kept": kept,                                      # an attack yesterday: was it kept out
-                    "sheltered": self.ways.shelter in self.recent(b)}) + "\n")         # the world's truth: no being is told
+                    "sheltered": self.ways.shelter in self.recent(b), **self.more(b)}) + "\n")         # the world's truth: no being is told
 
     def run(self, days, out=None, choices=False):
         """Live `days` more days, or fewer if the colony dies out; with `out`, write its records there."""
@@ -608,7 +635,7 @@ class World:
             for b in self.alive:                                   # still living: told as they are now
                 b.skills["end"] = {c: crafts.skill(b.brains[c], c, self.rng, self.facts) for c in CRAFTS}
                 if self._lives is not None:
-                    self._lives.write(json.dumps(life(b), ensure_ascii=False) + "\n")
+                    self._lives.write(json.dumps({**life(b), **self.more_of_life(b)}, ensure_ascii=False) + "\n")
         finally:
             for f in files:
                 f.close()
