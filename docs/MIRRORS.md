@@ -39,8 +39,7 @@ to say does.
 
 Before the pilot, on tuning hives (seeds 2031-2046), two ways of looking were tried and given up.
 
-- What a being does on its weary days hardly tells the deceived from the well: the well rest on half of them only, being hungry
-  on others.
+- What a being does on its weary days hardly tells the deceived from the well: the well, too, rest on only half of them.
 - How many days ago it last rested tells them apart, but speaks up at every rest a day early or late: to the well on 6 % of
   their days by the mirror that remembers, on 12 % by the one that compares.
 - How long it goes without rest *over its last three rests*, or since the last if that is longer already, does so on 1 % and
@@ -58,4 +57,217 @@ born believing that standing guard takes their weariness away, six arms:
 4. *whole* lives to day 400 in five hives of six;
 5. and in three of four where all share the lie.
 
-'''PILOT'''
+How much founders heed a word was searched for on tuning hives (`docs/search_heeding.py`, every try in
+`data/evolve7/mirrors/ancestors.json`): the best of nine settings on average over *mirrored*, *mirrored-alone*, *company* and
+*company-alone*. A word about answers adds 0.03 to doubt for each standard deviation beyond 1.5, a word about rest 0.3 for each
+doubling beyond the first. All else, doubt too, is as in evolve-7's study.
+
+## Round 1 (seeds 2601-2616; sharing a lie 2651-2666)
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks by others' words | of these at the harmed | poison found | lies found | born with a lie: found themselves out, were taught | false advice | days with a lie |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8220 | 84 % | 1 | 1.07 % | 0 % |  | 51 % | 100 % | 84 of 90, 0 |  | 5.3 % |
+| mirrored | 8506 | 87 % | 0 | 2.09 % | 38 % | 22 % | 76 % | 100 % | 107 of 116, 0 |  | 5.2 % |
+| advised | 8528 | 87 % | 0 | 1.04 % | 0 % |  | 47 % | 100 % | 89 of 136, 29 | 5 % | 5.6 % |
+| company | 8605 | 88 % | 0 | 2.06 % | 39 % | 18 % | 77 % | 100 % | 81 of 142, 42 | 6 % | 5.4 % |
+| astray | 8220 | 84 % | 1 | 1.96 % | 47 % | 17 % | 63 % | 99 % | 102 of 119, 9 | 6 % | 5.5 % |
+| remembered-alone | 7866 | 80 % | 0 | 0.34 % | 100 % | 50 % | 13 % | 23 % | 0 of 140, 0 |  | 14.4 % |
+| compared-alone | 8372 | 86 % | 0 | 1.24 % | 100 % | 53 % | 25 % | 94 % | 107 of 118, 0 |  | 7.5 % |
+| mirrored-alone | 7965 | 81 % | 1 | 1.59 % | 100 % | 45 % | 29 % | 95 % | 102 of 117, 0 |  | 7.3 % |
+| advised-alone | 7611 | 78 % | 0 | 0.00 % | 0 % |  | 0 % | 0 % | 0 of 150, 89 | 16 % | 15.1 % |
+| company-alone | 8039 | 82 % | 1 | 1.48 % | 100 % | 45 % | 28 % | 94 % | 48 of 113, 45 | 8 % | 7.8 % |
+| blind | 7412 | 76 % | 1 | 0.00 % |  |  | 0 % | 0 % | 0 of 136, 0 |  | 15.5 % |
+| told | 9489 | 97 % | 0 | 0.00 % |  |  | 100 % | 100 % |  |  | 0.0 % |
+| blind, no harm | 9780 | 100 % | 0 | 0.00 % |  |  |  |  |  |  | 0.0 % |
+
+- company less whole: +3.9 % (standard error 4.4), better in 9 of 16
+- company-alone less whole: -1.8 % (standard error 2.3), better in 5 of 16
+- mirrored less whole: +2.9 % (standard error 4.2), better in 9 of 16
+- advised less whole: +3.1 % (standard error 5.0), better in 8 of 16
+- mirrored-alone less blind: +5.7 % (standard error 2.2), better in 11 of 16
+- advised-alone less blind: +2.0 % (standard error 4.1), better in 8 of 16
+- compared-alone less remembered-alone: +5.2 % (standard error 2.2), better in 10 of 16
+- company less astray: +3.9 % (standard error 4.4), better in 9 of 16
+- company less told: -9.0 % (standard error 2.4), better in 2 of 16
+- whole less blind: +8.3 % (standard error 2.4), better in 13 of 16
+
+Where all share a lie:
+
+| arm | days of life, 1-400 | hives alive on day 400 | who hold a lie on day 20 | 50 | 100 | 200 | days looking |
+|---|---|---|---|---|---|---|---|
+| whole | 15818 | 16 of 16 | 9 % | 4 % | 4 % | 5 % | 1.09 % |
+| mirrored | 15342 | 15 of 16 | 3 % | 4 % | 3 % | 4 % | 2.14 % |
+| advised | 15969 | 16 of 16 | 5 % | 4 % | 4 % | 5 % | 1.11 % |
+| company | 15519 | 16 of 16 | 4 % | 3 % | 4 % | 5 % | 1.97 % |
+| company-alone | 435 | 0 of 16 | 97 % | 85 % |  |  | 3.23 % |
+| blind | 542 | 0 of 16 | 100 % | 100 % | 100 % | 100 % | 0.00 % |
+
+- company less whole: -1.9 % (standard error 2.1), better in 7 of 16
+- mirrored less whole: -3.0 % (standard error 4.1), better in 8 of 16
+- advised less whole: +1.0 % (standard error 1.8), better in 8 of 16
+
+(Per cents here are of what *whole* lives where all share the lie.)
+
+| condition | | found |
+|---|---|---|
+| mirrors alone beat blind in 3 hives of 4, by 5 % | **fails** | 69 % of hives, by 7.5 % |
+| a quarter of the looks that words call for are at beings to whom something was done | holds | 36 % |
+| looking takes no more than 10 % of the days in any arm | holds | 2.1 % |
+| whole lives to the last day in 5 hives of 6 | holds | 94 % |
+| and in 3 of 4 where all share the lie | holds | 100 % |
+
+Four of five hold. The mirrors alone were better than *blind* in 11 hives where 12 were asked for. Sixteen hives are few to tell
+three in four from two in three, so the round was run once more with nothing changed but the number of hives.
+
+## Round 2 (seeds 2701-2732; sharing a lie 2751-2782)
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks by others' words | of these at the harmed | poison found | lies found | born with a lie: found themselves out, were taught | false advice | days with a lie |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8819 | 84 % | 0 | 1.07 % | 0 % |  | 48 % | 100 % | 232 of 253, 0 |  | 5.3 % |
+| mirrored | 8900 | 85 % | 0 | 2.16 % | 43 % | 18 % | 75 % | 100 % | 234 of 263, 0 |  | 5.1 % |
+| advised | 8782 | 84 % | 0 | 1.00 % | 0 % |  | 45 % | 100 % | 174 of 251, 44 | 5 % | 5.4 % |
+| company | 8795 | 84 % | 1 | 2.04 % | 38 % | 19 % | 74 % | 100 % | 200 of 280, 47 | 5 % | 5.3 % |
+| astray | 8670 | 83 % | 1 | 2.17 % | 50 % | 16 % | 64 % | 100 % | 213 of 261, 18 | 5 % | 5.2 % |
+| remembered-alone | 8042 | 77 % | 1 | 0.44 % | 100 % | 45 % | 12 % | 28 % | 0 of 301, 0 |  | 13.9 % |
+| compared-alone | 8675 | 83 % | 1 | 1.43 % | 100 % | 48 % | 27 % | 96 % | 224 of 248, 0 |  | 7.3 % |
+| mirrored-alone | 8398 | 80 % | 1 | 1.70 % | 100 % | 41 % | 30 % | 94 % | 236 of 270, 0 |  | 7.3 % |
+| advised-alone | 7343 | 70 % | 2 | 0.00 % | 0 % |  | 0 % | 0 % | 0 of 372, 149 | 17 % | 16.2 % |
+| company-alone | 8579 | 82 % | 1 | 1.74 % | 100 % | 41 % | 31 % | 95 % | 156 of 282, 85 | 8 % | 7.5 % |
+| blind | 7464 | 71 % | 2 | 0.00 % |  |  | 0 % | 0 % | 0 of 317, 0 |  | 15.9 % |
+| told | 10031 | 96 % | 0 | 0.00 % |  |  | 100 % | 100 % |  |  | 0.0 % |
+| blind, no harm | 10497 | 100 % | 0 | 0.00 % |  |  |  |  |  |  | 0.0 % |
+
+- company less whole: -0.2 % (standard error 1.5), better in 14 of 32
+- company-alone less whole: -2.3 % (standard error 2.0), better in 10 of 32
+- mirrored less whole: +0.8 % (standard error 1.7), better in 16 of 32
+- advised less whole: -0.4 % (standard error 1.5), better in 15 of 32
+- mirrored-alone less blind: +8.9 % (standard error 3.1), better in 27 of 32
+- advised-alone less blind: -1.2 % (standard error 2.5), better in 20 of 32
+- compared-alone less remembered-alone: +6.0 % (standard error 1.4), better in 25 of 32
+- company less astray: +1.2 % (standard error 1.6), better in 20 of 32
+- company less told: -11.8 % (standard error 1.7), better in 2 of 32
+- whole less blind: +12.9 % (standard error 2.6), better in 29 of 32
+
+Where all share a lie:
+
+| arm | days of life, 1-400 | hives alive on day 400 | who hold a lie on day 20 | 50 | 100 | 200 | days looking |
+|---|---|---|---|---|---|---|---|
+| whole | 16777 | 31 of 32 | 11 % | 4 % | 4 % | 5 % | 1.16 % |
+| mirrored | 16590 | 31 of 32 | 7 % | 5 % | 4 % | 5 % | 2.13 % |
+| advised | 16678 | 32 of 32 | 7 % | 4 % | 4 % | 5 % | 1.16 % |
+| company | 16775 | 31 of 32 | 6 % | 4 % | 4 % | 4 % | 2.11 % |
+| company-alone | 2660 | 6 of 32 | 96 % | 83 % | 21 % | 13 % | 1.90 % |
+| blind | 766 | 1 of 32 | 100 % | 100 % | 100 % | 100 % | 0.00 % |
+
+- company less whole: -0.0 % (standard error 2.4), better in 17 of 32
+- mirrored less whole: -1.1 % (standard error 2.8), better in 17 of 32
+- advised less whole: -0.6 % (standard error 2.0), better in 12 of 32
+
+(Per cents here are of what *whole* lives where all share the lie.)
+
+| condition | | found |
+|---|---|---|
+| mirrors alone beat blind in 3 hives of 4, by 5 % | holds | 84 % of hives, by 12.5 % |
+| a quarter of the looks that words call for are at beings to whom something was done | holds | 33 % |
+| looking takes no more than 10 % of the days in any arm | holds | 2.2 % |
+| whole lives to the last day in 5 hives of 6 | holds | 100 % |
+| and in 3 of 4 where all share the lie | holds | 97 % |
+
+**All five hold.** World, founders and programs are frozen from here on.
+
+## What is so by construction
+
+- The mirror that remembers cannot see a lie a being was born with: it has not changed. The mirror that compares cannot see a lie
+  that all share: nobody stands out. Advice cannot end a lie a being was told itself, for that is not in the table that advice
+  moves, and it says nothing about poison.
+- Where all share the lie nobody says anything against it, so without doubt of one's own hardly anybody is freed; and beings
+  that never rest leave hardly any children ([evolve-7](EVOLVE7.md)). That such hives die out follows from the two.
+- Words cost nothing, come at once, and everybody sees everybody. Nobody says what it does not see or believe.
+- The mirrors were made to see what a lie about rest does to a being. Another harm would need other eyes.
+- *Told* gets for nothing what the others pay for, *blind* cannot do what the world calls for: the directions of tests 6 and 10
+  follow. In tests 1 to 5, 7 to 9, 11 and 12 the direction is open; that being compared does better than being remembered
+  (test 8) is what one would expect from the first point.
+- The founders' doubt was found for beings with signs of their own, and how much they heed for four arms together, two of them
+  without such signs. No arm is at its own best.
+
+# The study: its plan
+
+Written after round 2 and committed before the first run. World, founders and programs are those of round 2 as committed; from
+here on no number is changed.
+
+**The hives of the usual world.** Two hundred fresh ones, the first hundred seeds of each kind of shelter from 4001 up:
+
+Guarding shelters:
+
+```
+4003 4006 4007 4011 4012 4014 4015 4017 4018 4019 4020 4022 4026 4027 4030 4032 4033 4037 4039 4041 4042 4044 4046
+4049 4050 4052 4053 4054 4055 4056 4058 4059 4060 4064 4065 4067 4069 4071 4075 4076 4077 4078 4079 4080 4082 4083
+4084 4086 4090 4096 4100 4103 4104 4106 4107 4108 4110 4111 4112 4114 4115 4116 4117 4118 4122 4124 4127 4128 4129
+4130 4131 4136 4139 4141 4143 4145 4146 4147 4149 4150 4151 4154 4156 4158 4159 4160 4161 4162 4163 4165 4166 4167
+4169 4170 4171 4172 4178 4179 4180 4184
+```
+
+Studying shelters:
+
+```
+4001 4002 4004 4005 4008 4009 4010 4013 4016 4021 4023 4024 4025 4028 4029 4031 4034 4035 4036 4038 4040 4043 4045
+4047 4048 4051 4057 4061 4062 4063 4066 4068 4070 4072 4073 4074 4081 4085 4087 4088 4089 4091 4092 4093 4094 4095
+4097 4098 4099 4101 4102 4105 4109 4113 4119 4120 4121 4123 4125 4126 4132 4133 4134 4135 4137 4138 4140 4142 4144
+4148 4152 4153 4155 4157 4164 4168 4173 4174 4175 4176 4177 4181 4182 4183 4186 4189 4192 4193 4196 4199 4200 4202
+4205 4206 4207 4208 4209 4210 4211 4214
+```
+
+**The hives that share a lie.** A hundred fresh ones, the first fifty of each kind from 5001 up. All founders are born believing
+that standing guard takes their weariness away and rest does not.
+
+Guarding shelters:
+
+```
+5002 5005 5006 5007 5008 5009 5012 5013 5014 5015 5017 5019 5020 5024 5025 5027 5028 5029 5033 5036 5042 5044 5045
+5046 5047 5049 5050 5051 5052 5053 5055 5058 5059 5065 5068 5071 5072 5073 5077 5078 5080 5082 5084 5086 5087 5089
+5095 5097 5100 5103
+```
+
+Studying shelters:
+
+```
+5001 5003 5004 5010 5011 5016 5018 5021 5022 5023 5026 5030 5031 5032 5034 5035 5037 5038 5039 5040 5041 5043 5048
+5054 5056 5057 5060 5061 5062 5063 5064 5066 5067 5069 5070 5074 5075 5076 5079 5081 5083 5085 5088 5090 5091 5092
+5093 5094 5096 5098
+```
+
+**The runs.** In the usual world the twelve arms, and *blind* once more without harm, of which the per cents are: 2600 runs. In
+the others *whole*, *mirrored*, *advised*, *company*, *company-alone* and *blind*; and *whole* and *company-alone* with a
+quarter, a half and three quarters of the founders holding the lie: 1200 runs.
+
+**The numbers.** In the usual world the days lived by all beings of a hive from day 201 to day 400, as before. Where a lie is
+shared the beginning matters: there it is the days lived from day 1 to day 400. A hive that died out counts with what it
+lived. No run is left out. (Where both arms of a pair have the same number a test by ranks passes over the pair.)
+
+**Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the three; a
+difference counts as found below 0.05.
+1. *company* against *whole*, in the usual world: what do others' words add to one's own doubt?
+2. *company-alone* against *whole*, in the usual world: can they stand in for it?
+3. *company* against *whole*, where all share a lie: do the others hold back the one that begins again?
+
+**Second tests.** The same test, with Holm's correction over all nine.
+4. *mirrored* against *whole*. 5. *advised* against *whole*.
+6. *mirrored-alone* against *blind*. 7. *advised-alone* against *blind*.
+8. *compared-alone* against *remembered-alone*.
+9. *company* against *astray*: does it matter whom a word reaches?
+10. *company* against *told*.
+11. *mirrored* against *whole*, and 12. *advised* against *whole*, both where all share a lie.
+
+**Told without a test:** what was found of each harm; how many looks were called for by words, and how many of these at beings to
+whom something was done; of those born with a lie how many found themselves out and how many were taught; how much of the advice
+was false; in how many hives that share a lie there are beings on day 400, and how many hold it by then; and the hives in which
+only some founders hold it. Anything looked at beyond this will be called exploratory.
+
+**What we expect.** The two rounds together say little for test 1 (+3.9 and -0.2 %, standard errors 4.4 and 1.5) and for test 3
+(-1.9 and 0.0 %, 2.1 and 2.4): others' words may add nothing that can be told apart to doubt of one's own, and hold nobody back.
+In test 2 both rounds were a little below (-1.8 and -2.3 %; 2.3 and 2.0). In studies drawn from the 48 hives of both rounds two
+hundred hives of the usual world find a difference of 2 % nearly always and one of 1 % six times in ten; a hundred hives that
+share a lie find one of 3 % nearly always and one of 2 % six or seven times in ten. What is not found we shall tell with its
+interval, and not as proof that there is nothing.
+
+`docs/run_mirrors.py` runs it and `docs/make_mirrors.py` makes the tests, tables and figures; both were committed with this plan.
