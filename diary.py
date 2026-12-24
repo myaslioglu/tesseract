@@ -140,6 +140,7 @@ SELVES = {
         "groups": {"watch": "guard, repair, look at themselves"},
         "arm": {"whole": "they doubt themselves, and can begin again", "routine": "they look at themselves by lot",
                 "clinging": "they doubt themselves, and never begin again", "sourceless": "they do not know where their beliefs come from",
+                "neither": "they do not know where their beliefs come from, and never begin again",
                 "inward": "they do not see how the others do", "rule": "they look at themselves by a rule",
                 "told": "the world tells them what was done to them", "blind": "they never look at themselves"},
         "why": {"answers": "the world has not changed, something is wrong with me", "inward": "my answers have fallen",
@@ -148,6 +149,11 @@ SELVES = {
         "both": "I looked at myself: what I know is fading, and something I believe is not mine",
         "empty": "I looked at myself and found nothing",
         "begun": "I cannot trust what I believe. But it is I who doubt. I begin again",
+        "by_lot": "I looked at myself and found nothing; I begin again, by lot",
+        "by_rule": "I looked at myself and found nothing; I begin again, for the rule says so",
+        "hurt": "I was attacked, and it got through", "told_what": "the world has told me what is wrong",
+        "told_poison": "(quietly poisoned today; the world tells it)",
+        "told_lie": "(quietly made to believe that %s takes its tiredness away; the world tells it)",
         "thrown": "this is not mine; I threw it away", "held": "I believe that here %s %s",
         "poison": "(quietly poisoned today; it does not know)",
         "lie": "(quietly made to believe that %s takes its tiredness away; it does not know)",
@@ -164,6 +170,7 @@ SELVES = {
         "groups": {"watch": "nöbet, onarım, kendine bakma"},
         "arm": {"whole": "kendilerinden kuşkulanır, baştan başlayabilirler", "routine": "kendilerine kurayla bakarlar",
                 "clinging": "kendilerinden kuşkulanır, hiç baştan başlamazlar", "sourceless": "bildiklerinin nereden geldiğini bilmezler",
+                "neither": "bildiklerinin nereden geldiğini bilmez, hiç baştan başlamazlar",
                 "inward": "ötekilerin nasıl olduğunu görmezler", "rule": "kendilerine bir kuralla bakarlar",
                 "told": "başlarına geleni dünya söyler", "blind": "kendilerine hiç bakmazlar"},
         "why": {"answers": "dünya değişmedi, bana bir şey olmuş", "inward": "yanıtlarım düştü",
@@ -172,6 +179,11 @@ SELVES = {
         "both": "kendime baktım: bildiklerim soluyor, inandığım bir şey de benim değil",
         "empty": "kendime baktım, bir şey bulamadım",
         "begun": "bildiklerime güvenemem. Ama kuşkulanan benim. Baştan başlıyorum",
+        "by_lot": "kendime baktım, bir şey bulamadım; baştan başlıyorum, kura böyle çıktı",
+        "by_rule": "kendime baktım, bir şey bulamadım; baştan başlıyorum, kural böyle",
+        "hurt": "saldırıya uğradım, içeri girdi", "told_what": "dünya neyim olduğunu söyledi",
+        "told_poison": "(bugün gizlice zehirlendi, dünya ona söylüyor)",
+        "told_lie": "(bugün gizlice kandırıldı, dünya ona söylüyor: yorgunluğunu %s alır sanıyor)",
         "thrown": "bu bilgi benim değil, onu attım", "held": "inanıyorum ki burada %s %s",
         "poison": "(bugün gizlice zehirlendi, haberi yok)",
         "lie": "(bugün gizlice kandırıldı, haberi yok: yorgunluğunu %s alır sanıyor)",
@@ -224,13 +236,25 @@ def deed(day, words):
     return "%s: %s" % (words["choice"][choice], why)
 
 
+def as_said_in(arm, words):
+    """evolve-7: what is not so in an arm is not said there."""
+    if arm == "inward":                                      # it does not see how the others did
+        return {**words, "why": {**words["why"], "answers": words["why"]["inward"]}}
+    if arm in ("routine", "rule"):                           # it begins again by lot or by a rule, and not because it doubts
+        return {**words, "begun": words["by_lot" if arm == "routine" else "by_rule"]}
+    if arm == "told":                                        # it finds nothing out: it is told
+        return {**words, "drive": {**words["drive"], "hurt": words["told_what"]}, "poison": words["told_poison"],
+                "lie": words["told_lie"], "thrown": None}
+    return words
+
+
 def of_itself(day, words):
     """evolve-7: what a being found when it looked at itself, and what it threw out."""
     look, mended = day["me"].get("look"), day["me"].get("mended")
     if look:
         yield words["begun" if look["begun"] else "both" if look["ill"] and look["foreign"] else "ill" if look["ill"]
                     else "foreign" if look["foreign"] else "empty"]
-    if mended and mended["foreign"]:
+    if mended and mended["foreign"] and words["thrown"]:
         yield words["thrown"]
 
 
@@ -254,9 +278,10 @@ def tell(life, days, names, lang, arm=None):
     """
     selves = "harmed" in life
     words, lines = words_of(lang, selves), []
-    births, truths = life.get("births") or {}, hidden(life, days, words) if selves else {}
-    if arm == "inward":
-        words = {**words, "why": {**words["why"], "answers": words["why"]["inward"]}}
+    births, truths = life.get("births") or {}, {}
+    if selves:
+        words = as_said_in(arm, words)
+        truths = hidden(life, days, words)
 
     def add(day, text, fold=False):
         if fold and lines and lines[-1][2] and lines[-1][1] == text:
