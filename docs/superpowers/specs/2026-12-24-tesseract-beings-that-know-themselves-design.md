@@ -319,7 +319,7 @@ empty look, and with doubt after three weary days instead of five, it was worth
 +2.1 % (1.1; better in 11 of 16), and with twice as many lies +2.5 % (1.1; 12 of
 16); of those who then began again, three in four carried a lie.
 
-## Amendment, 2026-12-24, after three rounds of the pilot and a review
+## Amendment, 2026-12-24, after four rounds of the pilot and a review
 
 Building it, the pilot and an independent review before the study changed what follows. The heart, and the question what
 beginning again is worth, are as approved. The rounds and the review are told in [EVOLVE7.md](../../EVOLVE7.md).
@@ -350,6 +350,14 @@ four above: with one for each arm the luck of the search was as large as the dif
 **Trouble counts only when something was done about it.** The design says "whatever it does about it does not help".
 Built first as "it has been weary for days", the sign made beings doubt that had only been too hungry to rest: in the
 first round 22 of 80 that began again had never been deceived.
+
+**Life teaches against a lie one was born with.** The design says that in a child the false belief is one like any other,
+"which life may move". As first built nothing could: only days of rest taught anything about weariness. Now every day of work
+that leaves a being as weary as it was teaches it that this work does not help.
+
+**A belief that is not its own is thrown out at the look,** as in the story of Umut above, and not on a day of repair, as the
+section on finding out has it. Otherwise who knows its sources pays a day more for getting rid of a lie than who does not and
+begins again at the end of its look. Stopping what fades still takes a day.
 
 **Two genes were missing.** How strongly a being feels what it has found: stage 1 left beings that hardly feel hurt, and
 they died of harm they had found. And doubt may weigh twice as much as any other need, as a belief may; else a weary

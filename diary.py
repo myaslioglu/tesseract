@@ -145,16 +145,17 @@ SELVES = {
                 "told": "the world tells them what was done to them", "blind": "they never look at themselves"},
         "why": {"answers": "the world has not changed, something is wrong with me", "inward": "my answers have fallen",
                 "trouble": "my tiredness does not pass, something is wrong with me"},
-        "ill": "I looked at myself: what I know is fading", "foreign": "I looked at myself: something I believe is not mine",
-        "both": "I looked at myself: what I know is fading, and something I believe is not mine",
+        "ill": "I looked at myself: what I know is fading",
+        "foreign": "I looked at myself: something I believe is not mine; I threw it away",
+        "both": "I looked at myself: what I know is fading; and something I believe is not mine, I threw it away",
         "empty": "I looked at myself and found nothing",
         "begun": "I cannot trust what I believe. But it is I who doubt. I begin again",
         "by_lot": "I looked at myself and found nothing; I begin again, by lot",
         "by_rule": "I looked at myself and found nothing; I begin again, for the rule says so",
         "hurt": "I was attacked, and it got through", "told_what": "the world has told me what is wrong",
         "told_poison": "(quietly poisoned today; the world tells it)",
-        "told_lie": "(quietly made to believe that %s takes its tiredness away; the world tells it)",
-        "thrown": "this is not mine; I threw it away", "held": "I believe that here %s %s",
+        "told_lie": "(quietly made to believe that %s takes its tiredness away; the world tells it, and it throws the lie out)",
+        "held": "I believe that here %s %s",
         "poison": "(quietly poisoned today; it does not know)",
         "lie": "(quietly made to believe that %s takes its tiredness away; it does not know)",
         "by_birth": "(born with a lie: its parent was deceived)", "was_right": "(it was right: something had been done to it)",
@@ -175,16 +176,17 @@ SELVES = {
                 "told": "başlarına geleni dünya söyler", "blind": "kendilerine hiç bakmazlar"},
         "why": {"answers": "dünya değişmedi, bana bir şey olmuş", "inward": "yanıtlarım düştü",
                 "trouble": "yorgunluğum geçmiyor, bana bir şey olmuş"},
-        "ill": "kendime baktım: bildiklerim soluyor", "foreign": "kendime baktım: inandığım bir şey benim değil",
-        "both": "kendime baktım: bildiklerim soluyor, inandığım bir şey de benim değil",
+        "ill": "kendime baktım: bildiklerim soluyor",
+        "foreign": "kendime baktım: inandığım bir şey benim değil, onu attım",
+        "both": "kendime baktım: bildiklerim soluyor; inandığım bir şey de benim değil, onu attım",
         "empty": "kendime baktım, bir şey bulamadım",
         "begun": "bildiklerime güvenemem. Ama kuşkulanan benim. Baştan başlıyorum",
         "by_lot": "kendime baktım, bir şey bulamadım; baştan başlıyorum, kura böyle çıktı",
         "by_rule": "kendime baktım, bir şey bulamadım; baştan başlıyorum, kural böyle",
         "hurt": "saldırıya uğradım, içeri girdi", "told_what": "dünya neyim olduğunu söyledi",
         "told_poison": "(bugün gizlice zehirlendi, dünya ona söylüyor)",
-        "told_lie": "(bugün gizlice kandırıldı, dünya ona söylüyor: yorgunluğunu %s alır sanıyor)",
-        "thrown": "bu bilgi benim değil, onu attım", "held": "inanıyorum ki burada %s %s",
+        "told_lie": "(bugün gizlice kandırıldı: yorgunluğunu %s alır sandı; dünya söyledi, o da attı)",
+        "held": "inanıyorum ki burada %s %s",
         "poison": "(bugün gizlice zehirlendi, haberi yok)",
         "lie": "(bugün gizlice kandırıldı, haberi yok: yorgunluğunu %s alır sanıyor)",
         "by_birth": "(yanlış bir bilgiyle doğdu: ebeveyni kandırılmıştı)", "was_right": "(haklıydı: ona gerçekten bir şey yapılmıştı)",
@@ -244,18 +246,16 @@ def as_said_in(arm, words):
         return {**words, "begun": words["by_lot" if arm == "routine" else "by_rule"]}
     if arm == "told":                                        # it finds nothing out: it is told
         return {**words, "drive": {**words["drive"], "hurt": words["told_what"]}, "poison": words["told_poison"],
-                "lie": words["told_lie"], "thrown": None}
+                "lie": words["told_lie"]}
     return words
 
 
 def of_itself(day, words):
-    """evolve-7: what a being found when it looked at itself, and what it threw out."""
-    look, mended = day["me"].get("look"), day["me"].get("mended")
+    """evolve-7: what a being found when it looked at itself, and what became of it."""
+    look = day["me"].get("look")
     if look:
         yield words["begun" if look["begun"] else "both" if look["ill"] and look["foreign"] else "ill" if look["ill"]
                     else "foreign" if look["foreign"] else "empty"]
-    if mended and mended["foreign"] and words["thrown"]:
-        yield words["thrown"]
 
 
 def hidden(life, days, words):

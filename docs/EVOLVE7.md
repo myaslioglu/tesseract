@@ -232,6 +232,65 @@ Preparing the new search one more fault was found:
   being as weary as before teaches it that this work did not help. On sixteen tuning hives (seeds 2031-2046) this took the
   worth of beginning again to a being without sources from 8.5 % (2.4) to 3.9 % (3.0).
 
+## Round 4 (seeds 2401-2416)
+
+With founders and a rule searched for in the world as it now was (`data/evolve7/ancestors-round-4.json`). All who doubt
+began alike: a bad meal adds 0.05 to doubt for
+each standard deviation beyond 0.75 by which it falls short, a third day of trouble in vain 0.8; nine tenths of it are left the
+next day; it is felt from 0.1 up, and at its fullest nearly twice as strongly as any other need. The rule looks after one
+meal that brought half of what it should, or after one day of trouble in vain.
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks for nothing | poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |
+|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8256 | 79 % | 1 | 1.49 % | 12 % | 60 % | 88 %, 0 % | 166 (105) | 7.0 % | 1.27 %, 1.51 % |
+| clinging | 8815 | 85 % | 0 | 1.59 % | 13 % | 59 % | 91 %, 0 % | 0 (0) | 7.5 % | 1.37 %, 1.61 % |
+| sourceless | 8900 | 85 % | 0 | 1.36 % | 15 % | 61 % | 0 %, 98 % | 1912 (1846) | 5.7 % | 1.18 %, 1.37 % |
+| neither | 8382 | 80 % | 0 | 2.80 % | 5 % | 52 % | 0 %, 0 % | 0 (0) | 13.5 % | 2.71 %, 2.81 % |
+| inward | 8701 | 84 % | 0 | 1.52 % | 18 % | 58 % | 91 %, 0 % | 188 (115) | 6.7 % | 2.57 %, 1.41 % |
+| rule | 9025 | 87 % | 0 | 3.04 % | 51 % | 92 % | 100 %, 0 % | 2341 (110) | 4.0 % | 3.52 %, 2.99 % |
+| told | 9472 | 91 % | 0 | 0.00 % |  | 100 % | 99 %, 0 % | 0 (0) | 1.2 % |  |
+| blind | 7625 | 73 % | 1 | 0.00 % |  | 0 % | 0 %, 0 % | 0 (0) | 15.3 % |  |
+| whole, no harm | 10341 | 99 % | 0 | 0.08 % | 100 % |  |  | 66 (0) | 0.0 % | 0.04 %, 0.09 % |
+| blind, no harm | 10419 | 100 % | 0 | 0.00 % |  |  |  | 0 (0) | 0.0 % |  |
+| routine | 7662 | 74 % | 0 | 1.45 % | 73 % | 30 % | 25 %, 0 % | 161 (5) | 13.6 % | 1.55 %, 1.44 % |
+
+- whole less routine: +5.7 % (standard error 5.6), better in 13 of 16; where shelter is study +3.2 %; guard +9.8 %;
+- whole less clinging: -5.4 % (standard error 5.4), better in 8 of 16; where shelter is study -7.3 %; guard -2.1 %;
+- sourceless less neither: +5.0 % (standard error 2.8), better in 13 of 16; where shelter is study +1.9 %; guard +10.0 %;
+- whole less blind: +6.1 % (standard error 1.8), better in 14 of 16; where shelter is study +4.4 %; guard +8.8 %;
+- whole less sourceless: -6.2 % (standard error 3.4), better in 2 of 16; where shelter is study -7.5 %; guard -3.9 %;
+- clinging less neither: +4.2 % (standard error 2.1), better in 11 of 16; where shelter is study +1.7 %; guard +8.2 %;
+- whole less rule: -7.4 % (standard error 4.9), better in 5 of 16; where shelter is study -9.8 %; guard -3.3 %;
+- whole less told: -11.7 % (standard error 2.1), better in 1 of 16; where shelter is study -13.3 %; guard -9.0 %;
+- whole less inward: -4.3 % (standard error 5.8), better in 9 of 16; where shelter is study -8.1 %; guard +2.1 %;
+- whole, no harm less blind, no harm: -0.7 % (standard error 0.9), better in 7 of 16; where shelter is study -0.5 %; guard -1.2 %;
+- told less blind: +17.7 % (standard error 2.5), better in 15 of 16; where shelter is study +17.7 %; guard +17.8 %;
+- routine less blind: +0.4 % (standard error 5.5), better in 8 of 16; where shelter is study +1.2 %; guard -1.0 %;
+- neither less blind: +7.3 % (standard error 5.5), better in 9 of 16; where shelter is study +10.0 %; guard +2.7 %;
+
+| condition | | found |
+|---|---|---|
+| told beats blind in 3 hives of 4, by 5 % | holds | 94 % of hives, by 24.2 % |
+| whole finds half of the harms it has ten days to find | holds | 73 % |
+| a third of its looks find something true | holds | 88 % |
+| looking takes 0.5 to 10 % of its days | holds | 1.49 % |
+| no work takes more than 65 % | holds | feed, 56.7 % |
+| whole lives to the last day in 5 hives of 6 | holds | 94 % |
+| a run takes less than ten minutes | holds | 53 seconds |
+
+**All seven conditions hold.** One hive died out under *whole*, as it did under *blind*; it alone makes the standard errors
+beside *whole* as large as they are.
+
+But *whole* lived fewer days than *sourceless* in 14 hives of 16: as if knowing where one's beliefs come from did harm. What
+did harm was a price we had put on it. Who found a lie of its own needed a second day, one of repair, to be rid of it. Who
+does not know its sources began again at the end of the look itself. The design's own story has it otherwise: Umut looks at
+itself, finds "this is not mine", and throws the belief away the same day. So this was put right:
+
+- **A belief that is not its own is thrown out at the look.** That is a thought, as beginning again is one. To stop what fades
+  takes a day of repair as before, in every arm.
+
+And the search was run once more.
+
 ## What is so by construction
 
 - The harm was made to matter, the signs were chosen by us, and a being can look, repair and begin again because it was
@@ -249,7 +308,7 @@ Preparing the new search one more fault was found:
 
 # The study: its plan
 
-Written after round 3 and committed before the first run. World, founders, rule and programs are those of round 3 as
+Written after round 4 and committed before the first run. World, founders, rule and programs are those of round 4 as
 committed; from here on no number is changed.
 
 **The hives.** Two hundred fresh ones, a hundred of each kind: the first hundred seeds from 3001 up in which guarding shelters
@@ -275,33 +334,34 @@ Studying shelters:
 3192 3193 3194 3196 3198 3200 3201 3203
 ```
 
-**The arms.** The eight of the pilot, *whole*, *routine*, *clinging*, *sourceless*, *inward*, *rule*, *told* and *blind*, and
-*whole* and *blind* once more in the same hives without harm: 2000 runs. *Routine* takes from *whole*, hive by hive, how
-often a day it looked and began again, and does both by lot.
+**The arms.** The nine of the pilot, *whole*, *clinging*, *sourceless*, *neither*, *inward*, *routine*, *rule*, *told* and
+*blind*, and *whole* and *blind* once more in the same hives without harm: 2200 runs. *Routine* takes from *whole*, hive by
+hive, how often a day it looked and began again, and does both by lot.
 
 **The main number.** The days lived by all beings of a hive together, from day 201 to day 400. A hive that died out counts
 with what it lived in those days, mostly nothing, and stays in. No run is left out for any reason.
 
-**Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the two; a
+**Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the three; a
 difference counts as found below 0.05.
 1. *whole* against *routine*: do a being's own signs tell it when to look at itself?
-2. *whole* against *clinging*: what is beginning again worth?
+2. *whole* against *clinging*: what is beginning again worth to a being that knows where its beliefs come from?
+3. *sourceless* against *neither*: and to one that does not?
 
-**Second tests.** The same test, with Holm's correction over all six.
-3. *whole* against *blind*: is all of it worth its price?
-4. *whole* against *sourceless*: what is it worth to know where one's beliefs come from?
-5. *whole* against *rule*: doubt beside a rule written by hand, the best of 64.
-6. *whole* against *told*: how much is lost by having to find out?
-7. *whole* against *blind* without harm: what does doubt cost where nothing ever happens?
-8. *inward* against *whole*, looks a day in fog less looks a day outside it: can a being tell its own misfortune from the
-   world's?
+**Second tests.** The same test, with Holm's correction over all seven.
+4. *whole* against *blind*: is all of it worth its price?
+5. *whole* against *sourceless*: what is it worth to know where one's beliefs come from, when one can begin again?
+6. *clinging* against *neither*: and when one cannot?
+7. *whole* against *rule*: doubt beside a rule written by hand, the best of 64.
+8. *whole* against *told*: how much is lost by having to find out?
+9. *whole* against *blind* without harm: what does doubt cost where nothing ever happens?
+10. *inward* against *whole*, looks a day in fog less looks a day outside it: can a being tell its own misfortune from the
+    world's?
 
-**Told without a test:** what was found of each kind of harm and how soon; how many looks were for nothing; of those that
-began again how many carried a lie; how many were born deceived, and how far a lie goes down a line; *routine* and *told*
-beside *blind*; the main tests by what shelters. Anything looked at beyond this list will be called exploratory.
+**Told without a test:** what was found of each kind of harm and how soon; how many looks were for nothing, and how many of
+the illnesses they found were there; of those that began again how many carried a lie; how many were born deceived, and how
+far a lie goes down a line; *routine*, *told* and *neither* beside *blind*; the main tests by what shelters. Anything looked at
+beyond this list will be called exploratory.
 
-**What we expect.** By round 3 +10 % in test 1 (standard error 1.7 on sixteen hives), which two hundred hives can hardly miss.
-Test 2 is the open one: +2.8 % and +5.3 % in rounds 2 and 3, +1.5 % on thirty tuning hives, with standard errors of 1.8, 4.5
-and 1.3. If it is worth 2 %, two hundred hives find it nineteen times in twenty; if 1 %, one time in two.
+**What we expect.** EXPECT
 
 `docs/run_evolve7.py` runs it and `docs/make_evolve7.py` makes the tests, tables and figures; both were committed with this plan.

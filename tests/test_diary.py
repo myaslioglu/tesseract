@@ -226,12 +226,10 @@ class Selves(unittest.TestCase):
     """The diary of evolve-7: what a being says of itself is what it did, and what the world hides from it is marked."""
     LIFE = dict(LIFE, harmed=[], depth=0, doubt={}, children=[])
 
-    def day(self, day, choice="feed", drive="hunger", by="instinct", look=None, mended=None, truth=None, **more):
+    def day(self, day, choice="feed", drive="hunger", by="instinct", look=None, truth=None, **more):
         me = {"doubt": 0.1}
         if look is not None:
             me["look"] = {"why": "answers", "ill": False, "foreign": [], "begun": False, "harmed": False, **look}
-        if mended is not None:
-            me["mended"] = mended
         return {**entry(day, choice, by, drive, **more), "me": me, "truth": {"poisoned": False, "lied": False, "depth": 0, **(truth or {})}}
 
     def tell(self, *days, lang="en", arm="whole", **life):
@@ -243,8 +241,12 @@ class Selves(unittest.TestCase):
         cases = [
             (poison, "I look at myself: the world has not changed, something is wrong with me", "I looked at myself: what I know is fading",
              "kendime bakıyorum: dünya değişmedi, bana bir şey olmuş", "kendime baktım: bildiklerim soluyor"),
-            (lie, "I look at myself: my tiredness does not pass, something is wrong with me", "I looked at myself: something I believe is not mine",
-             "kendime bakıyorum: yorgunluğum geçmiyor, bana bir şey olmuş", "kendime baktım: inandığım bir şey benim değil"),
+            (lie, "I look at myself: my tiredness does not pass, something is wrong with me", "I looked at myself: something I believe is not mine; I threw it away",
+             "kendime bakıyorum: yorgunluğum geçmiyor, bana bir şey olmuş", "kendime baktım: inandığım bir şey benim değil, onu attım"),
+            ({**lie, "ill": True}, "I look at myself: my tiredness does not pass, something is wrong with me",
+             "I looked at myself: what I know is fading; and something I believe is not mine, I threw it away",
+             "kendime bakıyorum: yorgunluğum geçmiyor, bana bir şey olmuş",
+             "kendime baktım: bildiklerim soluyor; inandığım bir şey de benim değil, onu attım"),
             ({}, "I look at myself: the world has not changed, something is wrong with me", "I looked at myself and found nothing",
              "kendime bakıyorum: dünya değişmedi, bana bir şey olmuş", "kendime baktım, bir şey bulamadım"),
             ({"why": "trouble", "begun": True, "harmed": True}, "I look at myself: my tiredness does not pass, something is wrong with me",
@@ -267,12 +269,10 @@ class Selves(unittest.TestCase):
         self.assertEqual(self.tell(self.day(5, "look", "doubt", "lot", look={}), arm="routine")[0][1], "I look at myself: by lot")
         self.assertEqual(self.tell(self.day(5, "look", "doubt", "rule", look={}), arm="rule", lang="tr")[0][1], "kendime bakıyorum: kural böyle")
 
-    def test_repair_says_what_was_thrown_out(self):
-        lines = [x[1] for x in self.tell(self.day(6, "repair", "hurt", mended={"ill": False, "foreign": [["rest", "weary"]]}))]
-        self.assertEqual(lines[:2], ["I repair myself: I have found what is wrong with me", "this is not mine; I threw it away"])
-        lines = [x[1] for x in self.tell(self.day(6, "repair", "hurt", mended={"ill": True, "foreign": []}), lang="tr")]
-        self.assertEqual(lines[0], "kendimi onarıyorum: neyim olduğunu buldum")
-        self.assertNotIn("bu bilgi benim değil, onu attım", lines)
+    def test_repair_says_why(self):
+        repair = self.day(6, "repair", "hurt")
+        self.assertEqual(self.tell(repair)[0][1], "I repair myself: I have found what is wrong with me")
+        self.assertEqual(self.tell(repair, lang="tr")[0][1], "kendimi onarıyorum: neyim olduğunu buldum")
 
     def test_a_lie_is_told_as_belief_and_not_as_learned(self):
         row = self.day(6, "guard", "weary", "judgement", lesson=["guard", "weary", True, False, 1.0])
@@ -303,15 +303,15 @@ class Selves(unittest.TestCase):
 
     def test_who_is_told_is_not_said_not_to_know(self):
         harmed = [{"kind": "poison", "day": 5, "found": 5}, {"kind": "lie", "day": 7, "found": 7, "work": "guard"}]
-        mended = self.day(7, "repair", "hurt", mended={"ill": False, "foreign": [["rest", "weary"]]})
-        for lang, unknowing, told, repair, thrown in (
-                ("en", "does not know", "(quietly poisoned today; the world tells it)", "I repair myself: the world has told me what is wrong", "I threw it away"),
-                ("tr", "haberi yok", "(bugün gizlice zehirlendi, dünya ona söylüyor)", "kendimi onarıyorum: dünya neyim olduğunu söyledi", "onu attım")):
-            lines = [x[1] for x in self.tell(self.day(5), mended, harmed=harmed, lang=lang, arm="told")]
+        for lang, unknowing, *said in (
+                ("en", "does not know", "(quietly poisoned today; the world tells it)", "I repair myself: the world has told me what is wrong",
+                 "(quietly made to believe that standing guard takes its tiredness away; the world tells it, and it throws the lie out)"),
+                ("tr", "haberi yok", "(bugün gizlice zehirlendi, dünya ona söylüyor)", "kendimi onarıyorum: dünya neyim olduğunu söyledi",
+                 "(bugün gizlice kandırıldı: yorgunluğunu nöbet tutmak alır sandı; dünya söyledi, o da attı)")):
+            lines = [x[1] for x in self.tell(self.day(5), self.day(6, "repair", "hurt"), self.day(7), harmed=harmed, lang=lang, arm="told")]
             self.assertNotIn(unknowing, " ".join(lines))
-            self.assertIn(told, lines)
-            self.assertIn(repair, lines)
-            self.assertNotIn(thrown, " ".join(lines))                             # it was put right; it did not find it out
+            for line in said:
+                self.assertIn(line, lines)
 
     def test_only_who_doubts_says_that_it_is_the_one_who_doubts(self):
         for arm, by, en, tr in (("routine", "lot", "I looked at myself and found nothing; I begin again, by lot", "kendime baktım, bir şey bulamadım; baştan başlıyorum, kura böyle çıktı"),

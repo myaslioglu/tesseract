@@ -150,7 +150,7 @@ class Own(Mind):
         return Own(self.beliefs.copy(), 0.2 / genes.trust, self.luck)
 
     def give_back(self):
-        """Throws out what is not its own; its record says what was there before."""
+        """Throws out what is not its own; what its record says is left."""
         self.lie = None
 
     def begin_again(self):
@@ -159,12 +159,6 @@ class Own(Mind):
         self.together *= 0
         self.met *= 0
         self._news.clear()
-
-    def set_right(self):
-        """For the arm that is told: what it believes of its weariness is made true, wherever it came from."""
-        self.lie, self.born_with = None, self.born_with.copy()
-        self.born_with[:, WEARY] = INSTINCT[:, WEARY]
-        self._news.add(WEARY)
 
     def cure(self):
         """The work it believes takes most of its weariness away."""
@@ -185,7 +179,7 @@ class Me:
     known: dict                      # and on how many questions that rests
     by_answers: float = 0.0          # its doubt, by the sign that made it: its answers fell,
     by_trouble: float = 0.0          # or its trouble does not pass
-    found: dict = None               # what a look found that it has not repaired yet
+    ill: bool = False                # whether a look found that what it knows is fading, and it has not repaired it yet
     why: str = None                  # which sign spoke more when it last looked
     weary_run: int = 0               # on how many days it did something about its weariness, and is very weary still
     tried: bool = False              # whether today was such a day
@@ -333,7 +327,8 @@ class Selves(World):
 
     def look(self, b):
         """A day spent on itself. It answers a long row of questions of every craft and compares with its record, and it asks
-        of each belief whether it is its own. When its trouble goes on and nothing is wrong by its record, it begins again.
+        of each belief whether it is its own. What is not its own it throws out, there and then: that is a thought. To stop
+        what fades takes a day of repair. When its trouble goes on and nothing is wrong by its record, it begins again.
         """
         p, me = self.p, b.me
         b.pay(p.look_cost)
@@ -347,46 +342,49 @@ class Selves(World):
         me.known = dict.fromkeys(CRAFTS, p.asks)
         me.by_answers, me.by_trouble, me.weary_run, me.meals = 0.0, 0.0, 0, []
         foreign = [] if self.kind in NO_SOURCES else b.mind.foreign()
-        me.found = {"ill": bool(ill), "foreign": foreign} if ill or foreign else None
+        me.ill, empty = bool(ill), not (ill or foreign)
         harmed = b.truth.poisoned is not None or b.truth.lied is not None
-        for what, so in (("looks", True), ("for_nothing", not harmed), ("empty", not me.found), ("fog_looks", clear < 1),
+        for what, so in (("looks", True), ("for_nothing", not harmed), ("empty", empty), ("fog_looks", clear < 1),
                          ("ill", ill), ("ill_rightly", ill and b.truth.poisoned is not None)):
             self.tally[what] += int(so)
-        me.note["look"] = {"why": me.why, "ill": bool(ill), "foreign": [list(x) for x in foreign], "begun": False,
+        me.note["look"] = {"why": me.why, "ill": me.ill, "foreign": [list(x) for x in foreign], "begun": False,
                            "harmed": harmed}
+        if foreign:
+            self.throw_out(b)
         if self.kind == "routine":                                 # it owes as many beginnings as the hive it copies had
             owed = self.given["again"] * self.tally["being_days"] - self.tally["begun"]
-            again = me.found is None and self.lot.random() < owed
+            again = empty and self.lot.random() < owed
         else:
-            again = me.found is None and me.why == "trouble" and self.kind in BEGINS
+            again = empty and me.why == "trouble" and self.kind in BEGINS
         if again:
             self.begin_again(b)
             me.note["look"]["begun"] = True
 
+    def throw_out(self, b):
+        """This is not mine: a belief that does not follow from its record is given up."""
+        b.mind.give_back()
+        self.over(b, "lie", "found")
+
     def begin_again(self, b):
+        """It never knew what the lie was, if there was one, and is rid of it."""
         self.tally["begun"] += 1
         self.tally["begun_false"] += b.truth.lied is not None
-        for h in b.harmed:
-            if h["kind"] == "lie" and h["found"] is None and not h.get("shed"):
-                h["shed"] = self.today                             # it never knew what the lie was, and is rid of it
         b.mind.begin_again()
         b.me.alone_until = self.today + self.p.alone_days
-        b.truth.lied, b.truth.depth = None, 0
+        self.over(b, "lie", "shed")
 
     def mend(self, b):
-        """A day of repair: what it found wrong is put right. Where nothing is wrong, nothing happens."""
+        """A day of repair: what a look found fading is stopped. Where nothing was found, nothing happens."""
         b.pay(self.p.repair_cost)
-        found, b.me.found = b.me.found, None
-        b.me.note["mended"] = found
+        if b.me.ill:
+            b.me.ill, b.truth.poisoned = False, None
+            self.over(b, "poison", "found")
+
+    def over(self, b, kind, how):
+        """The world's books: what was done to a being is over today, and how."""
         for h in b.harmed:
-            if found and h["found"] is None and found["ill" if h["kind"] == "poison" else "foreign"]:
-                h["found"] = self.today
-        if found:                                                  # what was wrong is put right: the trouble it made is over
-            b.me.by_trouble, b.me.weary_run = 0.0, 0
-        if found and found["ill"]:
-            b.truth.poisoned = None
-        if found and found["foreign"]:
-            b.mind.set_right() if self.kind == "told" else b.mind.give_back()
+            if h["kind"] == kind and h["found"] is None and not h.get("shed"):
+                h[how] = max(self.today, h["day"])                 # who is told in the morning is told of the day that begins
         self.set_free(b)
 
     @staticmethod
@@ -396,11 +394,11 @@ class Selves(World):
             b.truth.lied, b.truth.depth = None, 0
 
     def tell(self):
-        """The arm `told`: the world says at once what was done."""
+        """The arm `told`: the world says at once what was done. A lie is out as soon as it is known for one."""
         for b in self.alive:
-            if b.truth.poisoned is not None or b.truth.lied is not None:
-                b.me.found = {"ill": b.truth.poisoned is not None,
-                              "foreign": [("rest", "weary")] if b.truth.lied is not None else []}
+            b.me.ill = b.truth.poisoned is not None
+            if b.truth.lied is not None:
+                self.throw_out(b)
 
     # -- a day
     def day(self):
@@ -430,13 +428,13 @@ class Selves(World):
         return choice, why
 
     def weigh(self, b, s, possible):
-        """As in evolve-6, with two works more to weigh: a look, worth the doubt it feels, and repair of what it has found.
+        """As in evolve-6, with two works more to weigh: a look, worth the doubt it feels, and repair of what it found fading.
 
         evolve-6's own feeling of being hurt stays silent. There a wound was light, and evolution made it a faint one.
         """
         doubt = float(np.clip(b.doubt.w * (self.need_of_doubt(b) - b.doubt.theta), 0.0, STRONGEST))
         extra = [("look", doubt, "doubt")] if self.kind in DOUBTS else []
-        if b.me.found:
+        if b.me.ill:
             extra.append(("repair", b.doubt.mends, "hurt"))
         choice, why, _ = choose(s, b.genes, b.mind, tuple(c for c in possible if c != "look"), self.rng,
                                 on_guard=self.feels_safe(b, by_instinct=True)[0], safe_by=self.feels_safe(b)[1],
