@@ -319,28 +319,40 @@ empty look, and with doubt after three weary days instead of five, it was worth
 +2.1 % (1.1; better in 11 of 16), and with twice as many lies +2.5 % (1.1; 12 of
 16); of those who then began again, three in four carried a lie.
 
-## Amendment, 2026-12-24, after the pilot's first round
+## Amendment, 2026-12-24, after three rounds of the pilot and a review
 
-Building it and one round of the pilot changed four things. The heart, the arms and the two main questions are as
-approved. The rounds are told in [EVOLVE7.md](../../EVOLVE7.md).
+Building it, the pilot and an independent review before the study changed what follows. The heart, and the question what
+beginning again is worth, are as approved. The rounds and the review are told in [EVOLVE7.md](../../EVOLVE7.md).
 
-**Doubt is not bred but searched for.** The design let evolution find how much doubt is good. Evolution inside the
-hives bred a doubt so weak that hunger and weariness always outweighed it: on sixteen tuning hives it gave 3.5 % more
-days of life than never looking, and one strong set of genes gave 9.6 %. So the founders' genes for doubt are now the best of 64 settings, looked for with the same effort for each
-arm, exactly as the numbers of the hand-written rule are; from the founders on they are inherited and mutate as every
-gene does. Begun from the best founders, twelve more rounds of evolution kept a strong doubt, and hives lived as long with
-what was bred as with what it came from: evolution can hold it, but did not find it from random beginnings in that time.
+**Two by two.** The approved arm *sourceless* neither knew where its beliefs come from nor could begin again: against a
+lie it could do nothing, and beside *whole* it would have shown the price of having no remedy and been read as the worth
+of knowing one's sources. Now the two abilities are taken apart:
+
+| | can begin again | never begins again |
+|---|---|---|
+| knows where its beliefs come from | whole | clinging |
+| does not | sourceless | neither |
+
+So the question about beginning again is asked twice: of a being that knows its sources (*whole* against *clinging*, as
+approved) and of one that does not (*sourceless* against *neither*). There are three main tests.
+
+**Some nights rest does not come,** one in four. Without that a healthy being could never feel a trouble that does not
+pass, and doubt was never wrong, against this design's own rule that doubting must not always pay. It is a fourth change
+to evolve-6's world.
+
+**Doubt is searched for, not bred, and is the same for all who doubt.** The design let evolution find how much doubt is
+good. From random beginnings twelve rounds of it left a doubt so weak that hunger and weariness always outweighed it.
+Begun from good founders evolution kept a strong doubt: it can hold it, but had not found it in that time. So the
+founders' genes for doubt are the best of 64 settings, as the numbers of the hand-written rule are; from the founders on
+they are inherited and mutate as every gene does. All doubting arms begin with one setting, the best on average over the
+four above: with one for each arm the luck of the search was as large as the differences asked about.
 
 **Trouble counts only when something was done about it.** The design says "whatever it does about it does not help".
-Built first as "it has been weary for days", the sign made beings doubt that had only been too hungry to rest, and
-half of those who began again had never been deceived. Now a day counts when the being did what it believes takes its
-weariness away, or could not. Of the next 248 who began again, 247 carried a lie.
+Built first as "it has been weary for days", the sign made beings doubt that had only been too hungry to rest: in the
+first round 22 of 80 that began again had never been deceived.
 
-**Two genes were missing.** How strongly a being feels what it has found: stage 1 left beings that hardly feel hurt,
-and they died of harm they had found. And doubt may weigh twice as much as any other need, as a belief may; else a
-weary being that is sure of its false remedy never comes to look. A record also knows on how many questions it rests,
-or a healthy being in ten would find itself ill.
+**Two genes were missing.** How strongly a being feels what it has found: stage 1 left beings that hardly feel hurt, and
+they died of harm they had found. And doubt may weigh twice as much as any other need, as a belief may; else a weary
+being that is sure of its false remedy never comes to look. A record also knows on how many questions it rests.
 
-**Lies come twice as often as poison,** and the study takes two hundred hives. With lies as rare as poison beginning
-again was worth 1.0 % on thirty tuning hives (standard error 1.3), with twice as many 1.5 to 1.7 % (1.2). A hundred
-hives would see that two times in three, two hundred nine times in ten.
+**The study takes two hundred hives.** What beginning again is worth to a being that knows its sources is small.
