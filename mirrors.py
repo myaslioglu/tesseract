@@ -212,8 +212,8 @@ class Mirrors(Selves):
             if c.remembers and len(b.seen.between) == RESTS:       # who was never seen to rest has not changed
                 told.append((off(b.seen.now, b.seen.usual), "remembers"))
             if c.compares and len(lived) > 2:
-                usual = float(np.median([x.seen.now for x in lived[:k] + lived[k + 1:]]))
-                if b.seen.between or b.seen.now >= usual:          # who was never seen to rest cannot be said to rest too often
+                usual = self.how_long(b.seen, [x.seen for x in lived[:k] + lived[k + 1:]])
+                if usual is not None:
                     told.append((off(b.seen.now, usual), "compares"))
             far, who = max(told, default=(0.0, None))
             if far > p.too_far:
@@ -221,6 +221,17 @@ class Mirrors(Selves):
         for b in lived:
             b.seen.remember(p.remembers)
             b.rested = None
+
+    @staticmethod
+    def how_long(seen, others):
+        """How long the typical one of the others goes without rest, None when that cannot be told apart from their age.
+
+        One that was never seen to rest goes without for as long as it has lived, or longer: that is known to be more than a
+        shorter time, and not to be less than a longer one.
+        """
+        known = [x.now for x in others if x.between or x.now >= seen.now]
+        usual = float(np.median(known)) if 2 * len(known) > len(others) else None
+        return usual if usual is not None and (seen.between or seen.now >= usual) else None
 
     # -- advice
     def advise(self, b):

@@ -58,11 +58,10 @@ def spoken(hive, way, far):
     for day in sorted(by_day):
         for who, rested in by_day[day]:
             seen[who].another_day(rested)
-        now = {who: seen[who].now for who, _ in by_day[day]}
         for who, _ in by_day[day]:
-            s, usual = seen[who], float(np.median([v for other, v in now.items() if other != who] or [now[who]]))
-            words[who, day] = (len(s.between) == RESTS and off(s.now, s.usual) > far,
-                               bool(s.between or s.now >= usual) and off(s.now, usual) > far)
+            s = seen[who]
+            usual = Mirrors.how_long(s, [seen[other] for other, _ in by_day[day] if other != who])
+            words[who, day] = (len(s.between) == RESTS and off(s.now, s.usual) > far, usual is not None and off(s.now, usual) > far)
         for who, _ in by_day[day]:
             seen[who].remember(Numbers().remembers)
     return words

@@ -105,6 +105,26 @@ class Seen(unittest.TestCase):
         self.assertEqual(self.told(w, 12), {("compares", "rest")})
         self.assertEqual(self.told(w, 0), set())
 
+    def test_age_does_not_pass_for_a_habit(self):
+        """Where nobody has ever rested the older have gone longer without. That does not make them unlike the young."""
+        w = hive("compared-alone", **QUIET)
+        evenings(w, 30, lambda place, day: False)
+        w.alive += [w._child(w.alive[0]) for _ in range(14)]
+        evenings(w, 6, lambda place, day: False)
+        self.assertEqual({who for b in w.alive for who, _ in b.said}, set())
+        evenings(w, 9, lambda place, day: place >= 12 and day % 2)                 # now the young are seen to rest, the old are not
+        self.assertEqual([self.told(w, place) for place in (0, 11)], [{("compares", "rest")}] * 2)
+
+    def test_a_few_do_not_speak_for_all(self):
+        """An old one among many young: of three it is known how often they rest, of eleven nobody can say yet."""
+        w = hive("compared-alone", **QUIET)
+        evenings(w, 30, lambda place, day: False)
+        w.alive = w.alive[:1] + [w._child(w.alive[0]) for _ in range(14)]
+        evenings(w, 8, lambda place, day: 1 <= place <= 3 and day % 2)
+        self.assertEqual(self.told(w, 0), set())
+        evenings(w, 8, lambda place, day: 1 <= place <= 11 and day % 2)
+        self.assertEqual(self.told(w, 0), {("compares", "rest")})
+
     def test_answers_that_fall_and_fog(self):
         for foggy in (False, True):
             w = hive("remembered-alone", **QUIET)
@@ -348,6 +368,8 @@ class Books(unittest.TestCase):
         m = mirrors.measure(w)
         self.assertEqual((m["arm"], m["shared"], m["whole_run"]), ("company", 0.0, sum(r["alive"] for r in w.records)))
         self.assertEqual(m["early"], sum(r["alive"] for r in w.records if r["day"] <= mirrors.EARLY))
+        with mock.patch.object(mirrors, "EARLY", 10):
+            self.assertEqual(mirrors.measure(w)["early"], sum(r["alive"] for r in w.records[:10]))
         self.assertEqual(m["said"], w.said)
         self.assertEqual(m["alive_on"]["20"], w.records[19]["alive"])
         self.assertLessEqual(set(m["alive_on"]), {"20", "40", "60"})

@@ -11,8 +11,8 @@ deceived advises as gladly.
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The readers it speaks of
 are automated ones that had no part in what they checked, not persons.
 
-The programs: `mirrors.py` (on `selves.py`, which it leaves as it is), `diary.py`, `docs/search_heeding.py` (how much to heed),
-`docs/pilot_mirrors.py`, `docs/run_mirrors.py`, `docs/make_mirrors.py`.
+The programs: `mirrors.py` (on `selves.py`, which it leaves as it is), `diary.py`, `docs/see_rest.py` (how others can tell),
+`docs/search_heeding.py` (how much to heed), `docs/pilot_mirrors.py`, `docs/run_mirrors.py`, `docs/make_mirrors.py`.
 
 Nothing here is conscious, or is said to be.
 
@@ -35,16 +35,25 @@ Nothing here is conscious, or is said to be.
 *Whole*, *blind* and *told* live the same days as in `selves.py`, to the byte. Where both mirrors would speak, the one with more
 to say does.
 
+A word about its answers counts for a being as the first of its own signs does, that its answers have fallen; a word about its
+rest as the second, a trouble that does not pass. So a look that words about rest have called, and that finds nothing, ends in
+beginning again, as in evolve-7. With the mirrors that happens often, and mostly for nothing: in the pilot's 48 hives of the
+usual world beings of *mirrored* began again 5210 times, and 341 times it was right; beings of *whole* 531 times, 316 of them
+rightly.
+
 ## How the mirrors learned to see
 
 Before the pilot, on tuning hives (seeds 2031-2046), two ways of looking were tried and given up.
 
 - What a being does on its weary days hardly tells the deceived from the well: the well, too, rest on only half of them.
-- How many days ago it last rested tells them apart, but speaks up at every rest a day early or late: to the well on 6 % of
-  their days by the mirror that remembers, on 12 % by the one that compares.
+- How many days ago it last rested tells them apart, but speaks up at every rest a day early or late: to the well on 3 % of
+  their days by the mirror that remembers, on 14 % by the one that compares.
 - How long it goes without rest *over its last three rests*, or since the last if that is longer already, does so on 1 % and
-  2 %, and nine in ten of those that were lied to are spoken to within ten days by the first, all of them by the second. A word is
-  said when it is more than twice the usual, or less than half.
+  2 %. Of those that were lied to the first mirror speaks to 69 % within ten days, the second to all. A word is said when it is
+  more than twice as long from rest to rest as usual, or less than half.
+
+The mirror that remembers has nothing to say of a being before it was seen to rest three times; most of the 31 % were lied to
+before that. (`docs/see_rest.py` makes these numbers again.)
 
 ## What the pilot asked
 
@@ -173,13 +182,43 @@ Where all share a lie:
 | whole lives to the last day in 5 hives of 6 | holds | 100 % |
 | and in 3 of 4 where all share the lie | holds | 97 % |
 
-**All five hold.** World, founders and programs are frozen from here on.
+**All five hold.**
+
+(Two things in these tables need a word. The quarter of rightly called looks is that of four arms together: with doubt of their
+own it is 19 %, for beings doubt has already sent to look; without, 42 %; and 16 % when words go astray. And who holds a lie on
+a day is counted in the hives still alive on it: for *company-alone* those are 7 and 6 of 32 on days 100 and 200.)
+
+## A reader before the study, and what was changed after it
+
+A reader who had no part in it went through program and plan, with hives of its own (seeds 52001-52060). It recomputed all of
+122,853 words from what could be seen alone and found every one the same, and no trace of the world's private truth in what a
+being senses, chooses or hears. But it advised against beginning the study:
+
+- **One of the three main questions would have been answered wrongly.** Where all share a lie it is decided in the first sixty
+  days what becomes of a hive; after that as few hold it as anywhere. We had meant to count the days from 1 to 400, in which
+  the beginning is a tenth. In the pilot's 48 hives *mirrored* had 5.0 % fewer beings than *whole* on days 20, 40 and 60
+  (standard error 0.9), in 36 of 48, and over 400 days nothing of it was to be seen. We would have written that others hold
+  nobody back. These hives are now measured by the days lived from day 1 to day 60, about as long as a founder lives.
+- **A newborn stood out in such a hive,** for it had gone only a day without rest, being a day old, while the others had not
+  rested for ten. It was told that it was not like them, began again, and was free by mistake. That is why six hives of
+  *company-alone* lived on in round 2. Of a being nobody has seen rest it is no longer said that it rests too often.
+- **Advice does good to those nobody lied to as well:** a few nights without rest in a row wear down a being's trust in rest, and
+  advice restores it. *Advised-alone* and *blind* therefore live once more without harm, so that this can be told apart.
+- The books counted some that had been taught that very morning as having found themselves out; the tables now tell how often
+  beings began again; and a study that was cut short is refused.
+
+Round 2 was run once more with the programs as they now are:
+
+AGAIN
+
+World, founders and programs are frozen from here on.
 
 ## What is so by construction
 
-- The mirror that remembers cannot see a lie a being was born with: it has not changed. The mirror that compares cannot see a lie
-  that all share: nobody stands out. Advice cannot end a lie a being was told itself, for that is not in the table that advice
-  moves, and it says nothing about poison.
+- The mirror that remembers cannot see a lie a being was born with: it has not changed. Nor does it speak of a being before it was
+  seen to rest three times. The mirror that compares cannot see a lie that all share: nobody stands out. Advice cannot end a
+  lie a being was told itself, for that is not in the table that advice moves, and it says nothing about poison. It can restore
+  the trust in rest that bad nights have worn down, in anybody.
 - Where all share the lie nobody says anything against it, so without doubt of one's own hardly anybody is freed; and beings
   that never rest leave hardly any children ([evolve-7](EVOLVE7.md)). That such hives die out follows from the two.
 - Words cost nothing, come at once, and everybody sees everybody. Nobody says what it does not see or believe.
@@ -236,12 +275,13 @@ Studying shelters:
 5093 5094 5096 5098
 ```
 
-**The runs.** In the usual world the twelve arms, and *blind* once more without harm, of which the per cents are: 2600 runs. In
+**The runs.** In the usual world the twelve arms, and *blind* and *advised-alone* once more without harm: 2800 runs. The per
+cents are of *blind* without harm. In
 the others *whole*, *mirrored*, *advised*, *company*, *company-alone* and *blind*; and *whole* and *company-alone* with a
 quarter, a half and three quarters of the founders holding the lie: 1200 runs.
 
 **The numbers.** In the usual world the days lived by all beings of a hive from day 201 to day 400, as before. Where a lie is
-shared the beginning matters: there it is the days lived from day 1 to day 400. A hive that died out counts with what it
+shared, the days lived from day 1 to day 60; the per cents there are of *whole*. A hive that died out counts with what it
 lived. No run is left out. (Where both arms of a pair have the same number a test by ranks passes over the pair.)
 
 **Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the three; a
@@ -259,9 +299,10 @@ difference counts as found below 0.05.
 11. *mirrored* against *whole*, and 12. *advised* against *whole*, both where all share a lie.
 
 **Told without a test:** what was found of each harm; how many looks were called for by words, and how many of these at beings to
-whom something was done; of those born with a lie how many found themselves out and how many were taught; how much of the advice
-was false; in how many hives that share a lie there are beings on day 400, and how many hold it by then; and the hives in which
-only some founders hold it. Anything looked at beyond this will be called exploratory.
+whom something was done; how often beings began again, and how often rightly; of those born with a lie how many found themselves
+out and how many were taught; how much of the advice was false; what advice does where nobody is harmed; where a lie is shared,
+the days from 1 to 400, in how many hives there are beings on day 400, and how many hold a lie on days 20, 50, 100 and 400; and
+the hives in which only some founders hold it. Anything looked at beyond this will be called exploratory.
 
 **What we expect.** The two rounds together say little for test 1 (+3.9 and -0.2 %, standard errors 4.4 and 1.5) and for test 3
 (-1.9 and 0.0 %, 2.1 and 2.4): others' words may add nothing that can be told apart to doubt of one's own, and hold nobody back.
