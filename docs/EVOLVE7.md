@@ -431,8 +431,8 @@ difference counts as found below 0.05.
 
 **Told without a test:** what was found of each kind of harm and how soon; how many looks were made by beings to whom nothing
 had been done, how many found nothing, and how many of the illnesses found were there; of those that began again how many
-carried a lie; how many were born deceived, and how far a lie goes down a line; *routine*, *told* and *neither* beside *blind*; the main tests by what shelters. Anything looked at
-beyond this list will be called exploratory.
+carried a lie; how many were born deceived, and how far a lie goes down a line; *routine*, *told* and *neither* beside
+*blind*; the main tests by what shelters. Anything looked at beyond this list will be called exploratory.
 
 **What we expect.** By round 5 +12.0 % in test 1 (standard error 2.5 on sixteen hives) and +8.5 % in test 3 (2.6): two hundred
 hives can hardly miss either. Test 2 is the open one: +2.4 % in round 5 (1.5); -5.4 % in round 4 (5.4), where one hive died
