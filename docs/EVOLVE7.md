@@ -291,6 +291,54 @@ itself, finds "this is not mine", and throws the belief away the same day. So th
 
 And the search was run once more.
 
+## Round 5 (seeds 2501-2516)
+
+The founders of this round (`data/evolve7/ancestors.json`): a bad meal adds 0.05 to doubt for each standard deviation beyond
+0.75 by which it falls short, a third day of trouble in vain adds 0.5; eight tenths of it are left the next day; it is felt
+from the first, and at its fullest twice as strongly as any other need. The rule looks after two meals that brought half of
+what they should, or after one day of trouble in vain.
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks for nothing | poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |
+|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 9528 | 88 % | 0 | 1.09 % | 13 % | 50 % | 100 %, 0 % | 214 (133) | 5.5 % | 0.93 %, 1.11 % |
+| clinging | 9267 | 86 % | 0 | 1.18 % | 8 % | 45 % | 99 %, 0 % | 0 (0) | 6.6 % | 1.06 %, 1.20 % |
+| sourceless | 9534 | 88 % | 0 | 1.16 % | 11 % | 46 % | 0 %, 97 % | 1954 (1898) | 6.1 % | 0.98 %, 1.18 % |
+| neither | 8610 | 80 % | 0 | 2.62 % | 4 % | 49 % | 0 %, 0 % | 0 (0) | 13.9 % | 2.52 %, 2.63 % |
+| inward | 9503 | 88 % | 0 | 1.19 % | 20 % | 51 % | 99 %, 0 % | 194 (119) | 5.4 % | 2.17 %, 1.08 % |
+| rule | 9952 | 92 % | 0 | 2.15 % | 37 % | 86 % | 100 %, 0 % | 2000 (145) | 3.6 % | 2.40 %, 2.12 % |
+| told | 10508 | 97 % | 0 | 0.00 % |  | 100 % | 100 %, 0 % | 0 (0) | 0.0 % |  |
+| blind | 8146 | 75 % | 0 | 0.00 % |  | 0 % | 0 %, 0 % | 0 (0) | 16.2 % |  |
+| whole, no harm | 10946 | 101 % | 0 | 0.10 % | 100 % |  |  | 63 (0) | 0.0 % | 0.04 %, 0.11 % |
+| blind, no harm | 10810 | 100 % | 0 | 0.00 % |  |  |  | 0 (0) | 0.0 % |  |
+| routine | 8235 | 76 % | 0 | 1.10 % | 72 % | 23 % | 25 %, 0 % | 193 (6) | 14.3 % | 1.16 %, 1.10 % |
+
+- whole less routine: +12.0 % (standard error 2.5), better in 14 of 16; where shelter is study +12.6 %; guard +11.0 %;
+- whole less clinging: +2.4 % (standard error 1.5), better in 10 of 16; where shelter is study +4.1 %; guard -0.3 %;
+- sourceless less neither: +8.5 % (standard error 2.6), better in 13 of 16; where shelter is study +6.5 %; guard +12.0 %;
+- whole less blind: +12.8 % (standard error 1.9), better in 16 of 16; where shelter is study +13.8 %; guard +11.0 %;
+- whole less sourceless: -0.1 % (standard error 2.0), better in 7 of 16; where shelter is study +1.7 %; guard -3.0 %;
+- clinging less neither: +6.1 % (standard error 2.6), better in 12 of 16; where shelter is study +4.1 %; guard +9.4 %;
+- whole less rule: -3.9 % (standard error 2.0), better in 6 of 16; where shelter is study -2.5 %; guard -6.3 %;
+- whole less told: -9.1 % (standard error 1.3), better in 1 of 16; where shelter is study -7.4 %; guard -11.9 %;
+- whole less inward: +0.2 % (standard error 1.6), better in 9 of 16; where shelter is study +1.8 %; guard -2.4 %;
+- whole, no harm less blind, no harm: +1.3 % (standard error 1.4), better in 8 of 16; where shelter is study +3.6 %; guard -2.6 %;
+- told less blind: +21.9 % (standard error 1.3), better in 16 of 16; where shelter is study +21.2 %; guard +22.9 %;
+- routine less blind: +0.8 % (standard error 1.9), better in 8 of 16; where shelter is study +1.3 %; guard +0.0 %;
+- neither less blind: +4.3 % (standard error 2.5), better in 10 of 16; where shelter is study +5.7 %; guard +2.0 %;
+
+| condition | | found |
+|---|---|---|
+| told beats blind in 3 hives of 4, by 5 % | holds | 100 % of hives, by 29.0 % |
+| whole finds half of the harms it has ten days to find | holds | 75 % |
+| a third of its looks find something true | holds | 87 % |
+| looking takes 0.5 to 10 % of its days | holds | 1.09 % |
+| no work takes more than 65 % | holds | feed, 58.0 % |
+| whole lives to the last day in 5 hives of 6 | holds | 100 % |
+| a run takes less than ten minutes | holds | 70 seconds |
+
+**All seven conditions hold,** and this is the last of the five rounds the design allows. World, founders, rule and programs are
+frozen from here on.
+
 ## What is so by construction
 
 - The harm was made to matter, the signs were chosen by us, and a being can look, repair and begin again because it was
@@ -305,10 +353,12 @@ And the search was run once more.
   table that experience moves. In its children it is.
 - A lie is about the one thing nobody else can feel. In evolve-6 a lie about shelter goes away as others tell of their storms.
 - *Whole* against *blind* is not a fair fight: *blind* cannot do what the world calls for.
+- The *rule* has an advantage: its numbers are the best of 64 for itself, the founders' doubt the best of 64 on average over four
+  arms, of which *whole* is one.
 
 # The study: its plan
 
-Written after round 4 and committed before the first run. World, founders, rule and programs are those of round 4 as
+Written after round 5 and committed before the first run. World, founders, rule and programs are those of round 5 as
 committed; from here on no number is changed.
 
 **The hives.** Two hundred fresh ones, a hundred of each kind: the first hundred seeds from 3001 up in which guarding shelters
@@ -362,6 +412,10 @@ the illnesses they found were there; of those that began again how many carried 
 far a lie goes down a line; *routine*, *told* and *neither* beside *blind*; the main tests by what shelters. Anything looked at
 beyond this list will be called exploratory.
 
-**What we expect.** EXPECT
+**What we expect.** By round 5 +12.0 % in test 1 (standard error 2.5 on sixteen hives) and +8.5 % in test 3 (2.6): two hundred
+hives can hardly miss either. Test 2 is the open one: +2.4 % in round 5 (1.5), and +1.8 % on average over the 64 settings of
+the last search. The difference spreads by 6 to 9 % from hive to hive. So if beginning again is worth 2 % to a being that knows
+its sources, two hundred hives find it nine times in ten or more; if 1 %, once or twice in three times. Of tests 5 and 9 we
+expect no difference that can be told apart, and of test 7 that the rule is better.
 
 `docs/run_evolve7.py` runs it and `docs/make_evolve7.py` makes the tests, tables and figures; both were committed with this plan.
