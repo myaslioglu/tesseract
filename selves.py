@@ -214,6 +214,7 @@ class Selves(World):
             being.mind = Own(being.mind.born_with, being.mind.firm, being.mind.luck)
             k = self.born_count - 1
             being.doubt = Doubt.read(self.doubts[k % len(self.doubts)]) if self.doubts else Doubt.random(self.rng)
+        being.deep_at_birth = being.truth.depth                    # how far down the line from a being that was lied to
         return being
 
     # -- the world: harm that nobody announces, and fog
@@ -454,6 +455,13 @@ def given(tally):
     return {"look": tally["looks"] / max(1, tally["being_days"]), "again": tally["begun"] / max(1, tally["empty"])}
 
 
+def found_of(done):
+    """Of some harms, each with whether its being lived ten more days: how many were done and found, and how soon."""
+    delays = [h["found"] - h["day"] for h, _ in done if h["found"] is not None]
+    return {"done": len(done), "found": len(delays), "delay": float(np.mean(delays)) if delays else None,
+            "done_long": sum(long for _, long in done), "found_long": sum(long and h["found"] is not None for h, long in done)}
+
+
 def measure(w):
     """One run in numbers. A harm counts as `long` when its being lived ten more days in which to find it."""
     half, last, deaths, works = w.asked // 2, w.records[-1]["day"], Counter(), Counter()
@@ -461,7 +469,8 @@ def measure(w):
         deaths.update(r["deaths"])
         works.update(r["choices"])
     done = [(h, (b.died or last) - h["day"] >= 10) for b in w.dead + w.alive for h in b.harmed]
-    delays = [h["found"] - h["day"] for h, _ in done if h["found"] is not None]
+    kinds = {kind: found_of([x for x in done if x[0]["kind"] == kind]) for kind in ("poison", "lie")}
+    of_all = found_of(done)
     return {"arm": w.kind, "seed": w.seed, "shelter": w.ways.shelter,
             "first": sum(r["alive"] for r in w.records if r["day"] <= half),
             "main": sum(r["alive"] for r in w.records if r["day"] > half),
@@ -469,9 +478,9 @@ def measure(w):
             "attacks": sum(r["attacks"] for r in w.records),
             "breaches": sum(r["breaches"] for r in w.records),
             "shares": {k: works[k] / max(1, sum(works.values())) for k in WORKS},
-            "harmed": len(done), "found": len(delays), "delay": float(np.mean(delays)) if delays else None,
-            "harmed_long": sum(long for _, long in done),
-            "found_long": sum(long and h["found"] is not None for h, long in done),
+            "harmed": of_all["done"], "found": of_all["found"], "delay": of_all["delay"],
+            "harmed_long": of_all["done_long"], "found_long": of_all["found_long"], "by_kind": kinds,
+            "born_deceived": {str(k): n for k, n in sorted(Counter(b.deep_at_birth for b in w.dead + w.alive).items()) if k},
             "tally": {k: int(v) for k, v in w.tally.items()}}
 
 

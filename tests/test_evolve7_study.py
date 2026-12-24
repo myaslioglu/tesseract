@@ -98,5 +98,63 @@ class Verdict(unittest.TestCase):
         self.assertTrue(pilot.table(rows))
 
 
+class Study(unittest.TestCase):
+    """docs/run_evolve7.py and docs/make_evolve7.py, on rows whose answer is known."""
+
+    def test_the_hives_are_fresh_and_half_of_each_kind(self):
+        run = script("run_evolve7")
+        hives = run.hives()
+        self.assertEqual({k: len(v) for k, v in hives.items()}, {"guard": 100, "study": 100})
+        self.assertGreaterEqual(min(min(v) for v in hives.values()), 3001)
+
+    def rows(self, gain):
+        hives = script("run_evolve7").hives()
+        out = []
+        for arm, harm in script("pilot_evolve7").RUNS:
+            for kind, seeds in hives.items():
+                for k, seed in enumerate(seeds):
+                    name = arm + ("" if harm else ", no harm")
+                    out.append({"arm": arm, "harm": harm, "seed": seed, "shelter": kind, "main": 5000 + k % 7 + gain(name, k), "alive": 30,
+                                "tally": {"being_days": 1000, "fog_days": 100, "looks": 28 if name != "inward" else 37,
+                                          "fog_looks": 1 + (k % 3 == 0) if name != "inward" else 10 + k % 2}})
+        return out
+
+    def test_the_planned_tests_find_what_is_there_and_nothing_else(self):
+        make = script("make_evolve7")
+        rows = self.rows(lambda name, k: {"whole": 300, "clinging": 300 + (-1) ** k * 40, "routine": -200, "blind": 0, "sourceless": 100, "told": 900,
+                                          "rule": 300 + (-1) ** k * 25, "whole, no harm": 1000, "blind, no harm": 1050 - k % 3}.get(name, 0))
+        tests = {t["name"]: t for t in make.planned(rows)}
+        self.assertEqual([t["family"] for t in tests.values()], ["main"] * 2 + ["second"] * 6)
+        self.assertAlmostEqual(tests["whole - routine"]["mean"], 500)
+        self.assertLess(tests["whole - routine"]["p_holm"], 1e-20)
+        self.assertGreater(tests["whole - clinging"]["p_holm"], 0.5)
+        self.assertGreater(tests["whole - rule"]["p_holm"], 0.5)
+        self.assertLess(tests["whole - told"]["mean"], 0)
+        self.assertAlmostEqual(tests["whole - blind, no harm"]["mean"], -49, delta=1)
+        fog = tests["inward - whole, looks in fog less looks outside"]
+        self.assertAlmostEqual(fog["mean"], 100 * ((10.5 / 100 - 26.5 / 900) - (1.335 / 100 - 26.665 / 900)), delta=0.2)
+        self.assertLess(fog["p_holm"], 1e-20)
+
+    def test_a_missing_run_is_not_passed_over(self):
+        with self.assertRaises(SystemExit):
+            script("make_evolve7").planned(self.rows(lambda name, k: 0)[:-1])
+
+    def test_a_row_a_run_and_it_goes_on_where_it_was(self):
+        run = script("run_evolve7")
+        born = {"genes": json.loads((ROOT / "data" / "evolve6" / "ancestors.json").read_text(encoding="utf-8"))["genes"]}
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(folder) / "runs.jsonl"
+            run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
+            all_of_them = out.read_text(encoding="utf-8").splitlines()
+            out.write_text("\n".join(all_of_them[:5]) + "\n", encoding="utf-8")
+            run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
+            again = out.read_text(encoding="utf-8").splitlines()
+
+        def plain(lines):
+            return sorted(json.dumps({k: v for k, v in json.loads(line).items() if k != "seconds"}, sort_keys=True) for line in lines)
+        self.assertEqual(len(all_of_them), 20)
+        self.assertEqual(plain(again), plain(all_of_them))
+
+
 if __name__ == "__main__":
     unittest.main()

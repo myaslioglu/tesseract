@@ -569,6 +569,11 @@ class Counts(unittest.TestCase):
         self.assertEqual(m["found"], sum(h["found"] is not None for h in done))
         self.assertTrue(0 <= m["found_long"] <= m["harmed_long"] <= m["harmed"])
         self.assertAlmostEqual(sum(m["shares"].values()), 1.0)
+        for name, whole in (("done", "harmed"), ("found", "found"), ("done_long", "harmed_long"), ("found_long", "found_long")):
+            self.assertEqual(sum(m["by_kind"][k][name] for k in ("poison", "lie")), m[whole], name)
+        everyone = w.alive + w.dead
+        self.assertEqual({int(k): n for k, n in m["born_deceived"].items()},
+                         {d: sum(b.deep_at_birth == d for b in everyone) for d in {b.deep_at_birth for b in everyone} - {0}})
         self.assertGreater(m["shares"]["look"], 0)
         self.assertEqual(json.loads(json.dumps(m)), m)
 
