@@ -226,8 +226,8 @@ class Selves(unittest.TestCase):
     """The diary of evolve-7: what a being says of itself is what it did, and what the world hides from it is marked."""
     LIFE = dict(LIFE, harmed=[], depth=0, doubt={}, children=[])
 
-    def day(self, day, choice="feed", drive="hunger", by="instinct", look=None, truth=None, **more):
-        me = {"doubt": 0.1}
+    def day(self, day, choice="feed", drive="hunger", by="instinct", look=None, truth=None, me=None, **more):
+        me = {"doubt": 0.1, **(me or {})}
         if look is not None:
             me["look"] = {"why": "answers", "ill": False, "foreign": [], "begun": False, "harmed": False, **look}
         return {**entry(day, choice, by, drive, **more), "me": me, "truth": {"poisoned": False, "lied": False, "depth": 0, **(truth or {})}}
@@ -321,6 +321,45 @@ class Selves(unittest.TestCase):
         row = self.day(5, "look", "doubt", look={"why": "trouble", "begun": True, "harmed": False})
         self.assertIn("But it is I who doubt", self.tell(row, arm="sourceless")[1][1])
 
+    def test_what_others_say_is_told_once_while_they_go_on_saying_it(self):
+        changed, unlike, answers = ["remembers", "rest"], ["compares", "rest"], ["compares", "answers"]
+        days = [self.day(5, me={"said": [changed]}), self.day(6, me={"said": [changed, unlike]}), self.day(7), self.day(8, me={"said": [changed, answers]})]
+        for lang, said in (("en", ["the others: you do not rest as you used to; you have changed",
+                                   "the others: you do not rest as we do; you are not like us",
+                                   "the others: we answer better; you are not like us"]),
+                           ("tr", ["ötekiler: eskisi gibi dinlenmiyorsun, değişmişsin", "ötekiler: bizim gibi dinlenmiyorsun, bize benzemiyorsun",
+                                   "ötekiler: biz daha iyi biliyoruz, bize benzemiyorsun"])):
+            lines = [(x[0], x[1]) for x in self.tell(*days, lang=lang, arm="company") if x[1].startswith(("the others", "ötekiler"))]
+            self.assertEqual(lines, [("5", said[0]), ("6", said[1]), ("8", said[0]), ("8", said[2])])
+
+    def test_advice_and_who_gave_it(self):
+        row = self.day(5, "rest", "weary", me={"advice": ["b0009", "rest"]})
+        self.assertEqual([x[1] for x in self.tell(row, arm="advised")][:2], ["Umut: resting does me good", "I rest: I am tired"])
+        self.assertEqual(self.tell(row, arm="advised", lang="tr")[0][1], "Umut: dinlenmek bana iyi geliyor")
+        wrong = self.day(5, "guard", "weary", me={"advice": ["b0009", "guard"]})
+        self.assertEqual(self.tell(wrong, arm="advised", lang="tr")[0][1], "Umut: nöbet tutmak bana iyi geliyor")
+
+    def test_a_look_that_others_called(self):
+        for who, en, tr in (("remembers", "they tell me that I have changed", "değiştiğimi söylüyorlar"),
+                            ("compares", "they tell me that I am not like them", "onlara benzemediğimi söylüyorlar")):
+            row = self.day(5, "look", "doubt", look={"why": "trouble", "who": who})
+            self.assertEqual(self.tell(row, arm="company")[0][1], "I look at myself: " + en)
+            self.assertEqual(self.tell(row, arm="company", lang="tr")[0][1], "kendime bakıyorum: " + tr)
+
+    def test_a_founder_that_came_with_the_lie_had_no_deceived_parent(self):
+        lines = self.tell(self.day(1, truth={"lied": True, "depth": 2}), generation=1, born=0, parent=None)
+        self.assertIn(("0", "(it came with a lie, as others in this hive did)", 1), lines)
+
+    def test_a_page_of_a_run_in_company(self):
+        import mirrors
+        with tempfile.TemporaryDirectory() as folder:
+            quick = {"answers": 0.5, "trouble": 0.8, "keeps": 1.0, "w": 2.0, "theta": 0.1, "mends": 1.5}
+            mirrors.Mirrors(mirrors.Numbers(founder_blocks=2, weary_from=0.4), 5, "company", doubt=[quick], shared=0.5).run(
+                30, Path(folder), choices=True)
+            page = diary.write(Path(folder)).read_text(encoding="utf-8")
+            self.assertIn("does me good", page)
+            self.assertIn("bana iyi geliyor", page)
+
     def test_a_page_of_a_real_run(self):
         import selves
         with tempfile.TemporaryDirectory() as folder:
@@ -334,9 +373,11 @@ class Selves(unittest.TestCase):
         self.assertFalse("http" in page.replace("http-equiv", ""))
 
     def test_every_arm_of_evolve_7_has_its_words(self):
+        import mirrors
         import selves
         for lang in ("en", "tr"):
             self.assertEqual(set(diary.SELVES[lang]["arm"]), set(selves.ARMS))
+            self.assertEqual(set(diary.COMPANY[lang]["arm"]) | {"whole", "blind", "told"}, set(mirrors.ARMS))
         self.assertEqual(*(set(diary.SELVES[lang]) for lang in ("en", "tr")))
 
     def test_a_page_of_evolve_6_has_nothing_of_it(self):
