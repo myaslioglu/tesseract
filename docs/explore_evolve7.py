@@ -20,7 +20,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import numpy as np                                        # noqa: E402
 
 from make_evolve7 import by_arm, compared                 # noqa: E402
-from selves import Numbers, Selves, doubt_of, measure     # noqa: E402
+from mind import CHOICES                                  # noqa: E402
+from selves import WEARY, Numbers, Selves, doubt_of, measure                          # noqa: E402
 
 EIGHT = tuple(range(3001, 3009))                           # of both kinds
 STUDYING = (3003, 3006, 3007, 3008, 3012, 3013, 3014, 3018)                             # where studying shelters
@@ -49,10 +50,12 @@ def born_deceived(job):
     for b in w.dead + w.alive:
         if b.generation > 1:
             lied_to = any(h["kind"] == "lie" for h in b.harmed)
+            false = CHOICES[int(np.argmax(b.mind.born_with[:, WEARY]))]           # what it was born trusting against weariness
             beings.append({"group": "born deceived" if b.deep_at_birth else "lied to" if lied_to else "neither",
                            "whole_life": b.died is not None, "days": (b.died or w.today) - b.born, "free": free.get(b.id),
                            "children": len(b.children), "rest": b.counts["rest"], "lived": sum(b.counts.values()),
-                           "cause": b.cause})
+                           "cause": b.cause, "false": false, "did_it": b.counts.get(false, 0),
+                           "doubted": b.mind.believes(false, "weary") < b.mind.born_with[CHOICES.index(false), WEARY] / 2})
     return job, measure(w)["main"], beings
 
 
@@ -81,7 +84,9 @@ def from_rows(rows):
     ref = days["blind, no harm"].mean()
     known, unknown = days["whole"] - days["clinging"], days["sourceless"] - days["neither"]
     lived_on = [min(of[arm][s]["alive"] for arm in ("whole", "clinging")) > 0 for s in seeds]
-    for name, d in (("beginning again is worth more to who does not know its sources, by", unknown - known),
+    for name, d in (("told less blind", days["told"] - days["blind"]), ("neither less blind", days["neither"] - days["blind"]),
+                    ("routine less blind", days["routine"] - days["blind"]),
+                    ("beginning again is worth more to who does not know its sources, by", unknown - known),
                     ("both abilities together, over neither", days["whole"] - days["neither"]),
                     ("whole less clinging, without hives that died out in either", known[lived_on])):
         c = compared(d, np.zeros(len(d)))
@@ -114,6 +119,10 @@ def main():
         free = [b["free"] for b in lied if b["free"] is not None]
         print("- %s: %d born deceived, %d of them rid of it while they lived%s" % (
             arm, len(lied), len(free), ", half of these within %.0f days" % np.median(free) if free else ""))
+        if not free:
+            print("    %d of them came to believe less than half as much in the false work; %d trusted having children, and %d of "
+                  "these never had one" % (sum(b["doubted"] for b in lied), sum(b["false"] == "breed" for b in lied),
+                                           sum(b["false"] == "breed" and not b["did_it"] for b in lied)))
         for group in ("born deceived", "lied to", "neither"):
             g = [b for b in some if b["group"] == group and b["whole_life"]]
             print("    %-13s %5d whole lives: %.0f days, %.2f children, rest on %.1f %% of the days, %.0f %% starved" % (

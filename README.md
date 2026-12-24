@@ -64,10 +64,11 @@ learn. **evolve-7** (made after version 2.2.0, not yet in a release) asks
 whether such a being can find out by itself that something was done to it: harm
 comes quietly, and nobody tells it. A study planned before its runs (9 arms in
 200 fresh hives, 2200 runs) found that a being's own doubt tells it when to look
-at itself: 9.6 % more days of life than looking as often by lot (p = 7e-32).
-Putting aside all it was given and beginning again is worth 6.8 % to a being
-that does not know where its beliefs come from (p = 3e-20) and 1.4 %, barely
-found (p = 0.045), to one that does.
+at itself: hives gain 9.6 % over looking as often by lot (p = 7e-32), in days of
+life and in per cent of a hive that is never harmed. Putting aside all it was
+given and beginning again is worth 6.8 % where beings do not know where their
+beliefs come from (p = 3e-20) and 1.4 %, barely found (p = 0.045), where they do.
+A rule written by hand does better than doubt, by 2.1 %.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -273,7 +274,7 @@ separate tool (section 3.5).
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract/pull/6) | 2.0.0 |
 | evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract/pull/21) to [#27](https://github.com/myaslioglu/tesseract/pull/27) | 2.1.0 |
 | evolve-6 | beings that choose among seven works, from drives that evolved and beliefs they learn; stage 1, a pilot of five rounds and a study of 11 arms in 100 hives | [#40](https://github.com/myaslioglu/tesseract/pull/40), [#41](https://github.com/myaslioglu/tesseract/pull/41) | 2.2.0 |
-| evolve-7 | beings that find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47) | after 2.2.0 |
+| evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47) | after 2.2.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -700,8 +701,9 @@ pass whatever it does about it. Then it can spend a day looking at itself, and r
 its trouble goes on, it cannot trust its record either: it puts aside all it was given and begins again from what its body
 says. "It is I who doubt", in the diary, tells which part of the program took the next step, and no more than that.
 
-A pilot of five rounds and two independent readings, told with what they found wrong, made the world and the opponents; then a
-study with its plan committed first ran nine arms in two hundred fresh hives, and two of them once more without harm.
+A pilot of five rounds and two readings by automated reviewers that had no part in the work, told with what they found wrong, made
+the world and the opponents; then a study with its plan committed first ran nine arms in two hundred fresh hives, and two of
+them once more without harm.
 
 ![What each ability is worth, in days of life](docs/img/evolve7_worth.png)
 
@@ -709,26 +711,29 @@ study with its plan committed first ran nine arms in two hundred fresh hives, an
 with the interval that holds the mean 95 times in 100.*
 
 The three main tests, on the days all beings of a hive lived in the second half of a run (Wilcoxon's signed-rank test, corrected
-by Holm's method):
+by Holm's method). The per cents are of what a hive lives in which nobody is ever harmed, 10108 days:
 
-- A being's own signs tell it when to look at itself. Beings that look when they doubt have 967 more days of life than beings that
-  look as often by lot (818 to 1122), 9.6 %, in 171 of 200 hives, p = 7e-32. Looking by lot is worth nothing.
+- A being's own signs tell it when to look at itself. Hives whose beings look when they doubt have 967 more days of life than hives
+  whose beings look, and begin again, as often by lot (818 to 1122), 9.6 %, in 171 of 200 hives, p = 7e-32. By lot it is worth
+  nothing.
 - To a being that does not know where its beliefs come from, beginning again is worth 687 days (530 to 846), 6.8 %, in 160 of 200,
   p = 3e-20.
 - To a being that knows it, beginning again is worth 138 days (30 to 250), 1.4 %, in 110 of 200, p = 0.045: found by the rule set
-  beforehand, and barely.
+  beforehand, and barely. Without the one hive that died out p is 0.058.
 
-And beside them:
+A second planned test found that a rule of two lines, written by hand, does better than doubt, by 2.1 %. Doubt finds nearly every
+lie a being was told itself, and misses more than half of the poison.
 
-- The two abilities stand in for each other. A being that cannot tell where any of its beliefs came from, and puts aside
-  everything it was given, gets as far as one that can tell.
-- Living alone frees nobody of a lie about itself that it was born with. Who believes that rest is useless never tries it, and so
-  never learns otherwise.
+And beyond the plan:
+
+- The two abilities stand in for each other. Beings that cannot tell where any of their beliefs came from, and put aside
+  everything they were given, are not told apart in their days from beings that can tell.
+- Life by itself frees nobody of a lie about itself that it was born with. Who believes that rest is useless does not try it, and
+  so does not learn otherwise.
 - Of what being told at once would save, a being that has to find out by itself wins back two fifths.
-- A rule of two lines, written by hand, does better than doubt by 2.1 %.
 
-Much of this follows from how the world was built, and the report says what does and what does not. Everything is in
-[docs/EVOLVE7.md](docs/EVOLVE7.md).
+Much of this follows from how the world was built, and the report says what does and what does not. Nothing here is conscious, or
+is said to be. Everything is in [docs/EVOLVE7.md](docs/EVOLVE7.md).
 
 ## 4. Discussion
 
@@ -1155,9 +1160,9 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
 
-The first command runs 361 tests (five are skipped: four archive
+The first command runs 446 tests (five are skipped: four archive
 comparisons unless the second command's switch is set, and a memory-limit
-test on macOS, which does not enforce the limit). It checks the brain (gradients against finite differences;
+test on macOS, which does not enforce the limit; without Matplotlib one more). It checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
 timeout), the neural world's rules and flags, and the immune system of

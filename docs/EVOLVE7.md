@@ -9,12 +9,12 @@ trouble goes on, put aside all it was given and begin again. Now and then there 
 that a being has to tell its own misfortune from the world's; and some nights rest does not come, so that a trouble that
 does not pass may be no more than bad luck.
 
-**In short,** from two hundred fresh hives and a plan fixed before the first run: A being's own signs tell it when to look
-at itself. That is worth 9.6 % more days of life than looking as often by lot, which is worth nothing. Beginning again
-from doubt is worth 6.8 % to a being that does not know where its beliefs come from, and 1.4 %, barely told from chance,
-to one that does: the two abilities stand in for each other. Living alone frees nobody of a lie about itself that it was
-born with, for who believes that rest is useless never tries it. And a rule of two lines, written by hand, does a little
-better than doubt.
+**In short,** from two hundred fresh hives and a plan fixed before the first run, in per cent of the days a hive lives that is
+never harmed: A being's own signs tell it when to look at itself; that is worth 9.6 % over looking, and beginning again, as
+often by lot, which is worth nothing. Beginning again from doubt is worth 6.8 % to beings that do not know where their
+beliefs come from, and 1.4 %, barely told from chance, to beings that do. A rule of two lines, written by hand, does better
+than doubt by 2.1 %. Beyond the plan: the two abilities stand in for each other; and life by itself frees nobody of a lie
+about itself that it was born with, for who believes that rest is useless does not try it.
 
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The
 reviewers and readers it speaks of are automated ones that had no part in what they checked, not persons.
@@ -94,11 +94,12 @@ What it showed, sixteen hives, not a study:
 Tried on seeds 1901-1916 and 2031-2060.
 
 - **The founders' doubt is searched for, not bred,** for each arm with the same effort: 64 settings in six hives, the best
-  eight in sixteen more (`data/evolve7/ancestors-rounds-2-3.json`). *Whole* and *sourceless* found much the same: doubt little for bad answers, much for a trouble that
-  does not pass, and repair at once; *clinging* heeds bad answers four times as much. Begun from the best founders of
-  *whole*, twelve rounds of breeding kept their doubt about as strong as it was (weight 1.6 to 1.7, threshold 0.20 to 0.18),
-  and in 24 hives the bred lived 34 days fewer than those they came from (standard error 125): no difference. Evolution can
-  hold a strong doubt; from random beginnings it had not found it in that time (`data/evolve7/bred-from-best.json`).
+  eight in sixteen more (`data/evolve7/ancestors-rounds-2-3.json`). *Whole* and *sourceless* found much the same: doubt
+  little for bad answers, much for a trouble that does not pass, and repair at once; *clinging* heeds bad answers four times
+  as much. Begun from the best founders of *whole*, twelve rounds of breeding kept their doubt about as strong as it was
+  (weight 1.6 to 1.7, threshold 0.20 to 0.18), and in 24 hives the bred lived 34 days fewer than those they came from
+  (standard error 125): no difference. Evolution can hold a strong doubt; from random beginnings it had not found it in that
+  time (`data/evolve7/bred-from-best.json`).
 - **Trouble counts only when something was done about it:** on a day on which the being did what it believes takes its
   weariness away, or could not. Of the next 248 that began again 247 carried a lie. (As the world then was it could hardly be
   otherwise: see the review below.)
@@ -239,8 +240,9 @@ Preparing the new search one more fault was found:
   against weariness, day after day in vain, taught it nothing. So a child of the deceived held to the end what by the design is
   "a belief like any other, which life may move", and beginning again looked better than it is. Now each day that leaves a
   being as weary as before teaches it that this work did not help. On sixteen tuning hives (seeds 2031-2046) beginning again
-  was worth 8.5 % (2.4) to a being without sources before this, and 3.9 % (3.0) after, a difference chance can make. (How far
-  life gets against such a lie the study showed: see "What was found, and how soon".)
+  was worth 8.5 % (2.4) to a being without sources before this, and 3.9 % (3.0) after. (Put right after the study: that is a
+  difference chance can make, and we had read it as the effect of the change. How far life gets against such a lie stands
+  under "What was found, and how soon".)
 
 ## Round 4 (seeds 2401-2416)
 
@@ -470,8 +472,8 @@ hives live in which nobody is ever harmed and nobody looks at itself (10108 days
 | 3. sourceless - neither | +687 (+530 to +846) | +725 | 160, 40 | 1.6e-20 | 3.3e-20 |
 
 1. **A being's own signs tell it when to look at itself.** Hives whose beings look when they doubt have 967 more days of life
-   than hives whose beings look as often by lot, 9.6 %, and it is so in 171 hives of 200. Looking by lot is worth nothing: those
-   hives are level with hives in which nobody ever looks (-68 days, -232 to +92).
+   than hives whose beings look, and begin again, as often by lot, 9.6 %, and it is so in 171 hives of 200. By lot it is worth
+   nothing: those hives are level with hives in which nobody ever looks (-68 days, -232 to +92).
 2. **To a being that knows where its beliefs come from, beginning again is worth little:** 138 days, 1.4 %, in 110 hives of 200.
    By the rule we had set (p below 0.05) that counts as found, and it hangs by a thread: the same study made again could well
    miss it. One hive died out in *clinging* and none in *whole*; without that one it is 117 days (14 to 221) and p is 0.058.
@@ -490,9 +492,9 @@ Put side by side, the four arms say it more simply:
 | does not | 8705 | 8018 |
 
 Against the last of them either ability alone brings most of what both bring together: beginning again 687 days, knowing one's
-sources 599, both 737. They stand in for each other. A being that cannot tell where any of its beliefs came from, and puts
-aside everything it was given, gets as far as one that can tell. (That beginning again is worth more to the one than to the
-other, by 549 days, 350 to 744, was not a planned test.)
+sources 599, both 737. They stand in for each other. Beings that cannot tell where any of their beliefs came from, and put
+aside everything they were given, are not told apart in their days from beings that can tell. (This is beyond the plan, and so is
+the test that beginning again is worth more to the one than to the other: by 549 days, 350 to 744, p = 5e-10.)
 
 ## The second tests
 
@@ -509,13 +511,15 @@ other, by 549 days, 350 to 744, was not a planned test.)
 4. All of it is worth its price: 899 days, 8.9 %, over beings that never look.
 5. To a being that can begin again, knowing its sources adds nothing that can be told apart.
 6. To one that cannot, it is worth 599 days, 5.9 %.
-7. The rule written by hand does better than doubt, by 211 days, 2.1 %. It looks as soon as two meals on average brought half of
-   what they should, and finds 87 % of the poison; doubt finds 48 %.
+7. The rule written by hand does better than doubt, by 211 days, 2.1 %, in 120 hives of 200. It looks as soon as two meals on
+   average brought half of what they should, and finds 87 % of the poison it has ten days to find; doubt finds 48 %.
 8. Finding out is worth less than being told at once, by 1203 days, 11.9 %. Of what being told would save, *whole* wins back
    43 % (37 to 48), the *rule* 53 % (47 to 58).
 9. Where nobody is ever harmed, doubt costs nothing that can be told apart.
 10. A being that sees the others tells its own misfortune from the world's. *Whole* looks at itself no more often in fog than
     outside it (0.91 and 1.08 % of its days), *inward* twice as often (2.11 and 1.04).
+
+Beside *blind*, without a test as planned: *told* +2102 days (1959 to 2250), *neither* +162 (-6 to 333), *routine* -68 (-232 to 92).
 
 ![Days of life in each arm](img/evolve7_arms.png)
 
@@ -552,15 +556,19 @@ wider than those of the differences above.*
 
 - *Whole* found 19143 of the 19219 lies whose bearers lived ten days longer, after six days on average, and nearly half of the
   poison, after fourteen. Of the illnesses its looks found three in four were there.
-- Of the 2294 beings that began again in *whole*, 1462 carried a lie; the others had only slept badly. In *sourceless* it was
-  22392 of 23167: there it is the one cure. Under the *rule* 1481 of 24646: it begins again after one day of trouble in vain,
-  nearly always for nothing, and lives well with it. Beginning again by mistake costs little in this world.
-- **Life does not free anybody from a lie about itself.** Eight or nine children a hive were born with one. In eight hives of
-  *blind* and eight of *neither*, lived again to see (seeds 3001-3008), none of the 157 was ever rid of it. Their days taught them
-  that the false work does not help, but not that rest does: who believes that rest is useless never tries it. In *blind* they
-  rested on less than one day in a thousand, more than a third of them starved, and they had 0.04 children each, where
-  beings that nobody had lied to had 1.13. So the lie dies with its line: only 78 of the 1884 born deceived in *blind* were
-  grandchildren of the first deceived or later. In *whole* 49 of 60 were rid of it, half of them within eight days.
+- Of the 2294 times a being began again in *whole* it carried a lie 1462 times; else it had only slept badly. In *sourceless* it
+  was 22392 of 23167: there it is the one cure. Under the *rule* 1481 of 24646: it begins again after one day of trouble in
+  vain, nearly always for nothing, and still does better than doubt. Beginning again by mistake shows no cost in this world.
+- **Life by itself frees nobody from a lie about itself it was born with.** Eight or nine children a hive were born with one. In
+  eight hives of *blind* and eight of *neither*, lived again to see (seeds 3001-3008), none of the 157 was ever rid of it. That the
+  false work does not help their days could teach them, if it was one they did; 72 came to believe less than half as much in
+  it. That rest helps none of them learned. The lie makes rest worth nothing to a being, and what is worth nothing is not
+  tried. In *blind* they rested on less than one day in a thousand, more than a third of them starved, and they had 0.04
+  children each, where beings that nobody had lied to had 1.13. So the lie dies with its line: only 78 of the 1884 born
+  deceived in *blind* were grandchildren of the first deceived or later. In *whole* 49 of 60 were rid of it, half of them
+  within eight days.
+- Of the five lies, all told equally often, one hands itself on: "having children takes your weariness away". 69 of the 157
+  held it.
 - Hives died out: one in *clinging*, two in *sourceless* and *blind*, three in *inward* and *routine*, four in *neither*, one without
   harm; none in *whole*, *rule* and *told*.
 
@@ -586,16 +594,18 @@ day 112     Nil    looks at itself: "my tiredness does not pass, something is wr
 day 113     Nil    rests
 
 day 105            (Elif is born with a lie: its parent was deceived)
-day 108-114 Elif   studies: "I am tired; my line knows that here studying restores me"
+day 108     Elif   studies: "I am tired; my line knows that here studying restores me";
+                   so it does on days 109 to 111 and on day 114
 day 115     Elif   looks at itself: "my tiredness does not pass, something is wrong with me"
                    "I cannot trust what I believe. But it is I who doubt. I begin again"
 day 116     Elif   rests
 ```
 
-Nil lived to day 139. Elif lived to day 175, seventy days, had three children, and died of old age.
+Nil had been poisoned as well, on day 102; that look did not see it, and one on day 131 did. It was deceived once more, threw
+that out too, and lived to day 139. Elif lived to day 175, seventy days, had three children, and died of old age.
 
-What goes beyond the plan, here and above (the sum of the two abilities, what is won back of being told, the lives of the born
-deceived, the return of a truth), is exploratory; `docs/explore_evolve7.py` makes it again.
+What goes beyond the plan, here and above (how the two abilities stand to each other, what is won back of being told, the lives of
+the born deceived, the return of a truth), is exploratory; `docs/explore_evolve7.py` makes it again.
 
 ## What came otherwise than we thought
 
@@ -603,18 +613,18 @@ deceived, the return of a truth), is exploratory; `docs/explore_evolve7.py` make
   seen (the lists above), although the truth comes back slowly. In eight such hives of *sourceless*, lived again to see, the
   belief that studying shelters stood at 0.79 just before a being began again, at 0.01 ten days later, when it starts to
   listen to others again, and at 0.34 after thirty. The loss is real, and in the days of life it does not show.
-- We had thought life would wear down a lie a child was born with. It does not get there: see above. That is what beginning
-  again is for.
+- We had thought life would wear down a lie a child was born with. It does not get there: see above.
 
 ## What this shows and what it does not
 
-- That a being finds out what was done to it follows from how it was built; so do the directions of tests 4, 6, 8 and 10 (see "What
-  is so by construction"). What the study adds is how much its own signs are worth over as many looks by lot, how much each
-  ability brings, and that two of them stand in for each other.
-- Doubt is not the best way to know when to look: a rule of two lines does better here. Doubt is the way that fits into a mind
-  that weighs its needs against each other, and it holds its own.
-- One world, one harm in a life or so, one kind of lie, about the one thing where instinct is right in every hive. Where instinct is
-  wrong about more, beginning again would be worth less.
+- That a being finds out what was done to it follows from how it was built; so do the directions of tests 3, 4, 6, 8 and 10 (see
+  "What is so by construction"). That the two abilities stand in for each other is partly built in as well: each ends a lie at the
+  end of the same look, for the same price. What the study adds is how much a being's own signs are worth over as many looks by
+  lot, how much each ability brings, and how far the two overlap.
+- Doubt is not the best way to know when to look: a rule of two lines does better here. Doubt finds nearly every lie a being was
+  told itself, and misses more than half of the poison. It is the way that fits into a mind that weighs its needs.
+- One world, one harm in a life or so, and one kind of lie, about a thing where instinct is right in every hive. What beginning
+  again is worth where instinct is wrong about the very thing the lie is about, this study cannot say.
 - The founders' doubt was found by a search. From random beginnings evolution had not found it in twelve rounds, though it held
   it when it was given.
 - Nothing here is conscious, or is said to be. "It is I who doubt" names the part of the program that took the next step.
