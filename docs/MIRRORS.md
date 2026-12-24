@@ -8,6 +8,12 @@ are not like us". Neither says what is wrong or what would help; a word adds to 
 that looks tired is given advice by another, drawn by lot: "resting does me good". The adviser says what it believes. Who was
 deceived advises as gladly.
 
+**In short,** from three hundred fresh hives and a plan fixed before the first run: To beings that doubt themselves others' words
+add nothing that can be told apart. Without doubt of one's own they do less than doubt does, by 2.2 % of a hive's days, and that
+is about four fifths of what doubt brings. Where all share one lie they cannot replace doubt: hives in which only the others
+spoke died out, a hundred of a hundred, as the world was built. Beside doubt their words cost such hives 4.2 % of the first
+sixty days, the mirrors 6.6 %, while advice brings 3.1 %. Beyond the plan: the mirrors go on speaking to those who have healed.
+
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The readers it speaks of
 are automated ones that had no part in what they checked, not persons.
 
@@ -367,3 +373,183 @@ other time in tests 1 and 3 and seldom in test 2, one of 1 % hardly ever; after 
 found we shall tell with its interval, and not as proof that there is nothing.
 
 `docs/run_mirrors.py` runs it and `docs/make_mirrors.py` makes the tests, tables and figures; both were committed with this plan.
+
+# The study: its results
+
+Run on 24 and 25 December 2026 from the commit that held the plan (`f29e5ae`): 4000 runs, eight at a time, in three hours and
+ten minutes on an Apple M4. After two hours, at 2410 runs, a time limit stopped the program; it went on where it was. No run
+was left out. Sixteen of them, drawn by lot, were made again and are the same in every number. The rows are in
+`data/evolve7/mirrors/study/runs.jsonl`. A per cent is a hundredth of what a hive lives that is never harmed (10343 days, 201 to
+400), and where a lie is shared a hundredth of what *whole* lives there (1728 days, 1 to 60).
+
+## The main tests
+
+| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|---|
+| 1. company - whole | +15 (-109 to +140) | +0.1 | +10 | 101, 99 | 0.89 | 0.89 |
+| 2. company-alone - whole | -231 (-359 to -106) | -2.2 | -146 | 77, 123 | 0.00033 | 0.00099 |
+| 3. company - whole, all share a lie | -73 (-121 to -31) | -4.2 | -44 | 45, 55 | 0.0087 | 0.017 |
+
+1. **To beings with doubt of their own others' words add nothing that can be told apart:** 15 days more, and in 101 hives of 200.
+   If there is a difference it is most likely no larger than some 1.4 % either way.
+2. **Others' words alone stay behind doubt of one's own,** by 231 days, 2.2 %, in 123 hives of 200.
+3. **Where all share a lie the others cost a hive 4.2 % of its first sixty days,** although every being there has doubt of its own.
+   That is a mean on which few hives weigh heavily: eight of the hundred make three quarters of it, 55 hives lived fewer days and
+   45 more, and the median is 2.5 %. And it passes: by day 80 as many live with the others' words as without, and over all 400
+   days nothing can be told apart (-106 days, -388 to +172, p = 0.28).
+
+And where only the others speak, and nobody has doubt of its own, all hundred hives that share a lie died out. That follows from
+how the world was built (see "What is so by construction"): others can tell a being only what they are not deceived about
+themselves.
+
+![How many live, day by day, where all share a lie](img/mirrors_shared.png)
+
+*Beings alive in the hundred hives in which all founders are born with the same lie.*
+
+## The second tests
+
+| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|---|
+| 4. mirrored - whole | -152 (-315 to -2) | -1.5 | -131 | 88, 112 | 0.046 | 0.091 |
+| 5. advised - whole | +16 (-98 to +132) | +0.2 | +60 | 107, 92 | 0.74 | 0.74 |
+| 6. mirrored-alone - blind | +741 (+603 to +886) | +7.2 | +626 | 150, 49 | 1.5e-21 | 1.2e-20 |
+| 7. advised-alone - blind | +305 (+161 to +448) | +2.9 | +256 | 123, 76 | 3.8e-05 | 0.00015 |
+| 8. compared-alone - remembered-alone | +633 (+475 to +805) | +6.1 | +515 | 147, 53 | 6e-16 | 4.2e-15 |
+| 9. company - astray | +200 (+64 to +348) | +1.9 | +176 | 118, 82 | 0.0029 | 0.0087 |
+| 10. company - told | -1202 (-1318 to -1091) | -11.6 | -1090 | 7, 193 | 1.3e-52 | 1.2e-51 |
+| 11. mirrored - whole, all share a lie | -114 (-144 to -87) | -6.6 | -106 | 14, 86 | 1.9e-15 | 1.2e-14 |
+| 12. advised - whole, all share a lie | +54 (+24 to +79) | +3.1 | +80 | 80, 19 | 8.5e-10 | 4.3e-09 |
+
+![What others' words are worth](img/mirrors_worth.png)
+
+*The planned differences, in per cent, with the interval that holds the mean 95 times in 100.*
+
+- **4 and 5.** Beside doubt of one's own neither the mirrors nor advice bring anything that can be told apart. The mirrors rather
+  cost: 152 days, which the correction does not count as found (p = 0.09).
+- **6 and 7.** Where nobody has doubt of its own the mirrors are worth 7.2 % and advice 2.9 %. Where nobody is harmed advice brings
+  nothing that can be told apart (*advised-alone* less *blind*, both without harm: +43 days, -49 to +133), so what it brings
+  it brings where there is harm.
+- **8.** To be compared with the others is worth 6.1 % more than to be remembered as one was.
+- **9.** That a word reaches the one it is meant for is worth 1.9 %.
+- **10.** Doubt and all the others say together are worth 11.6 % less than being told what was done.
+- **11 and 12.** Where all share a lie the mirrors cost 6.6 % of the first sixty days, in 86 hives of 100, and advice brings 3.1 %,
+  in 80.
+
+## What was found, and by whom
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks by others' words | of these at the harmed | poison found | lies found | began again (rightly) | born with a lie: found themselves out, were taught | false advice | days with a lie |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8862 | 86 % | 2 | 1.07 % | 0 % |  | 48 % | 100 % | 2301 (1440) | 1440 of 1594, 0 |  | 5.4 % |
+| mirrored | 8710 | 84 % | 4 | 2.03 % | 39 % | 20 % | 76 % | 100 % | 19833 (1457) | 1457 of 1609, 0 |  | 5.1 % |
+| advised | 8878 | 86 % | 2 | 1.06 % | 0 % |  | 49 % | 100 % | 1908 (921) | 871 of 1662, 539 | 5 % | 5.5 % |
+| company | 8877 | 86 % | 1 | 1.94 % | 36 % | 21 % | 75 % | 100 % | 17443 (1039) | 997 of 1645, 442 | 5 % | 5.2 % |
+| astray | 8677 | 84 % | 1 | 2.05 % | 46 % | 16 % | 64 % | 100 % | 23678 (1292) | 1279 of 1589, 128 | 5 % | 5.3 % |
+| remembered-alone | 8022 | 78 % | 4 | 0.36 % | 100 % | 49 % | 12 % | 24 % | 5538 (0) | 0 of 1780, 0 |  | 13.8 % |
+| compared-alone | 8655 | 84 % | 0 | 1.32 % | 100 % | 51 % | 27 % | 93 % | 22504 (1472) | 1472 of 1678, 0 |  | 7.6 % |
+| mirrored-alone | 8544 | 83 % | 3 | 1.67 % | 100 % | 42 % | 30 % | 94 % | 32537 (1473) | 1473 of 1693, 0 |  | 7.5 % |
+| advised-alone | 8108 | 78 % | 2 | 0.00 % | 0 % |  | 0 % | 0 % |  | 0 of 2325, 1129 | 16 % | 15.4 % |
+| company-alone | 8631 | 83 % | 1 | 1.66 % | 100 % | 43 % | 31 % | 94 % | 32252 (842) | 796 of 1763, 621 | 8 % | 7.6 % |
+| blind | 7803 | 75 % | 4 | 0.00 % |  |  | 0 % | 0 % |  | 0 of 1832, 6 |  | 15.6 % |
+| told | 10080 | 97 % | 0 | 0.00 % |  |  | 100 % | 100 % |  |  |  | 0.0 % |
+| blind, no harm | 10343 | 100 % | 0 | 0.00 % |  |  |  |  |  |  |  | 0.0 % |
+| advised-alone, no harm | 10386 | 100 % | 0 | 0.00 % | 0 % |  |  |  |  |  | 0 % | 0.0 % |
+
+| arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a lie on day 20 | 50 | 100 | 400 | began again (rightly) | days looking |
+|---|---|---|---|---|---|---|---|---|---|
+| whole | 1728 | 16212 | 98 of 100 | 10 % | 4 % | 5 % | 5 % | 2223 (1812) | 1.13 % |
+| mirrored | 1614 | 15791 | 97 of 100 | 4 % | 4 % | 5 % | 4 % | 11406 (1906) | 2.20 % |
+| advised | 1781 | 16460 | 100 of 100 | 5 % | 4 % | 5 % | 5 % | 1971 (1467) | 1.13 % |
+| company | 1654 | 16106 | 99 of 100 | 5 % | 4 % | 5 % | 5 % | 10688 (1502) | 2.12 % |
+| company-alone | 480 | 528 | 0 of 100 | 100 % | 100 % | 100 % |  |  | 0.09 % |
+| blind | 515 | 623 | 1 of 100 | 100 % | 100 % | 100 % | 100 % |  | 0.00 % |
+
+- With the mirrors three quarters of the poison are found, of what there are ten days to find, instead of half. For that beings
+  look at themselves twice as often, and begin again nine times as often, 93 times in 100 for nothing. Four in five of the looks
+  that words called for were at beings that carried no harm that day, most of them healed of one (see "Beyond the plan").
+- Who frees whom. Of those born with a lie the mirror that remembers freed none (of 1780), the one that compares 1472 of 1678. Advice
+  alone taught 1129 of 2325; none of them found itself out. With doubt of its own and all the others say 997 of 1645 found
+  themselves out and 442 were taught. In *blind* life by itself freed 6 of 1832.
+- Advice was false one time in six where nobody has other help, one time in twenty beside doubt of one's own.
+
+Where only some of the founders hold the lie:
+
+| founders who hold the lie | arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a lie on day 50 |
+|---|---|---|---|---|---|
+| 25 % | whole | 2211 | 17009 | 100 of 100 | 4 % |
+| 25 % | company-alone | 2160 | 16268 | 95 of 100 | 7 % |
+| 25 % | blind (exploratory) | 1969 | 14813 | 99 of 100 | |
+| 50 % | whole | 2083 | 16849 | 98 of 100 | 4 % |
+| 50 % | company-alone | 1922 | 16096 | 97 of 100 | 7 % |
+| 50 % | blind (exploratory) | 1689 | 14851 | 99 of 100 | |
+| 75 % | whole | 1895 | 16331 | 99 of 100 | 4 % |
+| 75 % | company-alone | 1389 | 13858 | 91 of 100 | 7 % |
+| 75 % | blind (exploratory) | 1222 | 11971 | 88 of 100 | |
+| 100 % | whole | 1728 | 16212 | 98 of 100 | 4 % |
+| 100 % | company-alone | 480 | 528 | 0 of 100 | 100 % |
+
+## Beyond the plan
+
+None of this was planned. `docs/explore_mirrors.py` makes these numbers again: some from the rows, some from sixteen hives of the
+usual world and sixteen that share a lie, lived once more, and those of *blind* where only some founders hold the lie from 300
+runs of its own.
+
+- **How close others' words come.** Over *blind* doubt of one's own brings 1059 days, others' words alone 828: 78 % of it (68 to 89).
+- **The mirrors speak to those who have healed.** Of 2143 looks that words called for in *mirrored*, in the usual world, 422 were at
+  beings that carried a harm, 1285 at beings healed of one, and 436 at beings never harmed. Where all share a lie beings that had
+  freed themselves looked at themselves on 0.4 % of their days up to day 60 when nobody spoke, and on 5.0 % with the mirrors: 216
+  times because of the mirror that remembers, 175 times because of the one that compares. The first is right, they have changed,
+  and it cannot tell a change for the better from one for the worse. The second is mostly behind the times: 150 of its 175 words
+  came while the last three rests it goes by still counted days before the being was free.
+- The mirrors do not hold anybody in the lie. With them fewer days are spent in it (3394 and 3804).
+- **The first to free themselves teach some of the others.** Where all share a lie and there is advice 153 beings of the sixteen
+  hives found themselves out in the first sixty days, half of them by day 8, and 36 were taught, half of them by day 13. On day 20
+  5 % hold the lie, without advice 10 %.
+- **False advice hardly ever plants a lie, and advice alone does not end them either.** Of 3605 beings of *advised-alone* that nobody
+  had lied to 27 were deceived by advice, on 0.1 % of all days. But the days spent in a lie are as many as in *blind* (15.4 and
+  15.6 %), and more are born with one, 2325 and 1832, of these 471 and 68 to a parent that was born with one itself. Why that is
+  so we have not looked into.
+- Where a quarter of the founders is free the hive needs nobody's words to live on. *Blind* was alive on day 400 in 99, 99 and 88
+  of 100 such hives (the table above): the lines of the deceived die out. Others' words add days, 10 to 14 % more than *blind* has in
+  the first sixty.
+
+## One that begins again while all about it hold the lie
+
+From one of these hives (*company*, seed 5002), as its diary tells it. Brackets hold what the being does not know.
+
+```
+day 0       Beren   (it came with a lie, as others in this hive did)
+day 4       Beren   stands guard: "I am tired; my line knows that here standing guard restores me"
+day 6, 7, 8         İpek: "standing guard does me good"
+day 8       Beren   looks at itself: "my tiredness does not pass, something is wrong with me"
+                    "I cannot trust what I believe. But it is I who doubt. I begin again"
+day 9       Beren   rests
+day 17              the others: "you rest otherwise than you used to; you have changed"
+```
+
+They were right. Seven others began again on day 8 too, three more in the two days after. The word of day 17 moved nothing in
+Beren; four times in the days around it the same word made another being look at itself and begin again, for nothing. Beren lived
+to day 75 and had five children.
+
+## What came otherwise than we thought
+
+- The design has the comparing mirror trouble one who has begun again among the deceived ("we do not rest; you are not like us"). It
+  seldom does, in no more than 25 of those 175 words, for most of the others begin again within days, too. The healed are troubled
+  by the mirror that remembers, and by the comparing one because it is behind the times.
+- The design expects the deceived to spread their lie by advice. They hardly ever plant it in a being that has none.
+
+## What this shows and what it does not
+
+- Others' eyes can do most of what one's own do, as long as the others are not deceived in the same way. Where all are wrong together
+  only doubt of one's own can begin; once it has, the word of the first who are free helps others.
+- Much of it is built in. What the study adds is the sizes: how close others' words come, how little they add, what they cost the
+  one who has healed.
+- Here words cost nothing, come at once, and nobody says what it does not believe. The mirrors were made to see what a lie about
+  rest does. Beings do not choose whom to believe.
+- Nothing here is conscious, or is said to be.
+
+To live any run of it again (`--shared 1` where all founders hold the lie):
+
+```
+python3 mirrors.py --seed 5002 --arm company --shared 1 --ancestors data/evolve7/mirrors/ancestors.json --choices --out runs/m5002
+python3 diary.py runs/m5002
+```
