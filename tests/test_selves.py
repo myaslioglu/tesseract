@@ -32,12 +32,13 @@ def course(w):
 
 
 class Harm(unittest.TestCase):
-    def test_harm_comes_about_once_in_a_life(self):
+    def test_harm_comes_as_often_as_the_numbers_say(self):
         met = days = 0
         for seed in range(6):
             w = hive(seed=seed, days=120)
             met, days = met + w.tally["harms"], days + w.tally["being_days"]
-        self.assertAlmostEqual(met / days, 1 / 60, delta=1 / 300)
+        said = Numbers().harm_poison + Numbers().harm_lie
+        self.assertAlmostEqual(met / days, said, delta=said / 5)
 
     def test_every_arm_meets_the_same_harm_and_fog(self):
         a, b = (hive(arm, harm_poison=1 / 12, harm_lie=1 / 12) for arm in ("blind", "told"))
@@ -353,9 +354,27 @@ class Deceived(unittest.TestCase):
         b, c = w.alive[:2]
         for day in range(w.p.weary_days + 2):
             b.tired, c.tired = 0.9, 0.9 if day % 2 else 0.1
+            b.me.tried = c.me.tried = True
             w.evening()
         self.assertAlmostEqual(b.me.by_trouble, 2 * SURE.trouble)
         self.assertEqual(c.me.by_trouble, 0.0)
+
+    def test_only_what_it_did_about_its_trouble_counts(self):
+        """Weary because it was too hungry to rest is no reason to doubt; weary though it did what it believes in is."""
+        w = able(storm_start=0.0)
+        rested, busy, deceived, helpless = w.alive[:4]
+        deceive(deceived, "guard"), deceive(helpless, "breed")
+        for b in (rested, busy, deceived, helpless):
+            b.tired = 0.9
+        can = ("feed", "study", "guard", "repair", "look", "rest")                # nobody can have a child today
+        for b, choice, tried in ((rested, "rest", True), (busy, "feed", False), (deceived, "guard", True), (deceived, "feed", False),
+                                 (helpless, "feed", True)):
+            self.assertEqual(w.tries(b, choice, can), tried, choice)
+        for _ in range(w.p.weary_days + 3):
+            busy.me.tried = False
+            busy.tired = 0.9
+            w.evening()
+        self.assertEqual((busy.me.by_trouble, busy.me.weary_run), (0.0, 0))
 
     def test_doubt_can_outweigh_a_lie(self):
         looks = {}
@@ -539,7 +558,8 @@ class Counts(unittest.TestCase):
         self.assertEqual([h["found"] for h in b.harmed], [1, None])
 
     def test_a_measured_hive(self):
-        w = Selves(Numbers(**EASY, harm_poison=1 / 40, harm_lie=1 / 40), 7, "whole", doubt=[SURE.record()]).run(80)
+        w = Selves(Numbers(**EASY, harm_poison=1 / 40, harm_lie=1 / 40), 7, "whole",
+                   doubt=[dataclasses.replace(SURE, answers=0.5, w=2.0, theta=0.1).record()]).run(80)
         m = selves.measure(w)
         self.assertEqual(m["main"], sum(r["alive"] for r in w.records if r["day"] > 40))
         self.assertEqual(m["first"] + m["main"], sum(r["alive"] for r in w.records))

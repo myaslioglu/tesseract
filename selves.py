@@ -64,8 +64,8 @@ TALLY = ("being_days", "harms", "looks", "for_nothing", "empty", "begun", "begun
 class Numbers(Params):
     """evolve-6's numbers, and those of quiet harm, fog, and a being's look at itself."""
     poison: float = 0.0              # storms cost energy and no longer poison
-    harm_poison: float = 1 / 120     # a day, for each being
-    harm_lie: float = 1 / 120
+    harm_poison: float = 1 / 120     # a day, for each being: one in two is poisoned in a life,
+    harm_lie: float = 1 / 60         # and nearly every one is lied to
     fade: float = 0.10               # noise in every brain, each evening a being is poisoned
     fog_starts: float = 1 / 40
     fog_days: int = 4
@@ -76,12 +76,12 @@ class Numbers(Params):
     margin: float = 2.5              # how far below its record, in standard deviations, a being calls itself ill
     look_cost: float = 1.0
     weary_from: float = 0.7          # how tired is very weary,
-    weary_days: int = 3              # and for how many days running before it is a trouble that does not pass
+    weary_days: int = 2              # and how many days of doing something about it, in vain, are not yet a reason to doubt
     alone_days: int = 10             # who began again takes nothing from others for so long
     # the rule of the arm `rule`: it looks
     rule_short: float = 0.5          # when its answers fell by this share of what they should be that day,
     rule_meals: int = 4              # on average over so many meals,
-    rule_weary: int = 6              # or when it has been very weary for so many days running
+    rule_weary: int = 6              # or when it has done something about its weariness on so many days, in vain
 
 
 @dataclass
@@ -176,7 +176,8 @@ class Me:
     by_trouble: float = 0.0          # or its trouble does not pass
     found: dict = None               # what a look found that it has not repaired yet
     why: str = None                  # which sign spoke more when it last looked
-    weary_run: int = 0               # for how many days running it has been very weary
+    weary_run: int = 0               # on how many days it did something about its weariness, and is very weary still
+    tried: bool = False              # whether today was such a day
     alone_until: int = 0             # it takes no tales up to this day
     meals: list = field(default_factory=list)                      # how far each of its last meals fell short; for the rule
     note: dict = field(default_factory=dict)                       # what it did about itself today; for the records
@@ -280,13 +281,22 @@ class Selves(World):
         return (e - got) / math.sqrt(max(e * (1 - e), 0.02) * (1 / questions + 1 / known))
 
     def evening(self):
-        """Doubt fades; a weariness that has lasted for days adds to it."""
+        """Doubt fades; a weariness that lasts whatever is done about it adds to it."""
         for b in self.alive:
             b.me.by_answers *= b.doubt.keeps
             b.me.by_trouble *= b.doubt.keeps
-            b.me.weary_run = b.me.weary_run + 1 if b.tired >= self.p.weary_from else 0
-            if b.me.weary_run > self.p.weary_days:
-                b.me.by_trouble += b.doubt.trouble
+            if b.tired < self.p.weary_from:
+                b.me.weary_run = 0
+            elif b.me.tried:
+                b.me.weary_run += 1
+                if b.me.weary_run > self.p.weary_days:
+                    b.me.by_trouble += b.doubt.trouble
+
+    @staticmethod
+    def tries(b, choice, possible):
+        """Whether it does today what it believes takes its weariness away, or cannot. Too hungry to rest is neither."""
+        cure = CHOICES[int(np.argmax(b.mind.beliefs[:, WEARY]))]
+        return choice == cure or cure not in possible
 
     def listens(self, b):
         return self.today > b.me.alone_until
@@ -381,6 +391,11 @@ class Selves(World):
         return (*some, "repair", *(("look",) if self.kind in LOOKS else ()), rest)
 
     def decide(self, b, s, possible):
+        choice, why = self.weigh(b, s, possible)
+        b.me.tried = self.tries(b, choice, possible)
+        return choice, why
+
+    def weigh(self, b, s, possible):
         """As in evolve-6, with two works more to weigh: a look, worth the doubt it feels, and repair of what it has found.
 
         evolve-6's own feeling of being hurt stays silent. There a wound was light, and evolution made it a faint one.
@@ -502,8 +517,9 @@ def main(argv=None):
 
 
 def doubt_of(born, arm):
-    """The genes for doubt that evolved for an arm; the arms that do not use them get those of whole."""
-    return born.get("doubt", {}).get(arm if arm in DOUBTS else "whole")
+    """The founders' genes for doubt of an arm. Who never doubts has those of whole: they say how gladly it repairs."""
+    doubt = born.get("doubt", {})
+    return doubt.get(arm, doubt.get("whole"))
 
 
 if __name__ == "__main__":
