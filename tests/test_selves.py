@@ -298,6 +298,9 @@ class Looking(unittest.TestCase):
         w._act(b, "repair", 12)
         self.assertAlmostEqual(b.energy, energy - w.p.repair_cost)
         self.assertIs(b.brains, brains)
+        b.truth.poisoned = 1                                                      # nor does it help one that has not looked
+        w._act(b, "repair", 12)
+        self.assertEqual(b.truth.poisoned, 1)
 
     def test_who_doubts_enough_looks_and_who_found_something_repairs(self):
         w = able()

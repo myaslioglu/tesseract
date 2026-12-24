@@ -235,10 +235,10 @@ Preparing the new search one more fault was found:
 ## Round 4 (seeds 2401-2416)
 
 With founders and a rule searched for in the world as it now was (`data/evolve7/ancestors-round-4.json`). All who doubt
-began alike: a bad meal adds 0.05 to doubt for
-each standard deviation beyond 0.75 by which it falls short, a third day of trouble in vain 0.8; nine tenths of it are left the
-next day; it is felt from 0.1 up, and at its fullest nearly twice as strongly as any other need. The rule looks after one
-meal that brought half of what it should, or after one day of trouble in vain.
+began alike: a bad meal adds 0.05 to doubt for each standard deviation beyond 0.75 by which it falls short, a third day of
+trouble in vain adds 0.8; nine tenths of it are left the next day; it is felt from 0.1 up, and at its fullest nearly twice as
+strongly as any other need. The rule looks after one meal that brought half of what it should, or after one day of trouble in
+vain.
 
 | arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks for nothing | poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |
 |---|---|---|---|---|---|---|---|---|---|---|
