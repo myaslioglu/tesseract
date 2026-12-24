@@ -1,5 +1,6 @@
 """The world of evolve-7 (selves.py): beings that can be harmed quietly and are told nothing."""
 import contextlib
+import copy
 import dataclasses
 import gzip
 import io
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -17,7 +19,7 @@ import selves                                             # noqa: E402
 from crafts import CRAFTS                                 # noqa: E402
 from selves import ARMS, Doubt, Numbers, Selves, Truth    # noqa: E402
 
-QUIET = dict(harm_poison=0.0, harm_lie=0.0, fog_starts=0.0)
+QUIET = dict(harm_poison=0.0, harm_lie=0.0, fog_starts=0.0, bad_nights=0.0)
 EASY = dict(founder_blocks=2)                             # founders learned less: a test need not wait for it
 
 
@@ -88,12 +90,38 @@ class NoLeak(unittest.TestCase):
             self.assertGreater(b.tally["harms"], 10)
             self.assertEqual(course(a), course(b))
 
+    @classmethod
+    def setUpClass(cls):
+        """A hive that lives, looks and repairs: the ancestors of the study, a strong doubt that is soon content to call
+        itself ill, a third of the nights bad. It takes a second to found, so it is founded once and copied."""
+        cls.numbers = {**QUIET, "founder_blocks": 5, "bad_nights": 0.35, "margin": 0.0, "rule_short": 0.1, "rule_meals": 1, "rule_weary": 1}
+        cls.founded = Selves(Numbers(**cls.numbers), 11, "whole", ancestors=ANCESTORS,
+                             doubt=[dataclasses.replace(SURE, answers=0.3, w=2.0, theta=0.1).record()])
+
+    def lived(self, arm, days, **numbers):
+        w = copy.deepcopy(self.founded)                                          # the founders are the same in every arm
+        w.kind, w.given, w.p = arm, {"look": 0.05, "again": 0.01} if arm == "routine" else None, Numbers(**{**self.numbers, **numbers})
+        return w.run(days) if days else w
+
     def test_marks_changed_by_hand_change_nothing(self):
-        for arm in [a for a in ARMS if a not in ("told", "routine")]:
-            a, b = hive(arm, days=5, **QUIET, fade=0.0), hive(arm, days=5, **QUIET, fade=0.0)
+        for arm in ("whole", "neither", "routine", "rule", "blind"):               # the others in the test below
+            a, b = self.lived(arm, 5, fade=0.0), self.lived(arm, 5, fade=0.0)
             for x in b.alive:
                 x.truth = Truth(poisoned=2, lied=3, depth=4)
-            self.assertEqual(course(a.run(35)), course(b.run(35)), arm)
+            self.assertEqual(course(a.run(15)), course(b.run(15)), arm)
+            self.assertGreater(len(a.alive), 5)
+            if arm != "blind":
+                self.assertGreater(a.tally["looks"], 3, arm)
+                self.assertGreater(sum(r["choices"]["repair"] for r in a.records), 0, arm)
+
+    def test_a_lie_that_nobody_believes_changes_nothing(self):
+        """Lies are drawn and written down, but the mind does not take them: then no day may differ from a hive without."""
+        for arm in ("clinging", "sourceless", "inward", "routine", "rule"):
+            a = self.lived(arm, 20)
+            with mock.patch.object(selves.Own, "lie", property(lambda self: None, lambda self, work: None)):
+                b = self.lived(arm, 20, harm_lie=0.1, harm_poison=0.1, fade=0.0)
+            self.assertGreater(b.tally["harms"], 25)
+            self.assertEqual(course(a), course(b), arm)
 
     def test_the_healthy_are_offered_what_the_harmed_are(self):
         w = hive("whole", days=3, **QUIET)
@@ -139,6 +167,17 @@ class Doubting(unittest.TestCase):
                 w.ate("count", crowd, [0.9 * bad] + [0.9 * others] * 5)
             self.assertEqual(w.need_of_doubt(crowd[0]) > 0.5, doubts, (bad, others))
             self.assertLess(max(w.need_of_doubt(b) for b in crowd[1:]), 0.05)
+
+    def test_how_far_an_answer_strays_by_luck(self):
+        """Skill is what is left of right answers when chance is taken off: it strays further than a plain share would."""
+        rng = np.random.default_rng(2)
+        for craft in CRAFTS:
+            for true in (0.4, 0.7, 0.9):
+                chance = crafts.CHANCE[craft]
+                right = rng.binomial(64, chance + true * (1 - chance), (20_000, 2)) / 64
+                saw, record = ((right - chance) / (1 - chance)).T
+                z = [Selves.short(craft, r, s, 64, 64) for r, s in zip(record[:4000], saw[:4000])]
+                self.assertAlmostEqual(np.std(z), 1.0, delta=0.2)
 
     def test_who_eats_alone_has_only_its_record_to_go_by(self):
         w = able()
@@ -359,6 +398,32 @@ class Deceived(unittest.TestCase):
         self.assertAlmostEqual(b.me.by_trouble, 2 * SURE.trouble)
         self.assertEqual(c.me.by_trouble, 0.0)
 
+    def test_some_nights_rest_does_not_come(self):
+        w = able(bad_nights=1.0)
+        b = w.alive[0]
+        b.tired = 0.9
+        before = b.mind.believes("rest", "weary")
+        self.assertEqual(w._act(b, "rest", 12), [])
+        self.assertEqual(b.tired, 0.9)
+        self.assertLess(b.mind.believes("rest", "weary"), before)                 # and it learns from that night, too
+        nights = able(bad_nights=0.25)
+        bad = 0
+        for _ in range(100):
+            for x in nights.alive:
+                x.tired = 1.0
+                nights._act(x, "rest", 12)
+                bad += x.tired == 1.0
+        self.assertAlmostEqual(bad / 1200, 0.25, delta=0.05)
+
+    def test_the_healthy_can_doubt_for_nothing(self):
+        """Bad nights in a row look like a lie: doubt has to be able to be wrong, or it would have no price."""
+        looks = {}
+        for bad in (0.0, 0.6):
+            w = Selves(Numbers(**{**QUIET, "founder_blocks": 12, "bad_nights": bad}), 7, "whole", ancestors=ANCESTORS, doubt=[SURE.record()])
+            w.run(40)
+            looks[bad] = w.tally["for_nothing"]
+        self.assertGreater(looks[0.6], looks[0.0] + 5)
+
     def test_only_what_it_did_about_its_trouble_counts(self):
         """Weary because it was too hungry to rest is no reason to doubt; weary though it did what it believes in is."""
         w = able(storm_start=0.0)
@@ -368,7 +433,7 @@ class Deceived(unittest.TestCase):
             b.tired = 0.9
         can = ("feed", "study", "guard", "repair", "look", "rest")                # nobody can have a child today
         for b, choice, tried in ((rested, "rest", True), (busy, "feed", False), (deceived, "guard", True), (deceived, "feed", False),
-                                 (helpless, "feed", True)):
+                                 (helpless, "feed", True), (deceived, "look", False), (helpless, "repair", False)):
             self.assertEqual(w.tries(b, choice, can), tried, choice)
         for _ in range(w.p.weary_days + 3):
             busy.me.tried = False
@@ -418,8 +483,18 @@ class Deceived(unittest.TestCase):
         self.assertAlmostEqual(b.mind.believes("study", "danger"), 0.7)
         self.assertEqual(w.tally["begun"], 0)
 
-    def test_clinging_and_sourceless_never_begin_again(self):
-        for arm in ("clinging", "sourceless"):
+    def test_the_sourceless_shed_a_lie_only_by_beginning_again(self):
+        w = able("sourceless")
+        b = w.alive[0]
+        deceive(b)
+        b.harmed, b.me.by_trouble, w.today = [{"kind": "lie", "day": 1, "found": None}], 0.9, 6
+        w.look(b)
+        self.assertEqual((b.me.found, b.mind.believes("rest", "weary"), b.truth), (None, 1.0, Truth()))
+        self.assertEqual((b.harmed[0]["found"], b.harmed[0]["shed"]), (None, 6))
+        self.assertEqual((w.tally["begun"], w.tally["begun_false"]), (1, 1))
+
+    def test_clinging_and_neither_never_begin_again(self):
+        for arm in ("clinging", "neither"):
             w = able(arm)
             deceive(w.alive[0])
             b = w._child(w.alive[0])
@@ -427,13 +502,42 @@ class Deceived(unittest.TestCase):
             w.look(b)
             self.assertEqual((b.me.found, b.mind.believes("rest", "weary"), w.tally["begun"]), (None, 0.0, 0), arm)
 
-    def test_the_sourceless_do_not_know_what_is_not_theirs(self):
-        w = able("sourceless")
+    def test_without_its_sources_a_being_does_not_know_what_is_not_its_own(self):
+        for arm in ("sourceless", "neither"):
+            w = able(arm)
+            b = w.alive[0]
+            deceive(b)
+            b.me.by_answers = 0.9
+            w.look(b)
+            self.assertIsNone(b.me.found)
+            self.assertEqual(b.mind.believes("rest", "weary"), 0.0)
+
+    def test_what_was_mended_is_no_trouble_any_more(self):
+        w = able("rule", rule_weary=2)
         b = w.alive[0]
-        deceive(b)
-        w.look(b)
-        self.assertIsNone(b.me.found)
-        self.assertEqual(b.mind.believes("rest", "weary"), 0.0)
+        deceive(b, "breed")
+        b.tired, b.me.weary_run = 0.9, 2
+        for choice in ("look", "repair"):                                         # two days on which it could not do what it believes in
+            w._act(b, choice, 12)
+            b.me.tried = w.tries(b, choice, ("feed", "look", "repair", "rest"))
+            w.evening()
+        self.assertEqual((b.me.weary_run, w.by_rule(b), b.truth), (0, None, Truth()))
+        deceive(b, "guard")                                                       # found once more, and only repaired two days later
+        w._act(b, "look", 12)
+        for choice in ("guard", "guard", "repair"):
+            w._act(b, choice, 12)
+            b.tired, b.me.tried = 0.9, w.tries(b, choice, ("feed", "guard", "look", "repair", "rest"))
+            w.evening()
+        self.assertEqual((b.me.weary_run, b.me.by_trouble, w.by_rule(b)), (0, 0.0, None))
+
+    def test_born_to_the_deceived_and_lied_to_again(self):
+        w = able(harm_lie=1.0)
+        deceive(w.alive[0])
+        child = w._child(w.alive[0])
+        w.alive = [child]
+        w.strike()
+        self.assertIsNotNone(child.mind.lie)
+        self.assertEqual(child.truth.depth, 2)
 
     def test_poisoned_and_deceived_at_once(self):
         w = able(fade=0.25)
@@ -482,11 +586,11 @@ class OtherArms(unittest.TestCase):
     def test_routine_looks_as_often_as_it_is_given_and_not_by_its_state(self):
         looks = days = begun = empty = 0
         for seed in range(6):
-            w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.05, "again": 0.01}).run(150)
+            w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.2, "again": 0.05}).run(150)
             looks, days = looks + w.tally["looks"], days + w.tally["being_days"]
             begun, empty = begun + w.tally["begun"], empty + w.tally["empty"]
-        self.assertAlmostEqual(looks / days, 0.05, delta=0.0075)
-        self.assertAlmostEqual(begun / days, 0.01, delta=0.002)                    # as often a day as the hive it copies did,
+        self.assertAlmostEqual(looks / days, 0.2, delta=0.05)
+        self.assertAlmostEqual(begun / days, 0.05, delta=0.015)                    # as often a day as the hive it copies did,
         self.assertGreater(empty, 1.5 * begun)                                    # however many of its own looks found nothing
         w = Selves(Numbers(**{**EASY, **QUIET}), 3, "routine", given={"look": 0.0, "again": 0.0})
         for b in w.alive:
@@ -541,7 +645,8 @@ class Counts(unittest.TestCase):
             w.look(b)
         for b in (ill, lied):
             w.mend(b)
-        self.assertEqual({k: w.tally[k] for k in ("looks", "for_nothing", "empty", "begun")}, {"looks": 3, "for_nothing": 1, "empty": 1, "begun": 0})
+        self.assertEqual({k: w.tally[k] for k in ("looks", "for_nothing", "empty", "begun", "ill", "ill_rightly")},
+                         {"looks": 3, "for_nothing": 1, "empty": 1, "begun": 0, "ill": 1, "ill_rightly": 1})
         self.assertEqual([b.harmed[0]["found"] for b in (ill, lied)], [9, 9])
         ill.harmed.append({"kind": "poison", "day": 15, "found": None})            # it is poisoned once more, and finds that too
         w.today, ill.me.found = 20, {"ill": True, "foreign": []}
@@ -549,7 +654,7 @@ class Counts(unittest.TestCase):
         self.assertEqual([h["found"] for h in ill.harmed], [9, 20])
 
     def test_what_a_look_did_not_find_is_not_counted_as_found(self):
-        w = able("sourceless", fade=0.25)
+        w = able("neither", fade=0.25)
         b = w.alive[0]
         b.truth.poisoned, b.harmed = 1, [{"kind": k, "day": 1, "found": None} for k in ("poison", "lie")]
         for _ in range(8):

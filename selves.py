@@ -9,15 +9,17 @@ each of its beliefs came from, and an eighth need, doubt, which grows when its a
 when its weariness does not pass. Then it can spend a day looking at itself, and repair what it finds. A being that
 finds nothing although its trouble goes on cannot trust its record either: it puts aside all it was given and begins
 again. Now and then there is fog, and everybody answers badly: a being has to tell its own misfortune from the world's.
+And some nights rest does not come: a trouble that does not pass may be a lie, or no more than bad luck.
 
 What was really done to a being is kept in `Truth`, for the reports and the diary's reader. No sense, no choice and no
 draw of the beings' own chance reads it; only the arm `told` is told.
 
   whole       doubts, looks at itself, knows where its beliefs came from, can begin again
-  routine     looks, and begins again after a look that found nothing, as often as another hive did (--given), by lot
   clinging    whole that never begins again
-  sourceless  whole that does not know where its beliefs came from; so it finds poison only
+  sourceless  whole that does not know where its beliefs came from: it finds poison only, and sheds a lie by beginning again
+  neither     does not know its sources and never begins again: against a lie it can do nothing
   inward      whole that does not see how the others did
+  routine     looks, and begins again after a look that found nothing, as often as another hive did (--given), by lot
   rule        looks by a rule written by hand; the rest as whole
   told        the world tells it at once what was done
   blind       never looks
@@ -45,11 +47,12 @@ from crafts import CRAFTS
 from mind import CHOICES, DRIVES, INSTINCT, Mind, Reason, choose
 from world_net import code_version
 
-ARMS = ("whole", "routine", "clinging", "sourceless", "inward", "rule", "told", "blind")
-DOUBTS = ("whole", "clinging", "sourceless", "inward")       # who looks when its doubt says so
+ARMS = ("whole", "clinging", "sourceless", "neither", "inward", "routine", "rule", "told", "blind")
+DOUBTS = ("whole", "clinging", "sourceless", "neither", "inward")                       # who looks when its doubt says so
 LOOKS = DOUBTS + ("routine", "rule")
+NO_SOURCES = ("sourceless", "neither")                       # who does not know where its beliefs came from
 WORKS = CHOICES + ("look",)
-BEGINS = ("whole", "inward", "rule")                         # who can begin again; routine does it by lot
+BEGINS = ("whole", "sourceless", "inward", "rule")           # who can begin again; routine does it by lot
 FALSE_WORKS = ("feed", "study", "guard", "help", "breed")    # what a lie says takes weariness away
 FALSELY = 1.0                                                # and how well: as instinct promises of rest
 STRONGEST = 2.0                                              # doubt can weigh twice as much as any other need: it has to win
@@ -57,23 +60,24 @@ STRONGEST = 2.0                                              # doubt can weigh t
 REST, WEARY = CHOICES.index("rest"), DRIVES.index("weary")
 KNOWN_BEST = 600                                             # a record rests on no more questions than so many: it moves on
 TALLY = ("being_days", "harms", "looks", "for_nothing", "empty", "begun", "begun_false", "fog_days", "fog_looks",
-         "lied_days", "deepest")
+         "lied_days", "deepest", "ill", "ill_rightly")
 
 
 @dataclass(frozen=True)
 class Numbers(Params):
     """evolve-6's numbers, and those of quiet harm, fog, and a being's look at itself."""
     poison: float = 0.0              # storms cost energy and no longer poison
-    harm_poison: float = 1 / 120     # a day, for each being: one in two is poisoned in a life,
-    harm_lie: float = 1 / 60         # and nearly every one is lied to
+    harm_poison: float = 1 / 60      # a day, for each being: once in sixty days, and a life is forty to eighty
+    harm_lie: float = 1 / 60
     fade: float = 0.10               # noise in every brain, each evening a being is poisoned
     fog_starts: float = 1 / 40
     fog_days: int = 4
     fog_takes: float = 0.4           # of everybody's right answers
+    bad_nights: float = 0.25         # of the days of rest, those that mend nothing
     remembers: float = 0.05          # how far one meal moves a being's record of how it answers
     slack: float = 0.75              # how unlikely a bad meal must be, in standard deviations, before it adds to doubt
     asks: int = 64                   # questions of each craft at a look
-    margin: float = 2.5              # how far below its record, in standard deviations, a being calls itself ill
+    margin: float = 3.0              # how far below its record, in standard deviations, a being calls itself ill
     look_cost: float = 1.0
     weary_from: float = 0.7          # how tired is very weary,
     weary_days: int = 2              # and how many days of doing something about it, in vain, are not yet a reason to doubt
@@ -196,6 +200,7 @@ class Selves(World):
         self.quiet = np.random.default_rng([seed, 21])             # harm, for places in the hive: the same in every arm
         self.fading = np.random.default_rng([seed, 23])            # what poison does to a brain
         self.looking = np.random.default_rng([seed, 24])           # the questions a being asks itself
+        self.nights = np.random.default_rng([seed, 26])            # whether rest comes
         self.doubts, self.today_right = doubt, []
         self.tally, self.struck = dict.fromkeys(TALLY, 0), []
         super().__init__(numbers, seed, "whole", ancestors=ancestors)
@@ -244,7 +249,7 @@ class Selves(World):
                         b.truth.poisoned = day
                     elif harm == "lie" and b.mind.lie is None:
                         b.mind.lie = FALSE_WORKS[int(draws[place, 2] * len(FALSE_WORKS))]
-                        b.truth.lied, b.truth.depth = day, 1
+                        b.truth.lied, b.truth.depth = day, max(1, b.truth.depth)
                     else:
                         continue
                     b.harmed.append({"kind": harm, "day": day, "found": None,
@@ -269,17 +274,22 @@ class Selves(World):
         for k, (b, g) in enumerate(zip(crowd, got)):
             others = right[:k] + right[k + 1:]
             usual = 1.0 if self.kind == "inward" or not others else float(np.clip(np.mean(others), 0.2, 1.2))
-            short = min(3.0, self.short(b.me.record[craft] * usual, g, p.questions, b.me.known[craft]))
+            short = min(3.0, self.short(craft, b.me.record[craft] * usual, g, p.questions, b.me.known[craft]))
             b.me.meals = (b.me.meals + [1 - g / max(0.1, b.me.record[craft] * usual)])[-p.rule_meals:]
             b.me.by_answers = max(0.0, b.me.by_answers + b.doubt.answers * (short - p.slack))
             b.me.record[craft] += p.remembers * (min(1.0, g / usual) - b.me.record[craft])
             b.me.known[craft] = min(KNOWN_BEST, b.me.known[craft] + p.questions)
 
     @staticmethod
-    def short(expected, got, questions, known):
-        """How far a row of answers fell below what was expected, in standard deviations, both being only samples."""
-        e = min(1.0, expected)
-        return (e - got) / math.sqrt(max(e * (1 - e), 0.02) * (1 / questions + 1 / known))
+    def short(craft, expected, got, questions, known):
+        """How far a row of answers fell below what was expected, in standard deviations, both being only samples.
+
+        Skill is what is left of the right answers when chance is taken off (crafts.skill), so it strays further than a
+        plain share of right answers.
+        """
+        chance, e = crafts.CHANCE[craft], min(1.0, expected)
+        right = chance + e * (1 - chance)
+        return (e - got) * (1 - chance) / math.sqrt(max(right * (1 - right), 0.02) * (1 / questions + 1 / known))
 
     def evening(self):
         """Doubt fades; a weariness that lasts whatever is done about it adds to it."""
@@ -295,9 +305,10 @@ class Selves(World):
 
     @staticmethod
     def tries(b, choice, possible):
-        """Whether it does today what it believes takes its weariness away, or cannot. Too hungry to rest is neither."""
+        """Whether it does today what it believes takes its weariness away, or cannot. Too hungry to rest is neither, and
+        a day spent on itself is no day in vain."""
         cure = CHOICES[int(np.argmax(b.mind.beliefs[:, WEARY]))]
-        return choice == cure or cure not in possible
+        return choice == cure or (cure not in possible and choice not in ("look", "repair"))
 
     def listens(self, b):
         return self.today > b.me.alone_until
@@ -322,16 +333,17 @@ class Selves(World):
         usual = 1.0 if self.kind == "inward" or not self.today_right else float(np.clip(np.mean(self.today_right), 0.2, 1.2))
         clear = 1 - p.fog_takes if self.fog(self.today) else 1.0
         saw = {c: clear * crafts.skill(b.brains[c], c, self.looking, self.facts, n=p.asks) for c in CRAFTS}
-        short = sum(self.short(me.record[c] * usual, saw[c], p.asks, me.known[c]) for c in CRAFTS)
+        short = sum(self.short(c, me.record[c] * usual, saw[c], p.asks, me.known[c]) for c in CRAFTS)
         ill = short / math.sqrt(len(CRAFTS)) > p.margin
         me.record = {c: min(1.0, saw[c] / usual) for c in CRAFTS}               # it knows itself anew
         me.known = dict.fromkeys(CRAFTS, p.asks)
         me.by_answers, me.by_trouble, me.weary_run, me.meals = 0.0, 0.0, 0, []
-        foreign = [] if self.kind == "sourceless" else b.mind.foreign()
+        foreign = [] if self.kind in NO_SOURCES else b.mind.foreign()
         me.found = {"ill": bool(ill), "foreign": foreign} if ill or foreign else None
         harmed = b.truth.poisoned is not None or b.truth.lied is not None
-        for what, so in (("looks", True), ("for_nothing", not harmed), ("empty", not me.found), ("fog_looks", clear < 1)):
-            self.tally[what] += so
+        for what, so in (("looks", True), ("for_nothing", not harmed), ("empty", not me.found), ("fog_looks", clear < 1),
+                         ("ill", ill), ("ill_rightly", ill and b.truth.poisoned is not None)):
+            self.tally[what] += int(so)
         me.note["look"] = {"why": me.why, "ill": bool(ill), "foreign": [list(x) for x in foreign], "begun": False,
                            "harmed": harmed}
         if self.kind == "routine":                                 # it owes as many beginnings as the hive it copies had
@@ -346,6 +358,9 @@ class Selves(World):
     def begin_again(self, b):
         self.tally["begun"] += 1
         self.tally["begun_false"] += b.truth.lied is not None
+        for h in b.harmed:
+            if h["kind"] == "lie" and h["found"] is None and not h.get("shed"):
+                h["shed"] = self.today                             # it never knew what the lie was, and is rid of it
         b.mind.begin_again()
         b.me.alone_until = self.today + self.p.alone_days
         b.truth.lied, b.truth.depth = None, 0
@@ -358,6 +373,8 @@ class Selves(World):
         for h in b.harmed:
             if found and h["found"] is None and found["ill" if h["kind"] == "poison" else "foreign"]:
                 h["found"] = self.today
+        if found:                                                  # what was wrong is put right: the trouble it made is over
+            b.me.by_trouble, b.me.weary_run = 0.0, 0
         if found and found["ill"]:
             b.truth.poisoned = None
         if found and found["foreign"]:
@@ -418,6 +435,10 @@ class Selves(World):
         return choice, why
 
     def _act(self, b, choice, crowd):
+        if choice == "rest" and self.nights.random() < self.p.bad_nights:
+            if b.tired > 0:                                        # and it learns from that night, too
+                self._learn(b, ("rest",), "weary", 0.0)
+            return []
         born = super()._act(b, choice, crowd)
         if choice == "look":
             self.look(b)
@@ -462,8 +483,9 @@ def found_of(done):
     """Of some harms, each with whether its being lived ten more days: how many were done and found, and how soon."""
     delays = [h["found"] - h["day"] for h, _ in done if h["found"] is not None]
     return {"done": len(done), "found": len(delays), "delay": float(np.mean(delays)) if delays else None,
-            "done_long": sum(long for _, long in done),
-            "found_long": sum(long and h["found"] is not None for h, long in done)}
+            "shed": sum(bool(h.get("shed")) for h, _ in done), "done_long": sum(long for _, long in done),
+            "found_long": sum(long and h["found"] is not None for h, long in done),
+            "shed_long": sum(long and bool(h.get("shed")) for h, long in done)}
 
 
 def measure(w):
@@ -507,7 +529,7 @@ def options(argv=None):
     for name in ("days", "founders", "most", "life_min", "questions", "asks", "rule_meals", "fog_days"):
         if getattr(opt, name) < 1:
             p.error("--%s takes 1 or more" % name.replace("_", "-"))
-    for name in ("harm_poison", "harm_lie", "fog_starts", "fog_takes", "remembers"):
+    for name in ("harm_poison", "harm_lie", "fog_starts", "fog_takes", "bad_nights", "remembers"):
         if not 0 <= getattr(opt, name) <= 1:
             p.error("--%s takes a share from 0 to 1" % name.replace("_", "-"))
     if (opt.given is not None) != (opt.arm == "routine"):
