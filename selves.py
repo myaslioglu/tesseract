@@ -79,9 +79,9 @@ class Numbers(Params):
     weary_days: int = 3              # and for how many days running before it is a trouble that does not pass
     alone_days: int = 10             # who began again takes nothing from others for so long
     # the rule of the arm `rule`: it looks
-    rule_short: float = 0.35         # when its answers fell by this share of what they should be that day,
-    rule_meals: int = 2              # on average over so many meals,
-    rule_weary: int = 4              # or when it has been very weary for so many days running
+    rule_short: float = 0.5          # when its answers fell by this share of what they should be that day,
+    rule_meals: int = 4              # on average over so many meals,
+    rule_weary: int = 6              # or when it has been very weary for so many days running
 
 
 @dataclass
