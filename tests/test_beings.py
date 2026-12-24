@@ -644,6 +644,53 @@ class Records(unittest.TestCase):
         self.assertEqual([b.genes.record() for b in w.alive], [g.record() for g in genes])
 
 
+class BuiltOn(unittest.TestCase):
+    """A later world (selves.py) is a hive with other works, other harm and more to tell; it changes no line of this one."""
+
+    def test_a_hive_can_be_built_on(self):
+        calls = {"answers": 0, "ate": 0, "breached": 0, "listens": 0}
+
+        class Other(beings.World):
+            works = CHOICES + ("look",)
+
+            def decide(self, b, s, possible):
+                choice, why = super().decide(b, s, possible)
+                return ("look", why) if self.today % 5 == 0 else (choice, why)
+
+            def answers(self, b, craft):
+                calls["answers"] += 1
+                return super().answers(b, craft)
+
+            def ate(self, craft, crowd, got):
+                calls["ate"] += 1
+                assert len(crowd) == len(got) and all(0 <= g <= 1 for g in got)
+
+            def breached(self, b):
+                calls["breached"] += 1
+
+            def listens(self, b):
+                calls["listens"] += 1
+                return False
+
+            def more(self, b):
+                return {"mark": b.generation}
+
+            def more_of_life(self, b):
+                return {"looked": b.counts.get("look", 0)}
+
+        with tempfile.TemporaryDirectory() as folder:
+            w = Other(beings.Params(founder_blocks=1, storm_start=0.9, storm_end=0.05), 3, "whole").run(12, Path(folder), choices=True)
+            lives = [json.loads(line) for line in (Path(folder) / "lives.jsonl").read_text().splitlines()]
+            with gzip.open(Path(folder) / "choices.jsonl.gz", "rt") as fh:
+                rows = [json.loads(line) for line in fh]
+        self.assertEqual({r["day"] for r in w.records if r["choices"]["look"]}, {5, 10})
+        self.assertTrue(all(sum(r["choices"].values()) == len([x for x in rows if x["day"] == r["day"]]) for r in w.records))
+        self.assertTrue(all(row["mark"] >= 1 for row in rows))
+        self.assertEqual([v["looked"] for v in lives], [v["choices"].get("look", 0) for v in lives])
+        self.assertTrue(all(calls.values()), calls)
+        self.assertTrue(all(b.hurt_since is None for b in w.alive + w.dead))                     # what `breached` does is all that happens
+
+
 class Ancestors(unittest.TestCase):
     """docs/evolve_ancestors.py: instincts that lived, not typed in."""
 

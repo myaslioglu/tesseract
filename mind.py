@@ -186,25 +186,31 @@ def _lesson(mind, felt, plain, chosen, by_instinct, safe_by):
     return CHOICES[work], DRIVES[need], helps, bool(known), float(beliefs[work, need])
 
 
-def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT, on_guard=None, safe_by=None):
+def choose(s, genes, mind, possible, rng, learned=True, heat=HEAT, on_guard=None, safe_by=None, extra=()):
     """One day's choice, the true reason for it, and the drives as felt. Without `learned`, by instinct alone.
 
     A being that learns feels as safe as it believes; `on_guard` is how safe plain instinct would feel in its place, and
-    `safe_by` the work it feels safe by. They change no choice, only what is told of it.
+    `safe_by` the work it feels safe by. They change no choice, only what is told of it. `extra`: works a later world adds,
+    each with what it is worth today and the need it meets; they are weighed with the others.
     """
     felt = np.nan_to_num(drives(s, genes))
     plain = felt if on_guard is None else np.nan_to_num(drives(dict(s, guarded=on_guard), genes))
     index = [CHOICES.index(c) for c in possible]
     worth = np.nan_to_num(mind.values(felt)[index] if learned else felt[index], posinf=1.0)      # a broken belief stops nothing
+    if extra:
+        possible, worth = (*possible, *(work for work, _, _ in extra)), np.append(worth, [v for _, v, _ in extra])
     value = _scaled(worth)
     p = np.exp((value - value.max()) / heat)
-    got = int(rng.choice(len(index), p=p / p.sum()))
+    got = int(rng.choice(len(possible), p=p / p.sum()))
     order = np.argsort(-value, kind="stable")
     best, next_best = int(order[0]), int(order[1]) if len(order) > 1 else int(order[0])
     by_instinct = index[int(np.argmax(plain[index]))]
     lesson = None
     if worth.max() <= 0:
         return "rest" if "rest" in possible else possible[got], Reason("idle", "", None, 0.0), felt
+    if got >= len(index):
+        return possible[got], Reason("instinct" if got == best else "whim", extra[got - len(index)][2], None,
+                                     float(value[best] - value[next_best])), felt
     if got != best:
         by = "whim"
     elif not learned or index[best] == by_instinct:

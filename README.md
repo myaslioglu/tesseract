@@ -679,6 +679,20 @@ The world was built so that there is something to learn, and what is learned is 
 that does and does not show. Everything is in [docs/EVOLVE6.md](docs/EVOLVE6.md). This is the first of four steps toward
 beings that also know themselves, grow wiser over generations, and relate to the person who keeps them.
 
+### 3.7 evolve-7: beings that know themselves (in progress)
+
+In evolve-6 nobody has to find out anything about itself: the world tells a being that it was hurt. evolve-7 takes that away.
+In the same hive harm now comes quietly. A being is poisoned, and what it knows fades a little every evening; or it comes to
+believe something false about itself, that rest does nothing for its weariness and some other work does. Nobody tells it, and no
+number it can sense marks the day. It has a record of itself, how it usually answers and where each of its beliefs came from,
+and an eighth need, doubt, which grows when its answers fall and those of the others do not, or when its weariness does not
+pass whatever it does about it. Then it can spend a day looking at itself, and repair what it finds. When it finds nothing and
+its trouble goes on, it cannot trust its record either: it puts aside all it was given and begins again from what its body
+says. "It is I who doubt", in the diary, tells which part of the program took the next step, and no more than that.
+
+The pilot, what an independent review found wrong in it, and the plan of a study of nine arms in two hundred fresh hives are in
+[docs/EVOLVE7.md](docs/EVOLVE7.md). The results will be told there and here.
+
 ## 4. Discussion
 
 ### 4.1 Version 1: what the repairs showed, and what they needed
@@ -1119,7 +1133,11 @@ and weather, alarms and what is told, the arms, the records a run writes, and
 the pilot's measures), `tests/test_diary.py` the diary page (that it tells what
 was recorded and nothing else, in both languages) and
 `tests/test_evolve6_study.py` the study's signed-rank test, Holm's correction,
-planned tests and runner, on numbers whose answer is known. The second command
+planned tests and runner, on numbers whose answer is known. Two cover evolve-7
+(section 3.7): `tests/test_selves.py` quiet harm, fog, doubt, looking, repairing
+and beginning again, and that nothing a being can sense, choose or draw gives
+the world's truth away; and `tests/test_evolve7_study.py` the search for doubt,
+the pilot's conditions and the study's planned tests and runner. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. A processor without AVX-512 cannot reproduce the
 archive (section 5.3): there the nine runs are made on a path every processor

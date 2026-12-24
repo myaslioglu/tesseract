@@ -318,3 +318,49 @@ itself on 4.0 % of days, *whole* on 1.2 %.
 empty look, and with doubt after three weary days instead of five, it was worth
 +2.1 % (1.1; better in 11 of 16), and with twice as many lies +2.5 % (1.1; 12 of
 16); of those who then began again, three in four carried a lie.
+
+## Amendment, 2026-12-24, after four rounds of the pilot and a review
+
+Building it, the pilot and an independent review before the study changed what follows. The heart, and the question what
+beginning again is worth, are as approved. The rounds and the review are told in [EVOLVE7.md](../../EVOLVE7.md).
+
+**Two by two.** The approved arm *sourceless* neither knew where its beliefs come from nor could begin again: against a
+lie it could do nothing, and beside *whole* it would have shown the price of having no remedy and been read as the worth
+of knowing one's sources. Now the two abilities are taken apart:
+
+| | can begin again | never begins again |
+|---|---|---|
+| knows where its beliefs come from | whole | clinging |
+| does not | sourceless | neither |
+
+So the question about beginning again is asked twice: of a being that knows its sources (*whole* against *clinging*, as
+approved) and of one that does not (*sourceless* against *neither*). There are three main tests.
+
+**Some nights rest does not come,** one in four. Without that a healthy being could never feel a trouble that does not
+pass, and doubt was never wrong, against this design's own rule that doubting must not always pay. It is a fourth change
+to evolve-6's world.
+
+**Doubt is searched for, not bred, and is the same for all who doubt.** The design let evolution find how much doubt is
+good. From random beginnings twelve rounds of it left a doubt so weak that hunger and weariness always outweighed it.
+Begun from good founders evolution kept a strong doubt: it can hold it, but had not found it in that time. So the
+founders' genes for doubt are the best of 64 settings, as the numbers of the hand-written rule are; from the founders on
+they are inherited and mutate as every gene does. All doubting arms begin with one setting, the best on average over the
+four above: with one for each arm the luck of the search was as large as the differences asked about.
+
+**Trouble counts only when something was done about it.** The design says "whatever it does about it does not help".
+Built first as "it has been weary for days", the sign made beings doubt that had only been too hungry to rest: in the
+first round 22 of 80 that began again had never been deceived.
+
+**Life teaches against a lie one was born with.** The design says that in a child the false belief is one like any other,
+"which life may move". As first built nothing could: only days of rest taught anything about weariness. Now every day of work
+that leaves a being as weary as it was teaches it that this work does not help.
+
+**A belief that is not its own is thrown out at the look,** as in the story of Umut above, and not on a day of repair, as the
+section on finding out has it. Otherwise who knows its sources pays a day more for getting rid of a lie than who does not and
+begins again at the end of its look. Stopping what fades still takes a day.
+
+**Two genes were missing.** How strongly a being feels what it has found: stage 1 left beings that hardly feel hurt, and
+they died of harm they had found. And doubt may weigh twice as much as any other need, as a belief may; else a weary
+being that is sure of its false remedy never comes to look. A record also knows on how many questions it rests.
+
+**The study takes two hundred hives.** What beginning again is worth to a being that knows its sources is small.
