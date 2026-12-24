@@ -45,23 +45,25 @@ def one_hive(job):
 
 
 def evolve(arm, genes, numbers, opt, pool):
-    rng, living, history = np.random.default_rng([opt.seed, len(arm)]), opt.start and opt.start["doubt"][arm], []
+    rng, history = np.random.default_rng([opt.seed, len(arm)]), []
+    living = opt.start and opt.start["doubt"][arm]
 
     def draw():
         return [living[int(k)] for k in rng.integers(0, len(living), DRAWN)]
     for r in range(opt.rounds):
-        ends = list(pool(one_hive, [(FIRST_SEED + 100 * r + k, opt.days, numbers, arm, genes, draw() if living else None, False)
-                                    for k in range(opt.hives)]))
+        jobs = [(FIRST_SEED + 100 * r + k, opt.days, numbers, arm, genes, draw() if living else None, False)
+                for k in range(opt.hives)]
+        ends = list(pool(one_hive, jobs))
         living = [d for end in ends for d in end]
         if len(living) < DRAWN:
             raise SystemExit("in round %d of %s only %d beings lived to the end, of all hives" % (r + 1, arm, len(living)))
         history.append({"round": r + 1, "lasted": sum(map(bool, ends)), "living": len(living),
                         **{k: [round(float(f([d[k] for d in living])), 4) for f in (np.mean, np.std)] for k in living[0]}})
-        print("%s, round %d: %d alive; %s" % (arm, r + 1, len(living), {k: v[0] for k, v in history[-1].items() if isinstance(v, list)}),
-              flush=True)
+        means = {k: v[0] for k, v in history[-1].items() if isinstance(v, list)}
+        print("%s, round %d: %d alive; %s" % (arm, r + 1, len(living), means), flush=True)
     draws = ([opt.start["doubt"][arm]] if opt.start else []) + [draw() for _ in range(opt.draws)]
-    lived = np.array(list(pool(one_hive, [(TRIAL_SEED + k, opt.days, numbers, arm, genes, d, True) for d in draws
-                                          for k in range(opt.trials)]))).reshape(len(draws), opt.trials)
+    jobs = [(TRIAL_SEED + k, opt.days, numbers, arm, genes, d, True) for d in draws for k in range(opt.trials)]
+    lived = np.array(list(pool(one_hive, jobs))).reshape(len(draws), opt.trials)
     each, lived = lived, lived.mean(axis=1)
     print("%s: days lived in the second half, by draw: %.0f to %.0f; kept the best" % (arm, lived.min(), lived.max()), flush=True)
     found = {"rounds": history, "trials": [round(float(v), 1) for v in lived]}
@@ -97,9 +99,11 @@ def main(argv=None):
     opt.out.parent.mkdir(parents=True, exist_ok=True)
     head = {k: getattr(opt, k) for k in ("rounds", "hives", "days", "draws", "trials", "seed")}
     code = code_version(("selves.py", "beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py"))
-    lines = ["%s: %s" % (json.dumps(k), json.dumps(v)) for k, v in {**head, "numbers": numbers, "code": code, "genes": genes}.items()]
+    head.update(numbers=numbers, code=code, genes=genes)
+    lines = ["%s: %s" % (json.dumps(k), json.dumps(v)) for k, v in head.items()]
     for name, of in (("doubt", doubt), ("history", history)):
-        lines.append("%s: {\n%s\n}" % (json.dumps(name), ",\n".join("%s: %s" % (json.dumps(a), json.dumps(v)) for a, v in of.items())))
+        rows = ",\n".join("%s: %s" % (json.dumps(arm), json.dumps(v)) for arm, v in of.items())
+        lines.append("%s: {\n%s\n}" % (json.dumps(name), rows))
     opt.out.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
     return 0
 

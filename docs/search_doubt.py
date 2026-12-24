@@ -3,8 +3,9 @@
 """Find how much the first beings of an evolve-7 hive should doubt themselves, for each arm, and the numbers of the rule.
 
 Bred inside the hives from random beginnings (docs/evolve_doubt.py), doubt was still too weak after twelve rounds. So
-the founders' genes for doubt are looked for as the numbers of the rule are, with the same effort for every arm: 64 settings drawn at random, each tried in six hives, the best eight of them
-in sixteen more, and the best of those is kept. From the founders on, doubt is inherited and mutates as every gene does.
+the founders' genes for doubt are looked for as the numbers of the rule are, with the same effort for every arm: 64
+settings drawn at random, each tried in six hives, the best eight of them in sixteen more, and the best of those is
+kept. From the founders on, doubt is inherited and mutates as every gene does.
 The hives (seeds 2001-2006 and 2011-2026) are used by nothing else.
 
 Usage: python3 docs/search_doubt.py             # about an hour and a half on an eight-core machine
@@ -32,7 +33,8 @@ FIRST, THEN = tuple(range(2001, 2007)), tuple(range(2011, 2027))
 DOUBT = (("answers", (0.05, 0.1, 0.2, 0.4)), ("trouble", (0.3, 0.5, 0.8)), ("keeps", (0.8, 0.9, 0.97)),
          ("w", (0.8, 1.2, 1.6, 2.0)), ("theta", (0.0, 0.1, 0.2, 0.3)), ("mends", (0.7, 1.2, 2.0)))
 RULE = (("rule_short", (0.15, 0.25, 0.35, 0.5)), ("rule_meals", (1, 2, 3, 4)), ("rule_weary", (1, 2, 3, 4, 6)))
-MENDS = {"answers": 0.1, "trouble": 0.5, "keeps": 0.9, "w": 1.0, "theta": 0.2, "mends": 2.0}     # who looks by rule repairs gladly
+# who looks by the rule needs one gene only: it repairs gladly
+MENDS = {"answers": 0.1, "trouble": 0.5, "keeps": 0.9, "w": 1.0, "theta": 0.2, "mends": 2.0}
 
 
 def settings(arm):
@@ -53,7 +55,8 @@ def search(arm, genes, numbers, pool):
 
     def tried(which, seeds):
         jobs = [(arm, drawn[i], seed, genes, numbers) for i in which for seed in seeds]
-        return dict(zip(which, np.array(list(pool.map(days_lived, jobs))).reshape(len(which), -1).mean(axis=1)))
+        lived = np.array(list(pool.map(days_lived, jobs))).reshape(len(which), -1)
+        return dict(zip(which, lived.mean(axis=1)))
     first = tried(range(SETTINGS), FIRST)
     then = tried(sorted(first, key=first.get)[-KEPT:], THEN)
     best = max(then, key=then.get)

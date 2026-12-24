@@ -113,8 +113,10 @@ def figures(rows, folder):
         colour = blue if n == "whole" else grey
         ax.plot([low, high], [y, y], color=colour, linewidth=2, solid_capstyle="round")
         ax.plot([np.mean(v)], [y], "o", color=colour, markersize=8)
-        ax.annotate("%.0f %%" % np.mean(v), (high, y), xytext=(8, 0), textcoords="offset points", va="center", fontsize=9, color=ink)
-    ax.set(yticks=range(len(names)), yticklabels=names, xlabel="days of life, of a hive that is never harmed (%)", xlim=(None, 101))
+        ax.annotate("%.0f %%" % np.mean(v), (high, y), xytext=(8, 0), textcoords="offset points", va="center", fontsize=9,
+                    color=ink)
+    ax.set(yticks=range(len(names)), yticklabels=names, xlim=(None, 101),
+           xlabel="days of life, of a hive that is never harmed (%)")
     ax.grid(axis="x", color=line, linewidth=0.8)
     ax.set_axisbelow(True)
     for side in ("top", "right", "left"):
