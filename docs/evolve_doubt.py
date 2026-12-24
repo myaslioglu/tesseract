@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """Evolve how much the beings of evolve-7 doubt themselves, for each arm that doubts, in hives where harm comes quietly.
 
-The founders of the study do not come from here but from docs/search_doubt.py: bred like this, beings doubt less than
-is good for their hive. This program shows that (docs/EVOLVE7.md); with --start it begins from given founders.
+The founders of the study do not come from here but from docs/search_doubt.py: from random beginnings doubt was still too
+weak after twelve rounds. With --start the breeding begins from given founders; so it shows whether evolution keeps a
+strong doubt (it does: docs/EVOLVE7.md).
 
 Only the genes for doubt evolve (selves.Doubt). All other genes are those evolve-6 left (data/evolve6/ancestors.json),
 in every arm and every round, so that no arm is better born for anything but doubting. The first founders doubt by

@@ -326,10 +326,10 @@ approved. The rounds are told in [EVOLVE7.md](../../EVOLVE7.md).
 
 **Doubt is not bred but searched for.** The design let evolution find how much doubt is good. Evolution inside the
 hives bred a doubt so weak that hunger and weariness always outweighed it: on sixteen tuning hives it gave 3.5 % more
-days of life than never looking, and one strong set of genes gave 9.6 %. What is good for the hive does not win among
-its beings. So the founders' genes for doubt are now the best of 64 settings, looked for with the same effort for each
+days of life than never looking, and one strong set of genes gave 9.6 %. So the founders' genes for doubt are now the best of 64 settings, looked for with the same effort for each
 arm, exactly as the numbers of the hand-written rule are; from the founders on they are inherited and mutate as every
-gene does. That evolution finds less is told as a finding.
+gene does. Begun from the best founders, twelve more rounds of evolution kept a strong doubt, and hives lived as long with
+what was bred as with what it came from: evolution can hold it, but did not find it from random beginnings in that time.
 
 **Trouble counts only when something was done about it.** The design says "whatever it does about it does not help".
 Built first as "it has been weary for days", the sign made beings doubt that had only been too hungry to rest, and

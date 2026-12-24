@@ -86,7 +86,10 @@ Tried on seeds 1901-1916 and 2031-2060.
 
 - **The founders' doubt is searched for, not bred,** for each arm with the same effort: 64 settings in six hives, the best
   eight in sixteen more (`docs/search_doubt.py`, every try in `data/evolve7/ancestors.json`). What each arm found is much alike:
-  doubt little for bad answers, much for a trouble that does not pass, and repair at once.
+  doubt little for bad answers, much for a trouble that does not pass, and repair at once. Begun from the best founders of
+  *whole*, twelve rounds of breeding kept their doubt about as strong as it was (weight 1.6 to 1.7, threshold 0.20 to 0.18),
+  and in 24 hives the bred lived 34 days fewer than those they came from (standard error 125): no difference. Evolution can
+  hold a strong doubt; from random beginnings it had not found it in that time (`data/evolve7/bred-from-best.json`).
 - **Trouble counts only when something was done about it:** on a day on which the being did what it believes takes its
   weariness away, or could not. Of the next 248 that began again 247 carried a lie.
 - **Lies come twice as often as poison,** 1/60 a day, and doubt may begin after two vain days instead of three. Beginning

@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """Find how much the first beings of an evolve-7 hive should doubt themselves, for each arm, and the numbers of the rule.
 
-What is good for a hive is not what wins among its beings: evolution inside the hives (docs/evolve_doubt.py) bred
-less doubt than makes a hive live long. So the founders' genes for doubt are looked for as the numbers of the rule
-are, with the same effort for every arm: 64 settings drawn at random, each tried in six hives, the best eight of them
+Bred inside the hives from random beginnings (docs/evolve_doubt.py), doubt was still too weak after twelve rounds. So
+the founders' genes for doubt are looked for as the numbers of the rule are, with the same effort for every arm: 64 settings drawn at random, each tried in six hives, the best eight of them
 in sixteen more, and the best of those is kept. From the founders on, doubt is inherited and mutates as every gene does.
 The hives (seeds 2001-2006 and 2011-2026) are used by nothing else.
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import selves                                             # noqa: E402
@@ -28,8 +29,8 @@ class Evolved(unittest.TestCase):
         old = json.loads((ROOT / "data" / "evolve6" / "ancestors.json").read_text(encoding="utf-8"))["genes"]
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             out = Path(folder) / "ancestors.json"
-            script("evolve_doubt").main(["--rounds", "2", "--hives", "2", "--days", "8", "--draws", "2", "--trials", "1", "--jobs", "1",
-                                         "--founder-blocks", "1", "--arms", "whole", "inward", "--out", str(out)])
+            script("evolve_doubt").main(["--rounds", "2", "--hives", "1", "--days", "6", "--draws", "2", "--trials", "1", "--jobs", "1",
+                                         "--founder-blocks", "1", "--founders", "18", "--arms", "whole", "inward", "--out", str(out)])
             new = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(new["genes"], old)
         self.assertEqual(set(new["doubt"]), {"whole", "inward"})
@@ -143,17 +144,19 @@ class Study(unittest.TestCase):
     def test_a_row_a_run_and_it_goes_on_where_it_was(self):
         run = script("run_evolve7")
         born = {"genes": json.loads((ROOT / "data" / "evolve6" / "ancestors.json").read_text(encoding="utf-8"))["genes"]}
-        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+        some = (("whole", True), ("routine", True), ("blind", False))              # three of the ten: a hive takes a second to make
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(run.pilot, "RUNS", some):
             out = Path(folder) / "runs.jsonl"
             run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
             all_of_them = out.read_text(encoding="utf-8").splitlines()
-            out.write_text("\n".join(all_of_them[:5]) + "\n", encoding="utf-8")
+            out.write_text("\n".join(all_of_them[:3]) + "\n", encoding="utf-8")
             run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
             again = out.read_text(encoding="utf-8").splitlines()
 
         def plain(lines):
             return sorted(json.dumps({k: v for k, v in json.loads(line).items() if k != "seconds"}, sort_keys=True) for line in lines)
-        self.assertEqual(len(all_of_them), 20)
+        self.assertEqual(len(all_of_them), 6)
+        self.assertEqual([json.loads(line)["arm"] for line in all_of_them[-2:]], ["routine"] * 2)
         self.assertEqual(plain(again), plain(all_of_them))
 
 
