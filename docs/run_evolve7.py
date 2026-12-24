@@ -7,7 +7,8 @@ the first hundred seeds from 3001 up in which guarding shelters from storms and 
 does; what kind a hive is follows from its seed, before anything has run.
 
 Usage: python3 docs/run_evolve7.py        # an hour or two on an eight-core machine; stopped, it goes on where it was
-A row for each run goes to data/evolve7/study/runs.jsonl. `python3 selves.py --choices` makes the days of any one again.
+A row for each run goes to data/evolve7/study/runs.jsonl, and beside it made.json says which programs made them: with others
+it does not go on. `python3 selves.py --choices` makes the days of any one again.
 """
 import argparse
 import dataclasses
@@ -24,6 +25,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import pilot_evolve7 as pilot                             # noqa: E402
 from beings import SHELTERS, Ways                         # noqa: E402
 from selves import Numbers, given                         # noqa: E402
+from world_net import code_version                        # noqa: E402
 
 FIRST_SEED, OF_EACH = 3001, 100
 
@@ -42,7 +44,11 @@ def hives():
 def run(seeds, out, born, jobs, days=400, numbers=None):
     """Every arm in every hive that has no row yet; routine last, for it copies how often *whole* looked in the same hive."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    numbers = numbers or {}
+    numbers, made = numbers or {}, out.parent / "made.json"
+    code = code_version(("selves.py", "beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py"))
+    if out.exists() and json.loads(made.read_text(encoding="utf-8"))["code"] != code:
+        raise SystemExit("%s was begun with other programs: move it away to begin anew" % out)
+    made.write_text(json.dumps({"code": code}, indent=1) + "\n", encoding="utf-8")
 
     def rows():
         return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()] if out.exists() else []

@@ -19,9 +19,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from make_evolve6 import holm, interval, signed_rank      # noqa: E402
 from pilot_evolve7 import RUNS, name_of, table            # noqa: E402
 
-PLANNED = (("main", "whole", "routine"), ("main", "whole", "clinging"),
-           ("second", "whole", "blind"), ("second", "whole", "sourceless"), ("second", "whole", "rule"),
-           ("second", "whole", "told"), ("second", "whole, no harm", "blind, no harm"))
+PLANNED = (("main", "whole", "routine"), ("main", "whole", "clinging"), ("main", "sourceless", "neither"),
+           ("second", "whole", "blind"), ("second", "whole", "sourceless"), ("second", "clinging", "neither"),
+           ("second", "whole", "rule"), ("second", "whole", "told"), ("second", "whole, no harm", "blind, no harm"))
 IN_FOG = "inward - whole, looks in fog less looks outside"
 
 
@@ -51,7 +51,7 @@ def by_arm(rows):
 
 
 def planned(rows):
-    """The eight planned tests, each with Holm's correction within its family."""
+    """The ten planned tests, each with Holm's correction within its family."""
     of, seeds = by_arm(rows)
     out = [{"family": family, "name": "%s - %s" % (a.replace(", no harm", ""), b),
             **compared([of[a][s]["main"] for s in seeds], [of[b][s]["main"] for s in seeds])} for family, a, b in PLANNED]
@@ -68,8 +68,8 @@ def planned(rows):
 def told(rows):
     """What was found of each harm, how far lies went down the lines, and the main tests by what shelters."""
     of, seeds = by_arm(rows)
-    out = ["| arm | poison found, of those with ten days to find it | after | lies found | after | born deceived "
-           "| furthest from the first lie |", "|" + "---|" * 7]
+    out = ["| arm | poison found, of those with ten days to find it | after | lies found | after "
+           "| looks that found an illness, and were right | born deceived | furthest from the first lie |", "|" + "---|" * 8]
     for name, some in of.items():
         R = list(some.values())
         if not any(r["harmed"] for r in R):
@@ -84,10 +84,12 @@ def told(rows):
         for r in R:
             for d, n in r["born_deceived"].items():
                 deep[int(d)] = deep.get(int(d), 0) + n
-        out.append("| %s | %s | %.1f a hive | %d generations |" % (
-            name, " | ".join(cells), sum(deep.values()) / len(R), max(deep, default=1) - 1))
+        ill, right = (sum(r["tally"][k] for r in R) for k in ("ill", "ill_rightly"))
+        out.append("| %s | %s | %s | %.1f a hive | %d generations |" % (
+            name, " | ".join(cells), "%d, %.0f %%" % (ill, 100 * right / ill) if ill else "", sum(deep.values()) / len(R),
+            max(deep, default=1) - 1))
     out.append("")
-    for a, b in (("whole", "routine"), ("whole", "clinging")):
+    for a, b in (("whole", "routine"), ("whole", "clinging"), ("sourceless", "neither")):
         for kind in ("study", "guard"):
             some = [s for s in seeds if of[a][s]["shelter"] == kind]
             c = compared([of[a][s]["main"] for s in some], [of[b][s]["main"] for s in some])

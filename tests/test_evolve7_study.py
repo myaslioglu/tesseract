@@ -76,6 +76,8 @@ class Verdict(unittest.TestCase):
                             "deaths": {"old age": 10, "killed": 3, "starved": 2}, "attacks": 10, "breaches": 5,
                             "shares": {"feed": c["most"], "look": c["looks"] / 10_000, "rest": 1 - c["most"] - c["looks"] / 10_000},
                             "harmed": 25, "found": 13, "delay": 8.0, "harmed_long": 20, "found_long": c["found"],
+                            "by_kind": {k: {"done": 12, "found": 6, "shed": 1, "delay": 8.0, "done_long": 10, "found_long": c["found"] // 2,
+                                            "shed_long": 1} for k in ("poison", "lie")}, "born_deceived": {"2": 3, "3": 1},
                             "tally": {"being_days": 10_000, "looks": c["looks"], "for_nothing": c["looks"] - c["right"] * c["looks"] // 20,
                                       "empty": 20, "begun": 3, "begun_false": 2, "fog_days": 900, "fog_looks": 9, "lied_days": 300,
                                       "deepest": 3, "harms": 30}})
@@ -99,7 +101,13 @@ class Verdict(unittest.TestCase):
         rows = pilot.runs((("whole", True), ("routine", True)), (3, 4), {"founder_blocks": 1}, born, days=20, jobs=1)
         self.assertEqual([(r["arm"], r["seed"]) for r in rows], [("whole", 3), ("whole", 4), ("routine", 3), ("routine", 4)])
         self.assertEqual([r["given"] for r in rows[2:]], [selves.given(r["tally"]) for r in rows[:2]])
-        self.assertTrue(pilot.table(rows))
+        self.assertIn("| whole |", pilot.table(rows))
+
+    def test_the_table_tells_each_harm_by_itself(self):
+        told = script("pilot_evolve7").table(self.rows())
+        self.assertIn("poison found", told)
+        self.assertIn("lies found, shed", told)
+        self.assertIn("| 50 % | 50 %, 10 % |", told)
 
 
 class Study(unittest.TestCase):
@@ -125,13 +133,18 @@ class Study(unittest.TestCase):
 
     def test_the_planned_tests_find_what_is_there_and_nothing_else(self):
         make = script("make_evolve7")
-        rows = self.rows(lambda name, k: {"whole": 300, "clinging": 300 + (-1) ** k * 40, "routine": -200, "blind": 0, "sourceless": 100, "told": 900,
-                                          "rule": 300 + (-1) ** k * 25, "whole, no harm": 1000, "blind, no harm": 1050 - k % 3}.get(name, 0))
+        rows = self.rows(lambda name, k: {"whole": 300, "clinging": 300 + (-1) ** k * 40, "routine": -200, "blind": 0, "sourceless": 290,
+                                          "neither": -100, "told": 900, "rule": 300 + (-1) ** k * 25, "whole, no harm": 1000,
+                                          "blind, no harm": 1050 - k % 3}.get(name, 0))
         tests = {t["name"]: t for t in make.planned(rows)}
-        self.assertEqual([t["family"] for t in tests.values()], ["main"] * 2 + ["second"] * 6)
+        self.assertEqual(list(tests), ["whole - routine", "whole - clinging", "sourceless - neither", "whole - blind", "whole - sourceless",
+                                       "clinging - neither", "whole - rule", "whole - told", "whole - blind, no harm", make.IN_FOG])
+        self.assertEqual([t["family"] for t in tests.values()], ["main"] * 3 + ["second"] * 7)
         self.assertAlmostEqual(tests["whole - routine"]["mean"], 500)
         self.assertLess(tests["whole - routine"]["p_holm"], 1e-20)
         self.assertGreater(tests["whole - clinging"]["p_holm"], 0.5)
+        self.assertAlmostEqual(tests["sourceless - neither"]["mean"], 390)
+        self.assertAlmostEqual(tests["whole - sourceless"]["mean"], 10)
         self.assertGreater(tests["whole - rule"]["p_holm"], 0.5)
         self.assertLess(tests["whole - told"]["mean"], 0)
         self.assertAlmostEqual(tests["whole - blind, no harm"]["mean"], -49, delta=1)
@@ -154,6 +167,11 @@ class Study(unittest.TestCase):
             out.write_text("\n".join(all_of_them[:3]) + "\n", encoding="utf-8")
             run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
             again = out.read_text(encoding="utf-8").splitlines()
+            made = json.loads((Path(folder) / "made.json").read_text(encoding="utf-8"))
+            self.assertIn("selves.py", made["code"])
+            (Path(folder) / "made.json").write_text(json.dumps({**made, "code": {**made["code"], "selves.py": "another"}}), encoding="utf-8")
+            with self.assertRaises(SystemExit):                                   # rows of two programs are not one study
+                run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
 
         def plain(lines):
             return sorted(json.dumps({k: v for k, v in json.loads(line).items() if k != "seconds"}, sort_keys=True) for line in lines)

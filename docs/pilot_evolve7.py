@@ -87,14 +87,22 @@ def verdict(rows):
             ("a run takes less than ten minutes", bool(slowest < 600), "%.0f seconds" % slowest)]
 
 
+def of_kind(some):
+    """Of the harms done to beings that lived ten more days: how much poison was found, how many lies were found and shed."""
+    def share(kind, what):
+        done, so = (sum(r["by_kind"][kind][n] for r in some) for n in ("done_long", what))
+        return "%.0f %%" % (100 * so / max(1, done))
+    return share("poison", "found_long"), "%s, %s" % (share("lie", "found_long"), share("lie", "shed_long"))
+
+
 def table(rows):
     """Every arm in one line of Markdown, and the differences the study will ask about."""
     names = list(dict.fromkeys(name_of(r) for r in rows))
     of = {n: {r["seed"]: r for r in rows if name_of(r) == n} for n in names}
     base = "blind, no harm" if "blind, no harm" in of else names[0]
     ref = np.mean([r["main"] for r in of[base].values()]) or 1.0
-    out = ["| arm | days of life, 201-400 | of %s | died out | days looking | looks for nothing | harms found | after "
-           "| began again (rightly) | days with a lie | looks in fog, outside |" % base, "|" + "---|" * 11]
+    out = ["| arm | days of life, 201-400 | of %s | died out | days looking | looks for nothing | poison found "
+           "| lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |" % base, "|" + "---|" * 11]
     for n in names:
         R = list(of[n].values())
         t = {k: sum(r["tally"][k] for r in R) for k in R[0]["tally"]}
@@ -102,17 +110,15 @@ def table(rows):
             n, np.mean([r["main"] for r in R]), 100 * np.mean([r["main"] for r in R]) / ref,
             sum(r["alive"] == 0 for r in R), 100 * t["looks"] / max(1, t["being_days"]),
             "%.0f %%" % (100 * t["for_nothing"] / t["looks"]) if t["looks"] else "",
-            "%.0f %%" % (100 * sum(r["found"] for r in R) / sum(r["harmed"] for r in R))
-            if any(r["harmed"] for r in R) else "",
-            "%.0f days" % np.mean([r["delay"] for r in R if r["delay"] is not None]) if any(r["found"] for r in R) else "",
+            *(of_kind(R) if any(r["harmed"] for r in R) else ("", "")),
             t["begun"], t["begun_false"], 100 * t["lied_days"] / max(1, t["being_days"]),
             "%.2f %%, %.2f %%" % (100 * t["fog_looks"] / max(1, t["fog_days"]),
                                   100 * (t["looks"] - t["fog_looks"]) / max(1, t["being_days"] - t["fog_days"]))
             if t["looks"] else ""))
     out.append("")
-    for a, b in (("whole", "routine"), ("whole", "clinging"), ("whole", "blind"), ("whole", "sourceless"), ("whole", "rule"),
-                 ("whole", "told"), ("whole", "inward"), ("whole, no harm", "blind, no harm"), ("told", "blind"),
-                 ("routine", "blind")):
+    for a, b in (("whole", "routine"), ("whole", "clinging"), ("sourceless", "neither"), ("whole", "blind"),
+                 ("whole", "sourceless"), ("clinging", "neither"), ("whole", "rule"), ("whole", "told"), ("whole", "inward"),
+                 ("whole, no harm", "blind, no harm"), ("told", "blind"), ("routine", "blind"), ("neither", "blind")):
         if a in of and b in of:
             d = np.array([of[a][s]["main"] - of[b][s]["main"] for s in sorted(of[a])], dtype=float)
             here = {k: [v for v, s in zip(d, sorted(of[a])) if of[a][s]["shelter"] == k] for k in ("study", "guard")}
