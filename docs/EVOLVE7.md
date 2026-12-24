@@ -9,12 +9,20 @@ trouble goes on, put aside all it was given and begin again. Now and then there 
 that a being has to tell its own misfortune from the world's; and some nights rest does not come, so that a trouble that
 does not pass may be no more than bad luck.
 
+**In short,** from two hundred fresh hives and a plan fixed before the first run, in per cent of the days a hive lives that is
+never harmed: A being's own signs tell it when to look at itself; that is worth 9.6 % over looking, and beginning again, as
+often by lot, which is worth nothing. Beginning again from doubt is worth 6.8 % to beings that do not know where their
+beliefs come from, and 1.4 %, barely told from chance, to beings that do. A rule of two lines, written by hand, does better
+than doubt by 2.1 %. Beyond the plan: the two abilities stand in for each other; and life by itself frees nobody of a lie
+about itself that it was born with, for who believes that rest is useless does not try it.
+
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The
 reviewers and readers it speaks of are automated ones that had no part in what they checked, not persons.
 
 The programs: `selves.py` (the hive, the beings' record and doubt), on `beings.py` and `mind.py`; `diary.py` (a run as
 one page, in Turkish and English); `docs/search_doubt.py` (the founders' doubt and the rule's numbers),
-`docs/evolve_doubt.py` (doubt bred inside the hives), `docs/pilot_evolve7.py` (this pilot).
+`docs/evolve_doubt.py` (doubt bred inside the hives), `docs/pilot_evolve7.py` (the pilot), `docs/run_evolve7.py` and
+`docs/make_evolve7.py` (the study), `docs/explore_evolve7.py` (what was looked at beyond its plan).
 
 "It is I who doubt" says which part of the program took the next step. Nothing here is conscious, or is said to be.
 
@@ -86,11 +94,12 @@ What it showed, sixteen hives, not a study:
 Tried on seeds 1901-1916 and 2031-2060.
 
 - **The founders' doubt is searched for, not bred,** for each arm with the same effort: 64 settings in six hives, the best
-  eight in sixteen more (`data/evolve7/ancestors-rounds-2-3.json`). *Whole* and *sourceless* found much the same: doubt little for bad answers, much for a trouble that
-  does not pass, and repair at once; *clinging* heeds bad answers four times as much. Begun from the best founders of
-  *whole*, twelve rounds of breeding kept their doubt about as strong as it was (weight 1.6 to 1.7, threshold 0.20 to 0.18),
-  and in 24 hives the bred lived 34 days fewer than those they came from (standard error 125): no difference. Evolution can
-  hold a strong doubt; from random beginnings it had not found it in that time (`data/evolve7/bred-from-best.json`).
+  eight in sixteen more (`data/evolve7/ancestors-rounds-2-3.json`). *Whole* and *sourceless* found much the same: doubt
+  little for bad answers, much for a trouble that does not pass, and repair at once; *clinging* heeds bad answers four times
+  as much. Begun from the best founders of *whole*, twelve rounds of breeding kept their doubt about as strong as it was
+  (weight 1.6 to 1.7, threshold 0.20 to 0.18), and in 24 hives the bred lived 34 days fewer than those they came from
+  (standard error 125): no difference. Evolution can hold a strong doubt; from random beginnings it had not found it in that
+  time (`data/evolve7/bred-from-best.json`).
 - **Trouble counts only when something was done about it:** on a day on which the being did what it believes takes its
   weariness away, or could not. Of the next 248 that began again 247 carried a lie. (As the world then was it could hardly be
   otherwise: see the review below.)
@@ -230,8 +239,10 @@ Preparing the new search one more fault was found:
 - **Nothing a being lived could move a lie it was born with.** Of weariness only days of rest taught it anything. Standing guard
   against weariness, day after day in vain, taught it nothing. So a child of the deceived held to the end what by the design is
   "a belief like any other, which life may move", and beginning again looked better than it is. Now each day that leaves a
-  being as weary as before teaches it that this work did not help. On sixteen tuning hives (seeds 2031-2046) this took the
-  worth of beginning again to a being without sources from 8.5 % (2.4) to 3.9 % (3.0).
+  being as weary as before teaches it that this work did not help. On sixteen tuning hives (seeds 2031-2046) beginning again
+  was worth 8.5 % (2.4) to a being without sources before this, and 3.9 % (3.0) after. (Put right after the study: that is a
+  difference chance can make, and we had read it as the effect of the change. How far life gets against such a lie stands
+  under "What was found, and how soon".)
 
 ## Round 4 (seeds 2401-2416)
 
@@ -444,3 +455,185 @@ the 32 hives of rounds 4 and 5, a worth of 2 % is found nearly always (98 of 100
 5 and 9 we expect no difference that can be told apart, and of test 7 that the rule is better.
 
 `docs/run_evolve7.py` runs it and `docs/make_evolve7.py` makes the tests, tables and figures; both were committed with this plan.
+
+# The study: its results
+
+Run on 2026-12-24 from the commit that held the plan (`cc1c39e`), 2200 runs, eight at a time, in an hour and 52 minutes on an
+Apple M4. No run was left out. Eleven of them, drawn by lot, were made again and are the same in every number. The rows are in
+`data/evolve7/study/runs.jsonl`, and `made.json` beside them says which programs made them. A per cent is a hundredth of what
+hives live in which nobody is ever harmed and nobody looks at itself (10108 days).
+
+## The main tests
+
+| | mean difference (95 of 100) | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|
+| 1. whole - routine | +967 (+818 to +1122) | +794 | 171, 29 | 2.4e-32 | 7.2e-32 |
+| 2. whole - clinging | +138 (+30 to +250) | +84 | 110, 90 | 0.045 | 0.045 |
+| 3. sourceless - neither | +687 (+530 to +846) | +725 | 160, 40 | 1.6e-20 | 3.3e-20 |
+
+1. **A being's own signs tell it when to look at itself.** Hives whose beings look when they doubt have 967 more days of life
+   than hives whose beings look, and begin again, as often by lot, 9.6 %, and it is so in 171 hives of 200. By lot it is worth
+   nothing: those hives are level with hives in which nobody ever looks (-68 days, -232 to +92).
+2. **To a being that knows where its beliefs come from, beginning again is worth little:** 138 days, 1.4 %, in 110 hives of 200.
+   By the rule we had set (p below 0.05) that counts as found, and it hangs by a thread: the same study made again could well
+   miss it. One hive died out in *clinging* and none in *whole*; without that one it is 117 days (14 to 221) and p is 0.058.
+3. **To a being that does not, it is worth much:** 687 days, 6.8 %, in 160 hives of 200.
+
+![What each ability is worth, in days of life](img/evolve7_worth.png)
+
+*What each ability is worth: the planned differences, hive by hive, in per cent of a hive that is never harmed, with the interval
+that holds the mean 95 times in 100.*
+
+Put side by side, the four arms say it more simply:
+
+| days of life, 201-400 | can begin again | never begins again |
+|---|---|---|
+| knows where its beliefs come from | 8755 | 8617 |
+| does not | 8705 | 8018 |
+
+Against the last of them either ability alone brings most of what both bring together: beginning again 687 days, knowing one's
+sources 599, both 737. They stand in for each other. Beings that cannot tell where any of their beliefs came from, and put
+aside everything they were given, are not told apart in their days from beings that can tell. (This is beyond the plan, and so is
+the test that beginning again is worth more to the one than to the other: by 549 days, 350 to 744, p = 5e-10.)
+
+## The second tests
+
+| | mean difference (95 of 100) | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|
+| 4. whole - blind | +899 (+751 to +1051) | +762 | 167, 33 | 9.9e-29 | 5e-28 |
+| 5. whole - sourceless | +50 (-99 to +214) | -27 | 99, 101 | 0.7 | 0.7 |
+| 6. clinging - neither | +599 (+457 to +751) | +555 | 151, 49 | 4.7e-16 | 1.9e-15 |
+| 7. whole - rule | -211 (-326 to -95) | -192 | 80, 120 | 4.4e-05 | 0.00013 |
+| 8. whole - told | -1203 (-1316 to -1087) | -1181 | 11, 189 | 7.5e-47 | 4.5e-46 |
+| 9. whole - blind, no harm | +121 (-3 to +275) | +38 | 104, 96 | 0.22 | 0.43 |
+| 10. inward - whole, looks in fog less looks outside | +1.29 (+1.18 to +1.40) | +1.21 | 198, 2 | 1.7e-58 | 1.2e-57 |
+
+4. All of it is worth its price: 899 days, 8.9 %, over beings that never look.
+5. To a being that can begin again, knowing its sources adds nothing that can be told apart.
+6. To one that cannot, it is worth 599 days, 5.9 %.
+7. The rule written by hand does better than doubt, by 211 days, 2.1 %, in 120 hives of 200. It looks as soon as two meals on
+   average brought half of what they should, and finds 87 % of the poison it has ten days to find; doubt finds 48 %.
+8. Finding out is worth less than being told at once, by 1203 days, 11.9 %. Of what being told would save, *whole* wins back
+   43 % (37 to 48), the *rule* 53 % (47 to 58).
+9. Where nobody is ever harmed, doubt costs nothing that can be told apart.
+10. A being that sees the others tells its own misfortune from the world's. *Whole* looks at itself no more often in fog than
+    outside it (0.91 and 1.08 % of its days), *inward* twice as often (2.11 and 1.04).
+
+Beside *blind*, without a test as planned: *told* +2102 days (1959 to 2250), *neither* +162 (-6 to 333), *routine* -68 (-232 to 92).
+
+![Days of life in each arm](img/evolve7_arms.png)
+
+*Days of life in each arm, in per cent of a hive that is never harmed. The intervals hold the spread between hives too and are
+wider than those of the differences above.*
+
+## What was found, and how soon
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks of the unharmed | looks that found nothing | poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8755 | 87 % | 0 | 1.07 % | 13 % | 14 % | 48 % | 100 %, 0 % | 2294 (1462) | 5.5 % | 0.91 %, 1.08 % |
+| clinging | 8617 | 85 % | 1 | 1.25 % | 11 % | 26 % | 49 % | 100 %, 0 % | 0 (0) | 6.5 % | 1.10 %, 1.27 % |
+| sourceless | 8705 | 86 % | 2 | 1.16 % | 12 % | 66 % | 46 % | 0 %, 97 % | 23167 (22392) | 6.1 % | 1.01 %, 1.17 % |
+| neither | 8018 | 79 % | 4 | 2.62 % | 4 % | 81 % | 46 % | 0 %, 0 % | 0 (0) | 14.0 % | 2.49 %, 2.63 % |
+| inward | 8606 | 85 % | 3 | 1.14 % | 19 % | 14 % | 49 % | 100 %, 0 % | 2255 (1457) | 5.5 % | 2.11 %, 1.04 % |
+| rule | 8966 | 89 % | 0 | 2.25 % | 39 % | 38 % | 87 % | 100 %, 0 % | 24646 (1481) | 3.5 % | 2.38 %, 2.24 % |
+| told | 9958 | 99 % | 0 | 0.00 % |  |  | 100 % | 100 %, 0 % | 0 (0) | 0.0 % |  |
+| blind | 7856 | 78 % | 2 | 0.00 % |  |  | 0 % | 0 %, 0 % | 0 (0) | 15.7 % |  |
+| whole, no harm | 10229 | 101 % | 0 | 0.07 % | 100 % | 97 % |  |  | 675 (0) | 0.0 % | 0.04 %, 0.07 % |
+| blind, no harm | 10108 | 100 % | 1 | 0.00 % |  |  |  |  | 0 (0) | 0.0 % |  |
+| routine | 7788 | 77 % | 3 | 1.05 % | 73 % | 72 % | 23 % | 23 %, 0 % | 2083 (34) | 14.0 % | 1.04 %, 1.06 % |
+
+| arm | poison found, of those with ten days to find it | after | lies found | after | looks that found an illness, and were right | born deceived | furthest from the first lie |
+|---|---|---|---|---|---|---|---|
+| whole | 48 % | 14 days | 100 % | 6 days | 13966, 76 % | 8.3 a hive | 1 generations |
+| clinging | 49 % | 14 days | 100 % | 6 days | 14176, 74 % | 8.2 a hive | 3 generations |
+| sourceless | 46 % | 14 days | 0 % |  | 13786, 77 % | 8.2 a hive | 1 generations |
+| neither | 46 % | 13 days | 0 % |  | 15713, 68 % | 8.7 a hive | 3 generations |
+| inward | 49 % | 13 days | 100 % | 6 days | 16151, 65 % | 8.3 a hive | 2 generations |
+| rule | 87 % | 11 days | 100 % | 3 days | 27558, 74 % | 7.7 a hive | 1 generations |
+| told | 100 % | 0 days | 100 % | 0 days |  | 0.0 a hive | 0 generations |
+| blind | 0 % |  | 0 % |  |  | 9.4 a hive | 4 generations |
+| routine | 23 % | 18 days | 23 % | 13 days | 6062, 73 % | 9.1 a hive | 5 generations |
+
+- *Whole* found 19143 of the 19219 lies whose bearers lived ten days longer, after six days on average, and nearly half of the
+  poison, after fourteen. Of the illnesses its looks found three in four were there.
+- Of the 2294 times a being began again in *whole* it carried a lie 1462 times; else it had only slept badly. In *sourceless* it
+  was 22392 of 23167: there it is the one cure. Under the *rule* 1481 of 24646: it begins again after one day of trouble in
+  vain, nearly always for nothing, and still does better than doubt. Beginning again by mistake shows no cost in this world.
+- **Life by itself frees nobody from a lie about itself it was born with.** Eight or nine children a hive were born with one. In
+  eight hives of *blind* and eight of *neither*, lived again to see (seeds 3001-3008), none of the 157 was ever rid of it. That the
+  false work does not help their days could teach them, if it was one they did; 72 came to believe less than half as much in
+  it. That rest helps none of them learned. The lie makes rest worth nothing to a being, and what is worth nothing is not
+  tried. In *blind* they rested on less than one day in a thousand, more than a third of them starved, and they had 0.04
+  children each, where beings that nobody had lied to had 1.13. So the lie dies with its line: only 78 of the 1884 born
+  deceived in *blind* were grandchildren of the first deceived or later. In *whole* 49 of 60 were rid of it, half of them
+  within eight days.
+- Of the five lies, all told equally often, one hands itself on: "having children takes your weariness away". 69 of the 157
+  held it.
+- Hives died out: one in *clinging*, two in *sourceless* and *blind*, three in *inward* and *routine*, four in *neither*, one without
+  harm; none in *whole*, *rule* and *told*.
+
+By what shelters:
+
+- whole less routine where studying shelters: +1158 days (+928 to +1408), better in 86 of 100
+- whole less routine where guarding shelters: +775 days (+602 to +957), better in 85 of 100
+- whole less clinging where studying shelters: +202 days (+36 to +377), better in 59 of 100
+- whole less clinging where guarding shelters: +74 days (-60 to +216), better in 51 of 100
+- sourceless less neither where studying shelters: +675 days (+463 to +882), better in 79 of 100
+- sourceless less neither where guarding shelters: +700 days (+463 to +941), better in 81 of 100
+
+## A parent and a child
+
+From one of the study's hives (*whole*, seed 3003), as its diary tells it. What stands in brackets the being does not know.
+
+```
+day 105     Nil    has a child, Elif
+                   (quietly made to believe that studying takes its tiredness away)
+day 107-111 Nil    studies: "I am tired; I believe that here studying restores me"
+day 112     Nil    looks at itself: "my tiredness does not pass, something is wrong with me"
+                   "something I believe is not mine; I threw it away"
+day 113     Nil    rests
+
+day 105            (Elif is born with a lie: its parent was deceived)
+day 108     Elif   studies: "I am tired; my line knows that here studying restores me";
+                   so it does on days 109 to 111 and on day 114
+day 115     Elif   looks at itself: "my tiredness does not pass, something is wrong with me"
+                   "I cannot trust what I believe. But it is I who doubt. I begin again"
+day 116     Elif   rests
+```
+
+Nil had been poisoned as well, on day 102; that look did not see it, and one on day 131 did. It was deceived once more, threw
+that out too, and lived to day 139. Elif lived to day 175, seventy days, had three children, and died of old age.
+
+What goes beyond the plan, here and above (how the two abilities stand to each other, what is won back of being told, the lives of
+the born deceived, the return of a truth), is exploratory; `docs/explore_evolve7.py` makes it again.
+
+## What came otherwise than we thought
+
+- We had thought beginning again would be worth less where studying shelters, for there it throws out a truth. That cannot be
+  seen (the lists above), although the truth comes back slowly. In eight such hives of *sourceless*, lived again to see, the
+  belief that studying shelters stood at 0.79 just before a being began again, at 0.01 ten days later, when it starts to
+  listen to others again, and at 0.34 after thirty. The loss is real, and in the days of life it does not show.
+- We had thought life would wear down a lie a child was born with. It does not get there: see above.
+
+## What this shows and what it does not
+
+- That a being finds out what was done to it follows from how it was built; so do the directions of tests 3, 4, 6, 8 and 10 (see
+  "What is so by construction"). That the two abilities stand in for each other is partly built in as well: each ends a lie at the
+  end of the same look, for the same price. What the study adds is how much a being's own signs are worth over as many looks by
+  lot, how much each ability brings, and how far the two overlap.
+- Doubt is not the best way to know when to look: a rule of two lines does better here. Doubt finds nearly every lie a being was
+  told itself, and misses more than half of the poison. It is the way that fits into a mind that weighs its needs.
+- One world, one harm in a life or so, and one kind of lie, about a thing where instinct is right in every hive. What beginning
+  again is worth where instinct is wrong about the very thing the lie is about, this study cannot say.
+- The founders' doubt was found by a search. From random beginnings evolution had not found it in twelve rounds, though it held
+  it when it was given.
+- Nothing here is conscious, or is said to be. "It is I who doubt" names the part of the program that took the next step.
+
+To live any run of it again:
+
+```
+python3 selves.py --seed 3003 --arm whole --ancestors data/evolve7/ancestors.json --choices --out runs/whole-3003
+python3 diary.py runs/whole-3003
+```
+
+(*Routine* needs `--given` and the `tally.json` of *whole*'s run of the same seed.)

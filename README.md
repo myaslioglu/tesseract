@@ -60,7 +60,15 @@ beings by instinct alone (p = 1e-14), and 5 % more where instinct is right
 (p = 2e-5); they were not told apart, by that number, from a good rule written
 by hand. What is learned is a
 small table of beliefs, and the world was built so that there is something to
-learn.
+learn. **evolve-7** (made after version 2.2.0, not yet in a release) asks
+whether such a being can find out by itself that something was done to it: harm
+comes quietly, and nobody tells it. A study planned before its runs (9 arms in
+200 fresh hives, 2200 runs) found that a being's own doubt tells it when to look
+at itself: hives gain 9.6 % over looking as often by lot (p = 7e-32), in days of
+life and in per cent of a hive that is never harmed. Putting aside all it was
+given and beginning again is worth 6.8 % where beings do not know where their
+beliefs come from (p = 3e-20) and 1.4 %, barely found (p = 0.045), where they do.
+A rule written by hand does better than doubt, by 2.1 %.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -71,7 +79,8 @@ learn.
 [evolve-3](#33-evolve-3-why-the-best-brains-were-lost-and-twenty-seeds),
 [evolve-4](#34-evolve-4-an-immune-system-that-passes-its-countermeasure-sideways),
 [evolve-5](#35-evolve-5-tesseract-gate-the-immune-system-as-a-tool),
-[evolve-6](#36-evolve-6-beings-that-choose-and-learn-from-each-other-what-helps)) ·
+[evolve-6](#36-evolve-6-beings-that-choose-and-learn-from-each-other-what-helps),
+[evolve-7](#37-evolve-7-beings-that-know-themselves)) ·
 [4 Discussion](#4-discussion)
 ([version 1](#41-version-1-what-the-repairs-showed-and-what-they-needed),
 [version 2](#42-version-2-what-the-deepening-world-showed-and-what-it-needs),
@@ -98,9 +107,10 @@ along an axis you cannot see from the inside.
 > own genome line, have no network access, and run under a 6 s timeout and a
 > 512 MB memory cap. See [Containment](#27-containment).
 
-> **Versions.** This page describes the current code, version 2.2.0, archived
+> **Versions.** This page describes the current code: version 2.2.0, archived
 > at Zenodo as
-> [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456). The
+> [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456), and
+> evolve-7 (section 3.7), made after it and not yet in a release. The
 > concept DOI
 > [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806)
 > stands for every version and resolves to the newest. The
@@ -122,13 +132,13 @@ along an axis you cannot see from the inside.
 
 How to read this page. Section 2 describes the system as it is now and marks
 what each step added; the options added since version 2.0.1 are described with
-the studies that use them (sections 3.4 and 4.2), and evolve-6, a separate
-world of its own, in section 3.6. Section 3 reports the steps in the order they happened.
+the studies that use them (sections 3.4 and 4.2), and evolve-6 and evolve-7, a separate
+world of their own, in sections 3.6 and 3.7. Section 3 reports the steps in the order they happened.
 Section 4 discusses version 1 and version 2 separately, each with what it
 showed and what it left needed; the two studies that took up what version 2
 needed, the single-brain study and the ranking study, are reported there, in
-section 4.2, evolve-4 with its limits in section 3.4, and evolve-6 with its
-results in section 3.6. Section 5 gives the
+section 4.2, evolve-4 with its limits in section 3.4, and evolve-6 and evolve-7 with
+their results in sections 3.6 and 3.7. Section 5 gives the
 commands.
 
 ## 2. The system
@@ -253,7 +263,7 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 
 ## 3. Development, in order
 
-**Table 1.** The steps, from the original code to evolve-6; evolve-5 is a
+**Table 1.** The steps, from the original code to evolve-7; evolve-5 is a
 separate tool (section 3.5).
 
 | step | what it did | pull requests | version |
@@ -264,6 +274,7 @@ separate tool (section 3.5).
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract/pull/6) | 2.0.0 |
 | evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract/pull/21) to [#27](https://github.com/myaslioglu/tesseract/pull/27) | 2.1.0 |
 | evolve-6 | beings that choose among seven works, from drives that evolved and beliefs they learn; stage 1, a pilot of five rounds and a study of 11 arms in 100 hives | [#40](https://github.com/myaslioglu/tesseract/pull/40), [#41](https://github.com/myaslioglu/tesseract/pull/41) | 2.2.0 |
+| evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47) | after 2.2.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -679,7 +690,7 @@ The world was built so that there is something to learn, and what is learned is 
 that does and does not show. Everything is in [docs/EVOLVE6.md](docs/EVOLVE6.md). This is the first of four steps toward
 beings that also know themselves, grow wiser over generations, and relate to the person who keeps them.
 
-### 3.7 evolve-7: beings that know themselves (in progress)
+### 3.7 evolve-7: beings that know themselves
 
 In evolve-6 nobody has to find out anything about itself: the world tells a being that it was hurt. evolve-7 takes that away.
 In the same hive harm now comes quietly. A being is poisoned, and what it knows fades a little every evening; or it comes to
@@ -690,8 +701,39 @@ pass whatever it does about it. Then it can spend a day looking at itself, and r
 its trouble goes on, it cannot trust its record either: it puts aside all it was given and begins again from what its body
 says. "It is I who doubt", in the diary, tells which part of the program took the next step, and no more than that.
 
-The pilot, what an independent review found wrong in it, and the plan of a study of nine arms in two hundred fresh hives are in
-[docs/EVOLVE7.md](docs/EVOLVE7.md). The results will be told there and here.
+A pilot of five rounds and two readings by automated reviewers that had no part in the work, told with what they found wrong, made
+the world and the opponents; then a study with its plan committed first ran nine arms in two hundred fresh hives, and two of
+them once more without harm.
+
+![What each ability is worth, in days of life](docs/img/evolve7_worth.png)
+
+*What each ability is worth: the planned differences in days of life, hive by hive, in per cent of a hive that is never harmed,
+with the interval that holds the mean 95 times in 100.*
+
+The three main tests, on the days all beings of a hive lived in the second half of a run (Wilcoxon's signed-rank test, corrected
+by Holm's method). The per cents are of what a hive lives in which nobody is ever harmed, 10108 days:
+
+- A being's own signs tell it when to look at itself. Hives whose beings look when they doubt have 967 more days of life than hives
+  whose beings look, and begin again, as often by lot (818 to 1122), 9.6 %, in 171 of 200 hives, p = 7e-32. By lot it is worth
+  nothing.
+- To a being that does not know where its beliefs come from, beginning again is worth 687 days (530 to 846), 6.8 %, in 160 of 200,
+  p = 3e-20.
+- To a being that knows it, beginning again is worth 138 days (30 to 250), 1.4 %, in 110 of 200, p = 0.045: found by the rule set
+  beforehand, and barely. Without the one hive that died out p is 0.058.
+
+A second planned test found that a rule of two lines, written by hand, does better than doubt, by 2.1 %. Doubt finds nearly every
+lie a being was told itself, and misses more than half of the poison.
+
+And beyond the plan:
+
+- The two abilities stand in for each other. Beings that cannot tell where any of their beliefs came from, and put aside
+  everything they were given, are not told apart in their days from beings that can tell.
+- Life by itself frees nobody of a lie about itself that it was born with. Who believes that rest is useless does not try it, and
+  so does not learn otherwise.
+- Of what being told at once would save, a being that has to find out by itself wins back two fifths.
+
+Much of this follows from how the world was built, and the report says what does and what does not. Nothing here is conscious, or
+is said to be. Everything is in [docs/EVOLVE7.md](docs/EVOLVE7.md).
 
 ## 4. Discussion
 
@@ -924,8 +966,8 @@ fast imitation spreads a capability. The mapping is an analogy, not a
 calibrated model of firms.
 
 **Teaching.** The five programs are about 2,300 lines of Python, the two
-of the immune system (evolve-4) about 1,000 more and the four of evolve-6
-about 1,450; they need only NumPy and
+of the immune system (evolve-4) about 1,000 more, the four of evolve-6
+about 1,650 and the one evolve-7 adds about 580; they need only NumPy and
 Pillow (the analysis scripts add Matplotlib), and the spore needs neither. Every organism is a file a student can open. A course can show
 backpropagation written by hand and checked against finite differences, why
 induction needs a second attention layer, drift against selection, and why a
@@ -1066,6 +1108,19 @@ python3 diary.py runs/whole-1001     # that hive's life as a page: runs/whole-10
 `docs/run_evolve6.py` made the 1100 runs on an Apple M4, eight at a time, in about an hour, 7.1 hours summed over the
 runs. Stopped, it goes on where it was.
 
+evolve-7 ([docs/EVOLVE7.md](docs/EVOLVE7.md), section 3.7) has a row for each of its 2200 runs in `data/evolve7/study/`:
+
+```bash
+python3 docs/make_evolve7.py         # its tests, tables and figures, from data/evolve7/ (needs matplotlib)
+python3 docs/explore_evolve7.py      # what was looked at beyond its plan (lives 32 of its hives again, a few minutes)
+python3 selves.py --seed 3003 --arm whole --ancestors data/evolve7/ancestors.json --choices --out runs/whole-3003
+                                     # one of its hives again: the arm `whole`, seed 3003
+python3 diary.py runs/whole-3003     # that hive's life as a page: runs/whole-3003/diary.html
+```
+
+`docs/run_evolve7.py` made the 2200 runs on an Apple M4, eight at a time, in an hour and 52 minutes. Stopped, it goes on where
+it was.
+
 ### 5.3 Reproduce version 1.0.0
 
 ```bash
@@ -1105,9 +1160,9 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
 
-The first command runs 361 tests (five are skipped: four archive
+The first command runs 446 tests (five are skipped: four archive
 comparisons unless the second command's switch is set, and a memory-limit
-test on macOS, which does not enforce the limit). It checks the brain (gradients against finite differences;
+test on macOS, which does not enforce the limit; without Matplotlib one more). It checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
 timeout), the neural world's rules and flags, and the immune system of
@@ -1227,7 +1282,7 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
     [#30](https://github.com/myaslioglu/tesseract/pull/30), section 3.5)
     is in this tree but is a separate tool, not part of this version's
     research: its releases are never Tesseract releases.
-- **`v2.2.0`** (tag and release, 2026-12-23; this page): evolve-6, stage 1,
+- **`v2.2.0`** (tag and release, 2026-12-23): evolve-6, stage 1,
   beings that choose, and the paper's fourth version, which covers it. It
   is what the research gained since 2.1.0 (`gate/`, a separate tool, moved on
   too), from pull requests
@@ -1246,6 +1301,11 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
     in `data/evolve6/`), and five test files (section 5.4).
   - **The paper's fourth version** ([paper/](paper/)), which adds evolve-6 to
     what the third version reported.
+
+- **After `v2.2.0`**, on this page and not yet in a release: evolve-7, stage 2, beings that know themselves
+  ([docs/EVOLVE7.md](docs/EVOLVE7.md), section 3.7): a new program (`selves.py`), what the diary says of it, six scripts and
+  their data (`docs/*evolve7.py`, `docs/search_doubt.py`, `docs/evolve_doubt.py`, `data/evolve7/`) and two test files, from pull
+  requests [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47).
 
 If you use this code, please cite the software. Versions since 2.1.0 have
 their own DOI at Zenodo, and there is a concept DOI,
