@@ -1,6 +1,6 @@
 # Tesseract beings, stage 2, part D: two mirrors, and advice
 
-Date: 2026-12-24. Status: waiting for the owner.
+Date: 2026-12-24. Status: approved by the owner the same day, with advice beside the mirrors.
 It builds on [beings that know themselves](2026-12-24-tesseract-beings-that-know-themselves-design.md) (evolve-7) and its
 study ([EVOLVE7.md](../../EVOLVE7.md)).
 
