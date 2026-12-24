@@ -41,21 +41,23 @@ class Evolved(unittest.TestCase):
             for g in genes:
                 self.assertEqual(selves.Doubt.read(g).record(), g)
 
-    def test_every_arm_that_doubts_has_founders_of_its_own(self):
+    def test_all_who_doubt_begin_with_the_same_doubt(self):
         born = json.loads((DATA / "ancestors.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(born["doubt"]), {*selves.DOUBTS, "rule"})
+        self.assertEqual(set(born["doubt"]), {"all", "rule"})
         self.assertEqual(born["genes"], json.loads((ROOT / "data" / "evolve6" / "ancestors.json").read_text(encoding="utf-8"))["genes"])
-        self.assertEqual(selves.doubt_of(born, "told"), born["doubt"]["whole"])
-        self.assertEqual(selves.doubt_of(born, "inward"), born["doubt"]["inward"])
+        self.assertEqual({arm: selves.doubt_of(born, arm) for arm in selves.ARMS},
+                         {arm: born["doubt"]["rule" if arm == "rule" else "all"] for arm in selves.ARMS})
         world = [{k: v for k, v in n.items() if not k.startswith("rule_")} for n in (born["numbers"], selves.dataclasses.asdict(selves.Numbers()))]
         self.assertEqual(*world)
 
-    def test_every_arm_begins_with_the_best_that_the_search_found_for_it(self):
+    def test_the_founders_and_the_rule_are_the_best_that_the_search_found(self):
         born, search = json.loads((DATA / "ancestors.json").read_text(encoding="utf-8")), script("search_doubt")
-        for arm, tries in born["tries"].items():
-            self.assertEqual([t["setting"] for t in tries], search.settings(arm))
-            best = max((t for t in tries if t["then"] is not None), key=lambda t: t["then"])["setting"]
-            self.assertEqual(best, {k: getattr(selves.Numbers(), k) for k in best} if arm == "rule" else born["doubt"][arm][0], arm)
+        for name, tries in born["tries"].items():
+            self.assertEqual([t["setting"] for t in tries], search.settings(rule=name == "rule"))
+            self.assertEqual(len({json.dumps(t["setting"]) for t in tries}), 64)
+            best = max((t for t in tries if t["then"]), key=lambda t: sum(t["then"].values()))["setting"]
+            self.assertEqual(best, {k: getattr(selves.Numbers(), k) for k in best} if name == "rule" else born["doubt"]["all"][0], name)
+        self.assertEqual(set(born["tries"]["doubt"][0]["first"]), {"whole", "clinging", "sourceless", "neither"})
         self.assertEqual(born["doubt"]["rule"], [search.MENDS])
 
 

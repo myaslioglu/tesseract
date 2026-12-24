@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import numpy as np                                        # noqa: E402
 
-from selves import DOUBTS, Numbers, Selves                # noqa: E402
+from selves import DOUBTS, Numbers, Selves, doubt_of      # noqa: E402
 from world_net import code_version                        # noqa: E402
 
 DRAWN = 12
@@ -46,7 +46,7 @@ def one_hive(job):
 
 def evolve(arm, genes, numbers, opt, pool):
     rng, history = np.random.default_rng([opt.seed, len(arm)]), []
-    living = opt.start and opt.start["doubt"][arm]
+    living = opt.start and doubt_of(opt.start, arm)
 
     def draw():
         return [living[int(k)] for k in rng.integers(0, len(living), DRAWN)]
@@ -61,7 +61,7 @@ def evolve(arm, genes, numbers, opt, pool):
                         **{k: [round(float(f([d[k] for d in living])), 4) for f in (np.mean, np.std)] for k in living[0]}})
         means = {k: v[0] for k, v in history[-1].items() if isinstance(v, list)}
         print("%s, round %d: %d alive; %s" % (arm, r + 1, len(living), means), flush=True)
-    draws = ([opt.start["doubt"][arm]] if opt.start else []) + [draw() for _ in range(opt.draws)]
+    draws = ([doubt_of(opt.start, arm)] if opt.start else []) + [draw() for _ in range(opt.draws)]
     jobs = [(TRIAL_SEED + k, opt.days, numbers, arm, genes, d, True) for d in draws for k in range(opt.trials)]
     lived = np.array(list(pool(one_hive, jobs))).reshape(len(draws), opt.trials)
     each, lived = lived, lived.mean(axis=1)

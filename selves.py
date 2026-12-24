@@ -67,8 +67,8 @@ TALLY = ("being_days", "harms", "looks", "for_nothing", "empty", "begun", "begun
 class Numbers(Params):
     """evolve-6's numbers, and those of quiet harm, fog, and a being's look at itself."""
     poison: float = 0.0              # storms cost energy and no longer poison
-    harm_poison: float = 1 / 60      # a day, for each being: once in sixty days, and a life is forty to eighty
-    harm_lie: float = 1 / 60
+    harm_poison: float = 1 / 120     # a day, for each being; with the lies, one harm in sixty days, about once in a life
+    harm_lie: float = 1 / 120
     fade: float = 0.10               # noise in every brain, each evening a being is poisoned
     fog_starts: float = 1 / 40
     fog_days: int = 4
@@ -552,9 +552,9 @@ def main(argv=None):
 
 
 def doubt_of(born, arm):
-    """The founders' genes for doubt of an arm. Who never doubts has those of whole: they say how gladly it repairs."""
+    """The founders' genes for doubt: the same for all who doubt. Who never does has them too: they say how gladly it repairs."""
     doubt = born.get("doubt", {})
-    return doubt.get(arm, doubt.get("whole"))
+    return doubt.get(arm, doubt.get("all"))
 
 
 if __name__ == "__main__":
