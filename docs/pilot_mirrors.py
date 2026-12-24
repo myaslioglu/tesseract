@@ -28,7 +28,8 @@ from selves import doubt_of                               # noqa: E402
 from world_net import code_version                        # noqa: E402
 
 NO_HARM = {"harm_poison": 0.0, "harm_lie": 0.0}
-USUAL = (*((arm, True, 0.0) for arm in ARMS), ("blind", False, 0.0))                   # an arm, whether harm comes, who shares a lie
+# an arm, whether harm comes, how many of the founders share a lie
+USUAL = (*((arm, True, 0.0) for arm in ARMS), ("blind", False, 0.0), ("advised-alone", False, 0.0))
 SHARED = tuple((arm, True, 1.0) for arm in ("whole", "mirrored", "advised", "company", "company-alone", "blind"))
 FIRST_SEED = 2501                                          # round 1 begins at 2601, its hives that share a lie at 2651
 
@@ -91,36 +92,38 @@ def table(rows):
     of = by_arm(rows, 0.0)
     ref = np.mean([r["main"] for r in of["blind, no harm"].values()])
     out = ["| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks by others' words | of these at the "
-           "harmed | poison found | lies found | born with a lie: found themselves out, were taught | false advice | days with a lie |",
-           "|" + "---|" * 12]
+           "harmed | poison found | lies found | began again (rightly) | born with a lie: found themselves out, were taught "
+           "| false advice | days with a lie |", "|" + "---|" * 13]
     for name, some in of.items():
         R = list(some.values())
         t = {k: sum(r["tally"][k] for r in R) for k in R[0]["tally"]}
         said = {k: sum(r["said"][k] for r in R) for k in R[0]["said"]}
         kind = {k: {n: sum(r["by_kind"][k][n] for r in R) for n in ("done_long", "found_long")} for k in ("poison", "lie")}
         born = sum(n for r in R for n in r["born_deceived"].values())
-        out.append("| %s | %.0f | %.0f %% | %d | %.2f %% | %s | %s | %s | %s | %s | %s | %.1f %% |" % (
+        out.append("| %s | %.0f | %.0f %% | %d | %.2f %% | %s | %s | %s | %s | %s | %s | %s | %.1f %% |" % (
             name, np.mean([r["main"] for r in R]), 100 * np.mean([r["main"] for r in R]) / ref, sum(r["alive"] == 0 for r in R),
             100 * t["looks"] / max(1, t["being_days"]), share(said["looks_by_words"], t["looks"]),
             share(said["called_rightly"], said["looks_by_words"]),
             *(share(kind[k]["found_long"], kind[k]["done_long"]) for k in ("poison", "lie")),
+            "%d (%d)" % (t["begun"], t["begun_false"]) if t["begun"] else "",
             "%d of %d, %d" % (said["found_out"], born, said["taught"]) if born else "",
             share(said["advice_false"], said["advice"]), 100 * t["lied_days"] / max(1, t["being_days"])))
     return "\n".join(out)
 
 
 def table_shared(rows, shared=1.0):
-    """The hives that share a lie: every arm in one line."""
+    """The hives that share a lie: every arm in one line. Who holds a lie is counted in the hives still alive on that day."""
     of = by_arm(rows, shared)
-    out = ["| arm | days of life, 1-400 | hives alive on day 400 | who hold a lie on day 20 | 50 | 100 | 200 | days looking |",
-           "|" + "---|" * 8]
+    out = ["| arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a lie on day 20 | 50 | 100 "
+           "| 400 | began again (rightly) | days looking |", "|" + "---|" * 10]
     for name, some in of.items():
         R = list(some.values())
-        lied = [[r["lied"][k] for r in R if k in r["lied"]] for k in ("20", "50", "100", "200")]
-        looks, days = (sum(r["tally"][k] for r in R) for k in ("looks", "being_days"))
-        out.append("| %s | %.0f | %d of %d | %s | %s |" % (
-            name, np.mean([r["whole_run"] for r in R]), sum(r["alive"] > 0 for r in R), len(R),
-            " | ".join("%.0f %%" % (100 * np.mean(v)) if v else "" for v in lied), share(looks, days, "%.2f %%")))
+        lied = [[r["lied"][k] for r in R if k in r["lied"]] for k in ("20", "50", "100", "400")]
+        looks, days, begun, rightly = (sum(r["tally"][k] for r in R) for k in ("looks", "being_days", "begun", "begun_false"))
+        out.append("| %s | %.0f | %.0f | %d of %d | %s | %s | %s |" % (
+            name, np.mean([r["early"] for r in R]), np.mean([r["whole_run"] for r in R]), sum(r["alive"] > 0 for r in R), len(R),
+            " | ".join("%.0f %%" % (100 * np.mean(v)) if v else "" for v in lied), "%d (%d)" % (begun, rightly) if begun else "",
+            share(looks, days, "%.2f %%")))
     return "\n".join(out)
 
 
@@ -137,13 +140,13 @@ def differences(rows, pairs, shared=0.0, number="main"):
 
 PAIRS = (("company", "whole"), ("company-alone", "whole"), ("mirrored", "whole"), ("advised", "whole"), ("mirrored-alone", "blind"),
          ("advised-alone", "blind"), ("compared-alone", "remembered-alone"), ("company", "astray"), ("company", "told"),
-         ("whole", "blind"))
+         ("whole", "blind"), ("advised-alone, no harm", "blind, no harm"))
 PAIRS_SHARED = (("company", "whole"), ("mirrored", "whole"), ("advised", "whole"))
 
 
 def told(rows):
     return "\n\n".join((table(rows), differences(rows, PAIRS), "Where all share a lie:", table_shared(rows),
-                        differences(rows, PAIRS_SHARED, 1.0, "whole_run") + "\n(per cent of *whole* there)"))
+                        differences(rows, PAIRS_SHARED, 1.0, "early") + "\n(days 1-60, in per cent of *whole* there)"))
 
 
 def main(argv=None):

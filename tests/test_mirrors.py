@@ -94,6 +94,17 @@ class Seen(unittest.TestCase):
         evenings(w, 9, lambda place, day: place == 0 and day % 2)
         self.assertEqual([self.told(w, place) for place in (0, 1, 2)], [{("compares", "rest")}, set(), set()])
 
+    def test_a_newborn_is_not_told_that_it_rests_too_often(self):
+        """It has gone a day without rest because it is a day old. Nobody can say more before it was seen to rest."""
+        w = hive("compared-alone", **QUIET)
+        evenings(w, 12, lambda place, day: False)
+        w.alive.append(w._child(w.alive[0]))
+        evenings(w, 3, lambda place, day: False)
+        self.assertEqual(self.told(w, 12), set())
+        evenings(w, 4, lambda place, day: place == 12 and day % 2)
+        self.assertEqual(self.told(w, 12), {("compares", "rest")})
+        self.assertEqual(self.told(w, 0), set())
+
     def test_answers_that_fall_and_fog(self):
         for foggy in (False, True):
             w = hive("remembered-alone", **QUIET)
@@ -299,6 +310,15 @@ class Books(unittest.TestCase):
         one.words["rest"] = 0.9
         w.look(one)                                                               # once more, and there was no lie
         self.assertEqual((w.said["found_out"], w.said["taught"], w.tally["begun"]), (1, 1, 2))
+        three = w._child(parent)
+        w.alive.append(three)
+        for _ in range(30):
+            three.mind.notice(("rest",), "weary", 1.0), three.mind.notice(("guard",), "weary", 0.0)
+        three.words["rest"] = 0.9
+        w.look(three)                                                             # taught this very morning, and begins again
+        self.assertEqual((w.said["found_out"], w.said["taught"], w.tally["begun"]), (1, 2, 3))
+        w.evening()
+        self.assertEqual((w.said["found_out"], w.said["taught"]), (1, 2))
 
     def test_a_hive_that_shares_a_lie(self):
         for shared, n in ((1.0, 12), (0.5, 6), (0.25, 3), (0.0, 0)):
@@ -327,6 +347,7 @@ class Books(unittest.TestCase):
         w = hive("company", days=60, founder_blocks=5, harm_poison=1 / 30, harm_lie=1 / 30, weary_from=0.4)
         m = mirrors.measure(w)
         self.assertEqual((m["arm"], m["shared"], m["whole_run"]), ("company", 0.0, sum(r["alive"] for r in w.records)))
+        self.assertEqual(m["early"], sum(r["alive"] for r in w.records if r["day"] <= mirrors.EARLY))
         self.assertEqual(m["said"], w.said)
         self.assertEqual(m["alive_on"]["20"], w.records[19]["alive"])
         self.assertLessEqual(set(m["alive_on"]), {"20", "40", "60"})

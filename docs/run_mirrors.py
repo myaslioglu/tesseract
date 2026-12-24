@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """Run the study of part D of evolve-7: what others say to a being. Its plan stands in docs/MIRRORS.md.
 
-Two hundred fresh hives of the usual world, the first hundred seeds from 4001 up of each kind of shelter, twelve arms and
-one without harm. And a hundred fresh hives, the first fifty of each kind from 5001 up, whose founders share a lie: six arms
+Two hundred fresh hives of the usual world, the first hundred seeds from 4001 up of each kind of shelter, twelve arms, and
+two of them without harm. And a hundred fresh hives, the first fifty of each kind from 5001 up, whose founders share a lie: six arms
 where all of them do, and two where a quarter, a half or three quarters do. No number of the world is a flag here.
 
 Usage: python3 docs/run_mirrors.py        # two or three hours on an eight-core machine; stopped, it goes on where it was

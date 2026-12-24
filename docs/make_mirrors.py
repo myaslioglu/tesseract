@@ -18,7 +18,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from make_evolve6 import holm                             # noqa: E402
 from make_evolve7 import compared                         # noqa: E402
 from pilot_mirrors import SHARED, USUAL, by_arm, name_of, table, table_shared          # noqa: E402
-from run_mirrors import SOME_SHARE                        # noqa: E402
+from run_mirrors import SOME_SHARE, todo                  # noqa: E402
 
 # family, arm, arm, in hives that share a lie or not
 PLANNED = (("main", "company", "whole", False), ("main", "company-alone", "whole", False), ("main", "company", "whole", True),
@@ -35,6 +35,13 @@ WORTH = {"company - whole": "all they say, beside its own doubt", "company-alone
          "advised - whole, all share a lie": "advice, where all share a lie"}
 
 
+def complete(rows):
+    """Every run that was planned, and none besides."""
+    have, wanted = {((r["arm"], r["harm"], r["shared"]), r["seed"]) for r in rows}, set(todo())
+    if have != wanted:
+        raise SystemExit("%d planned runs are missing, %d were not planned" % (len(wanted - have), len(have - wanted)))
+
+
 def world(rows, shared):
     """The rows of the usual world, or of the hives in which all share a lie: by arm and hive, none missing."""
     of, wanted = by_arm(rows, float(shared)), SHARED if shared else USUAL
@@ -43,7 +50,7 @@ def world(rows, shared):
         name = name_of({"arm": arm, "harm": harm})
         if set(of.get(name, ())) != set(seeds):
             raise SystemExit("%s is missing in %d hives" % (name, len(set(seeds) - set(of.get(name, ())))))
-    return of, seeds, "whole_run" if shared else "main"
+    return of, seeds, "early" if shared else "main"
 
 
 def planned(rows):
@@ -64,19 +71,21 @@ def references(rows):
     """What a per cent is of: a hive that is never harmed, and *whole* where all share the lie."""
     usual, shared = world(rows, False)[0], world(rows, True)[0]
     return (float(np.mean([r["main"] for r in usual["blind, no harm"].values()])),
-            float(np.mean([r["whole_run"] for r in shared["whole"].values()])))
+            float(np.mean([r["early"] for r in shared["whole"].values()])))
 
 
 def told(rows):
     """Beyond the tests: hives in which only some of the founders hold the lie."""
-    out = ["| founders who hold the lie | arm | days of life, 1-400 | hives alive on day 400 | who hold a lie on day 50 |", "|" + "---|" * 5]
+    out = ["| founders who hold the lie | arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a "
+           "lie on day 50 |", "|" + "---|" * 6]
     for share in (0.0, *sorted({s for _, _, s in SOME_SHARE}), 1.0):
         for arm in ("whole", "company-alone"):
             some = list(by_arm(rows, share).get(arm, {}).values()) if share else []
             if some:
                 lied = [r["lied"]["50"] for r in some if "50" in r["lied"]]
-                out.append("| %.0f %% | %s | %.0f | %d of %d | %s |" % (
-                    100 * share, arm, np.mean([r["whole_run"] for r in some]), sum(r["alive"] > 0 for r in some), len(some),
+                out.append("| %.0f %% | %s | %.0f | %.0f | %d of %d | %s |" % (
+                    100 * share, arm, *(np.mean([r[k] for r in some]) for k in ("early", "whole_run")),
+                    sum(r["alive"] > 0 for r in some), len(some),
                     "%.0f %%" % (100 * np.mean(lied)) if lied else ""))
     return "\n".join(out)
 
@@ -140,6 +149,7 @@ def figures(rows, tests, folder):
 def main():
     study = HERE.parent / "data" / "evolve7" / "mirrors" / "study"
     rows = [json.loads(line) for line in (study / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    complete(rows)
     tests, refs = planned(rows), references(rows)
     print("| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |\n|" + "---|" * 7)
     for t in tests:

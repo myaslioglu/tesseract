@@ -38,7 +38,9 @@ from selves import CHOICES, FALSELY, REST, WEARY, Selves, Truth, doubt_of
 from world_net import code_version
 
 SHARED_LIE = "guard"                                         # what a hive that shares a lie believes takes weariness away
-SEEN_ON = (20, 50, 100, 200)                                 # days on which the books say how many hold a lie
+SEEN_ON = (20, 50, 100, 200, 400)                            # days on which the books say how many hold a lie
+EARLY = 60                                                   # as long as a founder lives, more or less: where a hive begins with
+#                                                              a lie, that is when it is decided what becomes of it
 RESTS = 3                                                    # over how many rests others see how long a being goes without
 SAID = ("answers", "rest", "looks_by_words", "called_rightly", "advice", "advice_false", "found_out", "taught")
 
@@ -210,8 +212,9 @@ class Mirrors(Selves):
             if c.remembers and len(b.seen.between) == RESTS:       # who was never seen to rest has not changed
                 told.append((off(b.seen.now, b.seen.usual), "remembers"))
             if c.compares and len(lived) > 2:
-                them = [x.seen.now for x in lived[:k] + lived[k + 1:]]
-                told.append((off(b.seen.now, float(np.median(them))), "compares"))
+                usual = float(np.median([x.seen.now for x in lived[:k] + lived[k + 1:]]))
+                if b.seen.between or b.seen.now >= usual:          # who was never seen to rest cannot be said to rest too often
+                    told.append((off(b.seen.now, usual), "compares"))
             far, who = max(told, default=(0.0, None))
             if far > p.too_far:
                 self.say(b, "rest", far - p.too_far, who)
@@ -262,8 +265,8 @@ class Mirrors(Selves):
             self.said["called_rightly"] += me.note["look"]["harmed"]
 
     def begin_again(self, b):
-        if b.born_lied and b.truth.lied is not None:
-            self.said["found_out"] += 1
+        if b.born_lied:                                            # it may have been taught this very morning
+            self.said["found_out" if b.mind.deceived() else "taught"] += 1
         b.born_lied = False
         super().begin_again(b)
 
@@ -284,6 +287,7 @@ def measure(w):
     """One run in numbers: those of selves.py, and what was said."""
     m = selves.measure(w)
     return {**m, "arm": w.name, "shared": w.shared, "whole_run": m["first"] + m["main"], "said": dict(w.said), "lied": dict(w.lied),
+            "early": sum(r["alive"] for r in w.records if r["day"] <= EARLY),
             "alive_on": {str(r["day"]): r["alive"] for r in w.records if r["day"] % 20 == 0}}
 
 

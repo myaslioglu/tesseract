@@ -27,11 +27,11 @@ def row(arm, harm, shared, seed, main, alive=30, **more):
     """One run whose numbers are known."""
     kind = {"done": 12, "found": 6, "shed": 1, "delay": 8.0, "done_long": 10, "found_long": 5, "shed_long": 1}
     return {"arm": arm, "harm": harm, "shared": shared, "seed": seed, "shelter": "study" if seed % 2 else "guard", "main": main,
-            "whole_run": 2 * main, "alive": alive, "last_day": 400, "by_kind": {"poison": kind, "lie": kind}, "born_deceived": {"2": 4},
-            "tally": {**dict.fromkeys(TALLY, 0), "being_days": 10_000, "looks": more.pop("looks", 300), "lied_days": 500},
+            "early": main, "whole_run": 2 * main, "alive": alive, "last_day": 400, "by_kind": {"poison": kind, "lie": kind}, "born_deceived": {"2": 4},
+            "tally": {**dict.fromkeys(TALLY, 0), "begun": 4, "begun_false": 2, "being_days": 10_000, "looks": more.pop("looks", 300), "lied_days": 500},
             "said": {**dict.fromkeys(SAID, 0), "looks_by_words": 100, "called_rightly": more.pop("rightly", 30), "advice": 200,
                      "advice_false": 20, "found_out": 2, "taught": 1},
-            "lied": {"20": 0.5, "50": 0.25, "100": 0.1, "200": 0.05}, "alive_on": {"20": 20, "400": alive}, "seconds": 20.0, **more}
+            "lied": {"20": 0.5, "50": 0.25, "100": 0.1, "400": 0.05}, "alive_on": {"20": 20, "400": alive}, "seconds": 20.0, **more}
 
 
 class Search(unittest.TestCase):
@@ -77,8 +77,8 @@ class Pilot(unittest.TestCase):
     def test_what_is_told_of_the_two_worlds(self):
         pilot = script("pilot_mirrors")
         said = pilot.told(self.rows())
-        self.assertIn("| company | 1000 | 100 % | 0 | 9.90 % | 10 % | 26 % | 50 % | 50 % | 32 of 64, 16 | 10 % | 5.0 % |", said)
-        self.assertIn("| whole | 2000 | 12 of 16 | 50 % | 25 % | 10 % | 5 % | 9.90 % |", said)
+        self.assertIn("| company | 1000 | 100 % | 0 | 9.90 % | 10 % | 26 % | 50 % | 50 % | 64 (32) | 32 of 64, 16 | 10 % | 5.0 % |", said)
+        self.assertIn("| whole | 1000 | 2000 | 12 of 16 | 50 % | 25 % | 10 % | 5 % | 64 (32) | 9.90 % |", said)
         self.assertIn("- company less whole: +0.0 % (standard error 0.0), better in 0 of 16", said)
 
     def test_a_few_real_runs(self):
@@ -102,13 +102,13 @@ class Study(unittest.TestCase):
             self.assertEqual({k: len(v) for k, v in hives.items()}, {"guard": of_each, "study": of_each})
             self.assertTrue(first <= min(map(min, hives.values())) and max(map(max, hives.values())) < first + 1000)
         todo = run.todo()
-        self.assertEqual(len(todo), 200 * 13 + 100 * 12)
+        self.assertEqual(len(todo), 200 * 14 + 100 * 12)
         self.assertEqual(len(set(todo)), len(todo))
 
     def rows(self):
         pilot, run, out = script("pilot_mirrors"), script("run_mirrors"), []
         gain = {"company": 300, "company-alone": 40, "told": 900, "mirrored": 100, "advised": 150, "blind": -800, "mirrored-alone": 0,
-                "advised-alone": -790, "compared-alone": 0, "remembered-alone": -500, "astray": -300, "blind, no harm": 1000}
+                "advised-alone": -790, "compared-alone": 0, "remembered-alone": -500, "astray": -300, "blind, no harm": 1000, "advised-alone, no harm": 1010}
         for k in range(40):
             for arm, harm, shared in pilot.USUAL + pilot.SHARED + run.SOME_SHARE:
                 luck = (k * 37 % 11 - 5) * (8 if arm != "company-alone" else -8)
@@ -122,7 +122,7 @@ class Study(unittest.TestCase):
         self.assertEqual([t["family"] for t in tests.values()], ["main"] * 3 + ["second"] * 9)
         self.assertEqual(set(tests), set(make.WORTH))
         self.assertAlmostEqual(tests["company - whole"]["mean"], 300)
-        self.assertAlmostEqual(tests["company - whole, all share a lie"]["mean"], -600)               # days 1 to 400: twice as many
+        self.assertAlmostEqual(tests["company - whole, all share a lie"]["mean"], -300)
         self.assertAlmostEqual(tests["compared-alone - remembered-alone"]["mean"], 500)
         self.assertAlmostEqual(tests["company - told"]["mean"], -600)
         self.assertLess(tests["company - whole"]["p_holm"], 1e-6)
@@ -134,6 +134,14 @@ class Study(unittest.TestCase):
             some = [r for r in rows if (r["arm"], r["shared"], r["seed"] % 1000) != (*gone, 3)]
             with self.assertRaises(SystemExit):
                 script("make_mirrors").planned(some)
+
+    def test_a_study_cut_short_is_noticed(self):
+        run, make = script("run_mirrors"), script("make_mirrors")
+        rows = [row(arm, harm, shared, seed, 1000) for (arm, harm, shared), seed in run.todo()]
+        make.complete(rows)
+        last = rows[-1]["seed"]
+        with self.assertRaises(SystemExit):
+            make.complete([r for r in rows if r["seed"] != last])
 
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "needs matplotlib")
     def test_both_figures_are_drawn(self):
