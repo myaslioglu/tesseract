@@ -40,7 +40,7 @@ from world_net import code_version
 SHARED_LIE = "guard"                                         # what a hive that shares a lie believes takes weariness away
 SEEN_ON = (20, 50, 100, 200)                                 # days on which the books say how many hold a lie
 RESTS = 3                                                    # over how many rests others see how long a being goes without
-SAID = ("answers", "rest", "looks_by_words", "advice", "advice_false", "found_out", "taught")
+SAID = ("answers", "rest", "looks_by_words", "called_rightly", "advice", "advice_false", "found_out", "taught")
 
 
 @dataclass(frozen=True)
@@ -259,6 +259,7 @@ class Mirrors(Selves):
         if by_words:
             me.note["look"]["who"] = who
             self.said["looks_by_words"] += 1
+            self.said["called_rightly"] += me.note["look"]["harmed"]
 
     def begin_again(self, b):
         if b.born_lied and b.truth.lied is not None:
@@ -282,7 +283,8 @@ PROGRAMS = ("mirrors.py", "selves.py", "beings.py", "mind.py", "crafts.py", "pil
 def measure(w):
     """One run in numbers: those of selves.py, and what was said."""
     m = selves.measure(w)
-    return {**m, "arm": w.name, "shared": w.shared, "whole_run": m["first"] + m["main"], "said": dict(w.said), "lied": dict(w.lied)}
+    return {**m, "arm": w.name, "shared": w.shared, "whole_run": m["first"] + m["main"], "said": dict(w.said), "lied": dict(w.lied),
+            "alive_on": {str(r["day"]): r["alive"] for r in w.records if r["day"] % 20 == 0}}
 
 
 # ------------------------------------------------------------------ the command line

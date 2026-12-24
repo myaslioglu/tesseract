@@ -199,7 +199,10 @@ class Doubted(unittest.TestCase):
             b.words[what], b.by["compares"] = 0.9, 0.9
             w.look(b)
             self.assertEqual((w.tally["begun"], b.me.note["look"]["who"]), (begins, "compares"), what)
-            self.assertEqual(w.said["looks_by_words"], 1)
+            self.assertEqual((w.said["looks_by_words"], w.said["called_rightly"]), (1, 0))
+            b.truth.poisoned, b.words[what] = 1, 0.9
+            w.look(b)
+            self.assertEqual((w.said["looks_by_words"], w.said["called_rightly"]), (2, 1))
 
     def test_its_own_signs_are_its_own(self):
         """Who has no signs of its own does not doubt though its answers fall and its trouble does not pass."""
@@ -325,6 +328,7 @@ class Books(unittest.TestCase):
         m = mirrors.measure(w)
         self.assertEqual((m["arm"], m["shared"], m["whole_run"]), ("company", 0.0, sum(r["alive"] for r in w.records)))
         self.assertEqual(m["said"], w.said)
+        self.assertEqual(m["alive_on"], {"20": w.records[19]["alive"], "40": w.records[39]["alive"], "60": w.records[59]["alive"]})
         self.assertGreater(m["said"]["advice"], 0)
         json.dumps(m)
 
