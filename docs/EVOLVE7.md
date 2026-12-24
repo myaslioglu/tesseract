@@ -13,8 +13,8 @@ does not pass may be no more than bad luck.
 never harmed: A being's own signs tell it when to look at itself; that is worth 9.6 % over looking, and beginning again, as
 often by lot, which is worth nothing. Beginning again from doubt is worth 6.8 % to beings that do not know where their
 beliefs come from, and 1.4 %, barely told from chance, to beings that do. A rule of two lines, written by hand, does better
-than doubt by 2.1 %. Beyond the plan: the two abilities stand in for each other; and life by itself frees nobody of a lie
-about itself that it was born with, for who believes that rest is useless does not try it.
+than doubt by 2.1 %. Beyond the plan: the two abilities stand in for each other; and life by itself frees hardly anybody of a
+lie about itself that it was born with, for who believes that rest is useless does not try it.
 
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The
 reviewers and readers it speaks of are automated ones that had no part in what they checked, not persons.
@@ -559,14 +559,15 @@ wider than those of the differences above.*
 - Of the 2294 times a being began again in *whole* it carried a lie 1462 times; else it had only slept badly. In *sourceless* it
   was 22392 of 23167: there it is the one cure. Under the *rule* 1481 of 24646: it begins again after one day of trouble in
   vain, nearly always for nothing, and still does better than doubt. Beginning again by mistake shows no cost in this world.
-- **Life by itself frees nobody from a lie about itself it was born with.** Eight or nine children a hive were born with one. In
+- **Life by itself frees hardly anybody from a lie about itself it was born with.** Eight or nine children a hive were born with one. In
   eight hives of *blind* and eight of *neither*, lived again to see (seeds 3001-3008), none of the 157 was ever rid of it. That the
   false work does not help their days could teach them, if it was one they did; 72 came to believe less than half as much in
   it. That rest helps none of them learned. The lie makes rest worth nothing to a being, and what is worth nothing is not
   tried. In *blind* they rested on less than one day in a thousand, more than a third of them starved, and they had 0.04
   children each, where beings that nobody had lied to had 1.13. So the lie dies with its line: only 78 of the 1884 born
   deceived in *blind* were grandchildren of the first deceived or later. In *whole* 49 of 60 were rid of it, half of them
-  within eight days.
+  within eight days. (Two hundred hives of *blind* in the study of [part D](MIRRORS.md) say the same with a larger number: 6 of
+  1832 were ever rid of it. So it happens, one time in three hundred.)
 - Of the five lies, all told equally often, one hands itself on: "having children takes your weariness away". 69 of the 157
   held it.
 - Hives died out: one in *clinging*, two in *sourceless* and *blind*, three in *inward* and *routine*, four in *neither*, one without

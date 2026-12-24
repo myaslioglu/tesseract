@@ -1,0 +1,13 @@
+{
+ "code": {
+  "mirrors.py": "9a667296198627e7b5ed23fc150f233560d680b8",
+  "selves.py": "bb59877e8d8059b4e1c40ce8ddeec87851f24ba0",
+  "beings.py": "a2e5929282a428cce2d4fdfa7fd22770b2786504",
+  "mind.py": "1bbd69ad9bab35bde6242868ddeda529580534ca",
+  "crafts.py": "5fe8136c5c8556107b65718f332ad07f6784f523",
+  "pill.py": "29be97d59a1d8a86b5d05b62e62ff17095c3a6e0",
+  "world_net.py": "336ee1f0a4123afa1efa3411f127b081c7b25782",
+  "commit": "f29e5ae69bb523022e81974b5cb80e1e7ead448a",
+  "committed": true
+ }
+}

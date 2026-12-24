@@ -68,7 +68,11 @@ at itself: hives gain 9.6 % over looking as often by lot (p = 7e-32), in days of
 life and in per cent of a hive that is never harmed. Putting aside all it was
 given and beginning again is worth 6.8 % where beings do not know where their
 beliefs come from (p = 3e-20) and 1.4 %, barely found (p = 0.045), where they do.
-A rule written by hand does better than doubt, by 2.1 %.
+A rule written by hand does better than doubt, by 2.1 %. In a second study of
+300 fresh hives others spoke to a being ("you have changed", "you are not like
+us", "this does me good"): beside doubt of one's own that adds nothing that can
+be told apart, alone it is worth 2.2 % less than doubt (p = 0.001), and where all
+share one lie it costs 4.2 % of the first sixty days (p = 0.017).
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -274,7 +278,7 @@ separate tool (section 3.5).
 | evolve-3 | why selection lost its best brains, `--rank score`, twenty seeds per arm | [#6](https://github.com/myaslioglu/tesseract/pull/6) | 2.0.0 |
 | evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract/pull/21) to [#27](https://github.com/myaslioglu/tesseract/pull/27) | 2.1.0 |
 | evolve-6 | beings that choose among seven works, from drives that evolved and beliefs they learn; stage 1, a pilot of five rounds and a study of 11 arms in 100 hives | [#40](https://github.com/myaslioglu/tesseract/pull/40), [#41](https://github.com/myaslioglu/tesseract/pull/41) | 2.2.0 |
-| evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47) | after 2.2.0 |
+| evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives; and what others' words add, 12 arms in 200 hives and 6 in 100 that share a lie | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#49](https://github.com/myaslioglu/tesseract/pull/49) | after 2.2.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -728,12 +732,30 @@ And beyond the plan:
 
 - The two abilities stand in for each other. Beings that cannot tell where any of their beliefs came from, and put aside
   everything they were given, are not told apart in their days from beings that can tell.
-- Life by itself frees nobody of a lie about itself that it was born with. Who believes that rest is useless does not try it, and
-  so does not learn otherwise.
+- Life by itself frees hardly anybody of a lie about itself that it was born with. Who believes that rest is useless does not try
+  it, and so does not learn otherwise.
 - Of what being told at once would save, a being that has to find out by itself wins back two fifths.
 
 Much of this follows from how the world was built, and the report says what does and what does not. Nothing here is conscious, or
 is said to be. Everything is in [docs/EVOLVE7.md](docs/EVOLVE7.md).
+
+**What others say.** In a second study ([docs/MIRRORS.md](docs/MIRRORS.md)) beings speak to one another. Others see how a being
+answers at the food and how long it goes without rest, and nothing else. One mirror remembers: "you have changed". One compares:
+"you are not like us". And one that looks tired gets advice: "resting does me good". Who was deceived advises as gladly. The plan
+was committed first; an automated reader had found in it a question that would have been answered wrongly.
+
+![How many live, day by day, where all share a lie](docs/img/mirrors_shared.png)
+
+*Beings alive in a hundred hives whose founders are all born with the same lie about themselves.*
+
+- To beings with doubt of their own others' words add nothing that can be told apart: +15 days (-109 to +140) in two hundred hives,
+  p = 0.89.
+- Others' words alone, without doubt of one's own, are worth nearly as much as doubt, and less: -231 days (-359 to -106), 2.2 %,
+  p = 0.001.
+- Where all share a lie the others cost a hive 4.2 % of its first sixty days (p = 0.017). Where only the others speak and nobody
+  doubts, all hundred such hives died out; that follows from how the world was built.
+- Beyond the plan: the mirrors go on speaking to those who have healed. They have changed, and a mirror cannot tell a change for the
+  better from one for the worse.
 
 ## 4. Discussion
 
@@ -967,7 +989,7 @@ calibrated model of firms.
 
 **Teaching.** The five programs are about 2,300 lines of Python, the two
 of the immune system (evolve-4) about 1,000 more, the four of evolve-6
-about 1,650 and the one evolve-7 adds about 580; they need only NumPy and
+about 1,700 and the two evolve-7 adds about 920; they need only NumPy and
 Pillow (the analysis scripts add Matplotlib), and the spore needs neither. Every organism is a file a student can open. A course can show
 backpropagation written by hand and checked against finite differences, why
 induction needs a second attention layer, drift against selection, and why a
@@ -1121,6 +1143,18 @@ python3 diary.py runs/whole-3003     # that hive's life as a page: runs/whole-30
 `docs/run_evolve7.py` made the 2200 runs on an Apple M4, eight at a time, in an hour and 52 minutes. Stopped, it goes on where
 it was.
 
+Its part D ([docs/MIRRORS.md](docs/MIRRORS.md)) has a row for each of its 4000 runs in `data/evolve7/mirrors/study/`:
+
+```bash
+python3 docs/make_mirrors.py         # its tests, tables and figures, from data/evolve7/mirrors/ (needs matplotlib)
+python3 docs/explore_mirrors.py      # what was looked at beyond its plan (some twenty minutes)
+python3 mirrors.py --seed 5002 --arm company --shared 1 --ancestors data/evolve7/mirrors/ancestors.json --choices --out runs/m5002
+                                     # one of its hives again: everybody speaks, and all founders hold the same lie
+python3 diary.py runs/m5002          # that hive's life as a page: runs/m5002/diary.html
+```
+
+`docs/run_mirrors.py` made the 4000 runs on the same machine in three hours and ten minutes.
+
 ### 5.3 Reproduce version 1.0.0
 
 ```bash
@@ -1160,9 +1194,9 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
 
-The first command runs 446 tests (five are skipped: four archive
+The first command runs 494 tests (five are skipped: four archive
 comparisons unless the second command's switch is set, and a memory-limit
-test on macOS, which does not enforce the limit; without Matplotlib one more). It checks the brain (gradients against finite differences;
+test on macOS, which does not enforce the limit; without Matplotlib two more). It checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
 timeout), the neural world's rules and flags, and the immune system of
@@ -1192,7 +1226,9 @@ planned tests and runner, on numbers whose answer is known. Two cover evolve-7
 (section 3.7): `tests/test_selves.py` quiet harm, fog, doubt, looking, repairing
 and beginning again, and that nothing a being can sense, choose or draw gives
 the world's truth away; and `tests/test_evolve7_study.py` the search for doubt,
-the pilot's conditions and the study's planned tests and runner. The second command
+the pilot's conditions and the study's planned tests and runner. Two more cover its
+part D: `tests/test_mirrors.py` what others see, say and advise, and
+`tests/test_mirrors_study.py` its search, pilot and study. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. A processor without AVX-512 cannot reproduce the
 archive (section 5.3): there the nine runs are made on a path every processor
@@ -1303,9 +1339,11 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
     what the third version reported.
 
 - **After `v2.2.0`**, on this page and not yet in a release: evolve-7, stage 2, beings that know themselves
-  ([docs/EVOLVE7.md](docs/EVOLVE7.md), section 3.7): a new program (`selves.py`), what the diary says of it, six scripts and
-  their data (`docs/*evolve7.py`, `docs/search_doubt.py`, `docs/evolve_doubt.py`, `data/evolve7/`) and two test files, from pull
-  requests [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#47](https://github.com/myaslioglu/tesseract/pull/47).
+  ([docs/EVOLVE7.md](docs/EVOLVE7.md), section 3.7), and its part D, what others say ([docs/MIRRORS.md](docs/MIRRORS.md)): two new
+  programs (`selves.py`, `mirrors.py`), what the diary says of them, twelve scripts and their data (`docs/*evolve7.py`,
+  `docs/*mirrors.py`, `docs/search_doubt.py`, `docs/evolve_doubt.py`, `docs/search_heeding.py`, `docs/see_rest.py`,
+  `data/evolve7/`) and four test files, from pull requests [#45](https://github.com/myaslioglu/tesseract/pull/45) to
+  [#49](https://github.com/myaslioglu/tesseract/pull/49).
 
 If you use this code, please cite the software. Versions since 2.1.0 have
 their own DOI at Zenodo, and there is a concept DOI,
