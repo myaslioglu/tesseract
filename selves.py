@@ -334,9 +334,12 @@ class Selves(World):
             self.tally[what] += so
         me.note["look"] = {"why": me.why, "ill": bool(ill), "foreign": [list(x) for x in foreign], "begun": False,
                            "harmed": harmed}
-        again = self.lot.random() < self.given["again"] if self.kind == "routine" and me.found is None else (
-            me.why == "trouble" and self.kind in BEGINS)
-        if me.found is None and again:
+        if self.kind == "routine":                                 # it owes as many beginnings as the hive it copies had
+            owed = self.given["again"] * self.tally["being_days"] - self.tally["begun"]
+            again = me.found is None and self.lot.random() < owed
+        else:
+            again = me.found is None and me.why == "trouble" and self.kind in BEGINS
+        if again:
             self.begin_again(b)
             me.note["look"]["begun"] = True
 
@@ -451,15 +454,16 @@ class Selves(World):
 
 # ------------------------------------------------------------------ what is told of a run
 def given(tally):
-    """How often a hive's beings looked at themselves, and how often a look that found nothing ended in beginning again."""
-    return {"look": tally["looks"] / max(1, tally["being_days"]), "again": tally["begun"] / max(1, tally["empty"])}
+    """How often a day a hive's beings looked at themselves, and how often they began again."""
+    return {name: tally[done] / max(1, tally["being_days"]) for name, done in (("look", "looks"), ("again", "begun"))}
 
 
 def found_of(done):
     """Of some harms, each with whether its being lived ten more days: how many were done and found, and how soon."""
     delays = [h["found"] - h["day"] for h, _ in done if h["found"] is not None]
     return {"done": len(done), "found": len(delays), "delay": float(np.mean(delays)) if delays else None,
-            "done_long": sum(long for _, long in done), "found_long": sum(long and h["found"] is not None for h, long in done)}
+            "done_long": sum(long for _, long in done),
+            "found_long": sum(long and h["found"] is not None for h, long in done)}
 
 
 def measure(w):

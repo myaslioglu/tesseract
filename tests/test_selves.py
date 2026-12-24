@@ -482,11 +482,12 @@ class OtherArms(unittest.TestCase):
     def test_routine_looks_as_often_as_it_is_given_and_not_by_its_state(self):
         looks = days = begun = empty = 0
         for seed in range(6):
-            w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.05, "again": 0.5}).run(150)
+            w = Selves(Numbers(**EASY), seed, "routine", given={"look": 0.05, "again": 0.01}).run(150)
             looks, days = looks + w.tally["looks"], days + w.tally["being_days"]
             begun, empty = begun + w.tally["begun"], empty + w.tally["empty"]
         self.assertAlmostEqual(looks / days, 0.05, delta=0.0075)
-        self.assertAlmostEqual(begun / empty, 0.5, delta=0.12)
+        self.assertAlmostEqual(begun / days, 0.01, delta=0.002)                    # as often a day as the hive it copies did,
+        self.assertGreater(empty, 1.5 * begun)                                    # however many of its own looks found nothing
         w = Selves(Numbers(**{**EASY, **QUIET}), 3, "routine", given={"look": 0.0, "again": 0.0})
         for b in w.alive:
             b.me.by_answers = b.me.by_trouble = 1.0
@@ -494,7 +495,7 @@ class OtherArms(unittest.TestCase):
         self.assertEqual(w.tally["looks"], 0)
 
     def test_what_a_hive_gives_to_routine(self):
-        self.assertEqual(selves.given({"being_days": 1000, "looks": 20, "empty": 5, "begun": 2}), {"look": 0.02, "again": 0.4})
+        self.assertEqual(selves.given({"being_days": 1000, "looks": 20, "empty": 5, "begun": 2}), {"look": 0.02, "again": 0.002})
         self.assertEqual(selves.given({"being_days": 0, "looks": 0, "empty": 0, "begun": 0}), {"look": 0.0, "again": 0.0})
         with self.assertRaises(ValueError):
             Selves(Numbers(), 1, "routine")
