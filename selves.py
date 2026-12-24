@@ -84,8 +84,8 @@ class Numbers(Params):
     alone_days: int = 10             # who began again takes nothing from others for so long
     # the rule of the arm `rule`: it looks
     rule_short: float = 0.5          # when its answers fell by this share of what they should be that day,
-    rule_meals: int = 4              # on average over so many meals,
-    rule_weary: int = 2              # or when it has done something about its weariness on so many days, in vain
+    rule_meals: int = 1              # on average over so many meals,
+    rule_weary: int = 1              # or when it has done something about its weariness on so many days, in vain
 
 
 @dataclass
