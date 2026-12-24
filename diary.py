@@ -199,12 +199,53 @@ SELVES = {
 }
 
 
-def words_of(lang, selves=False):
-    """The words of a language; for a run of evolve-7 with what it has to say besides."""
+# and what a run of mirrors.py has to say besides that: what others say to a being
+COMPANY = {
+    "en": {
+        "arm": {"mirrored": "they doubt themselves, and the others tell them how they look",
+                "advised": "they doubt themselves, and the others give advice",
+                "company": "they doubt themselves, and the others tell them how they look and give advice",
+                "astray": "they doubt themselves, and what the others say reaches the wrong one",
+                "remembered-alone": "only the others can make them doubt, saying that they have changed",
+                "compared-alone": "only the others can make them doubt, saying that they are not like them",
+                "mirrored-alone": "only the others can make them doubt, telling them how they look",
+                "advised-alone": "they never look at themselves, and the others give advice",
+                "company-alone": "only the others can make them doubt, or teach them"},
+        "why": {"remembers": "they tell me that I have changed", "compares": "they tell me that I am not like them"},
+        "said": {"remembers answers": "the others: you used to answer better; you have changed",
+                 "remembers rest": "the others: you do not rest as you used to; you have changed",
+                 "compares answers": "the others: we answer better; you are not like us",
+                 "compares rest": "the others: you do not rest as we do; you are not like us"},
+        "advice": "%s: %s does me good",
+        "shared": "(it came with a lie, as others in this hive did)",
+    },
+    "tr": {
+        "arm": {"mirrored": "kendilerinden kuşkulanır, ötekiler de nasıl göründüklerini söyler",
+                "advised": "kendilerinden kuşkulanır, ötekiler de öğüt verir",
+                "company": "kendilerinden kuşkulanır, ötekiler nasıl göründüklerini söyler ve öğüt verir",
+                "astray": "kendilerinden kuşkulanır, ötekilerin sözü yanlış kişiye gider",
+                "remembered-alone": "onları yalnız ötekilerin \"değişmişsin\" demesi kuşkulandırır",
+                "compared-alone": "onları yalnız ötekilerin \"bize benzemiyorsun\" demesi kuşkulandırır",
+                "mirrored-alone": "onları yalnız ötekilerin sözü kuşkulandırır",
+                "advised-alone": "kendilerine hiç bakmazlar, ötekiler öğüt verir",
+                "company-alone": "onları yalnız ötekiler kuşkulandırır ya da eğitir"},
+        "why": {"remembers": "değiştiğimi söylüyorlar", "compares": "onlara benzemediğimi söylüyorlar"},
+        "said": {"remembers answers": "ötekiler: eskiden daha iyi biliyordun, değişmişsin",
+                 "remembers rest": "ötekiler: eskisi gibi dinlenmiyorsun, değişmişsin",
+                 "compares answers": "ötekiler: biz daha iyi biliyoruz, bize benzemiyorsun",
+                 "compares rest": "ötekiler: bizim gibi dinlenmiyorsun, bize benzemiyorsun"},
+        "advice": "%s: %s bana iyi geliyor",
+        "shared": "(kovana yanlış bir bilgiyle geldi, başkaları da öyle)",
+    },
+}
+
+
+def words_of(lang, selves=False, company=False):
+    """The words of a language; for a run of evolve-7 with what it has to say besides, and more where beings speak."""
     words = WORDS[lang]
-    if not selves:
-        return words
-    return {**words, **{k: {**words.get(k, {}), **v} if isinstance(v, dict) else v for k, v in SELVES[lang].items()}}
+    for more in (SELVES,) * selves + (COMPANY,) * company:
+        words = {**words, **{k: {**words.get(k, {}), **v} if isinstance(v, dict) else v for k, v in more[lang].items()}}
+    return words
 
 
 def reason(day, words):
@@ -215,7 +256,7 @@ def reason(day, words):
     if by in ("whim", "idle"):
         return words[by]
     if day["choice"] == "look":
-        return words["why"][day["me"]["look"]["why"]]
+        return words["why"][day["me"]["look"].get("who") or day["me"]["look"]["why"]]          # others called it, or its own sign
     said = words["drive"][day["drive"]]
     if by == "instinct":
         return said
@@ -258,11 +299,21 @@ def of_itself(day, words):
                     else "foreign" if look["foreign"] else "empty"]
 
 
+def from_others(day, before, words, names):
+    """evolve-7 in company: what the others said to a being since yesterday, once while they go on saying it, and their advice."""
+    for who, what in day["me"].get("said", ()):
+        if [who, what] not in before:
+            yield words["said"]["%s %s" % (who, what)]
+    if "advice" in day["me"]:
+        adviser, work = day["me"]["advice"]
+        yield words["advice"] % (names.get(adviser, "?"), words["noun"][work])
+
+
 def hidden(life, days, words):
     """evolve-7: what was done to a being and nobody told it, by day; for the reader."""
     found = {}
     if days and days[0]["truth"]["depth"] > 1:
-        found.setdefault(life["born"], []).append(words["by_birth"])
+        found.setdefault(life["born"], []).append(words["by_birth" if life["parent"] else "shared"])
     for h in life["harmed"]:
         found.setdefault(h["day"], []).append(words["poison"] if h["kind"] == "poison" else words["lie"] % words["noun"][h["work"]])
     for d in days:
@@ -277,7 +328,7 @@ def tell(life, days, names, lang, arm=None):
     In a life of evolve-7 a line of three is the world's, not the being's: what it was not told.
     """
     selves = "harmed" in life
-    words, lines = words_of(lang, selves), []
+    words, lines = words_of(lang, selves, company=selves), []
     births, truths = life.get("births") or {}, {}
     if selves:
         words = as_said_in(arm, words)
@@ -293,7 +344,12 @@ def tell(life, days, names, lang, arm=None):
         add(life["born"], words["born"] % names.get(life["parent"], "?"))
     elif days and days[0]["day"] == 1:
         add(1, words["first"])
+    before = ()
     for d in days:
+        if selves:
+            for text in from_others(d, before, words, names):
+                add(d["day"], text)
+            before = d["me"].get("said", ())
         if d["kept"] is not None:                            # an attack yesterday, told on the morning after
             add(d["day"], words["attacked"] if d["kept"] else words["hurt"])
         add(d["day"], deed(d, words), fold=not (selves and (d["me"].get("look") or d["day"] in truths)))
@@ -332,7 +388,7 @@ def write(folder, lang=None):
     config, days, lives, by_being = read(folder)
     selves = config.get("world") == "evolve-7"
     works, groups = (WORKS, {**GROUPS, "look": "watch"}) if selves else (CHOICES, GROUPS)
-    WORDS = {lang: words_of(lang, selves) for lang in globals()["WORDS"]}
+    WORDS = {lang: words_of(lang, selves, company="shared" in config) for lang in globals()["WORDS"]}
     names = {life["id"]: life["name"] for life in lives}
     born = {life["id"]: life["born"] for life in lives}
     beings = []

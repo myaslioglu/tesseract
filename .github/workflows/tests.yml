@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-        files: ["test_[a-r]*.py", "test_[s-z]*.py"]
+        files: ["test_[a-l]*.py", "test_[m-z]*.py"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
