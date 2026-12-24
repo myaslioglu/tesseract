@@ -107,6 +107,7 @@ class Verdict(unittest.TestCase):
         told = script("pilot_evolve7").table(self.rows())
         self.assertIn("poison found", told)
         self.assertIn("lies found, shed", told)
+        self.assertIn("| looks of the unharmed | looks that found nothing |", told)
         self.assertIn("| 50 % | 50 %, 10 % |", told)
 
 
@@ -177,6 +178,8 @@ class Study(unittest.TestCase):
             again = out.read_text(encoding="utf-8").splitlines()
             made = json.loads((Path(folder) / "made.json").read_text(encoding="utf-8"))
             self.assertIn("selves.py", made["code"])
+            (Path(folder) / "made.json").write_text(json.dumps({**made, "code": {**made["code"], "commit": "a later one"}}), encoding="utf-8")
+            run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})      # a commit that left the programs alone
             (Path(folder) / "made.json").write_text(json.dumps({**made, "code": {**made["code"], "selves.py": "another"}}), encoding="utf-8")
             with self.assertRaises(SystemExit):                                   # rows of two programs are not one study
                 run.run((3, 4), out, born, jobs=1, days=12, numbers={"founder_blocks": 1})

@@ -220,7 +220,8 @@ The reader found more, and it was changed too:
   cured. That is why 880 and 856 began again by the rule in rounds 2 and 3, and only some 250 of them carried a lie. A day
   spent on itself no longer counts, and the numbers of the rule were searched for anew.
 - **The tests for leaks passed with leaks put in.** In their hives nobody ever looked at itself. They now run the founders of the
-  study, demand that looks and repairs happened, and catch the leaks the reader had put in. The program itself had none.
+  study, demand that looks and repairs happened, and catch the leaks the reader had put in. In the program itself that reader
+  found none; a second reader found a very small one later (after round 5).
 - **The diary said untrue things** of three kinds of beings: that a seal was broken, which in this world cannot be; that a being
   did not know what the world had just told it; and "it is I who doubt" of one that looked by lot or by rule.
 
@@ -337,24 +338,44 @@ what they should, or after one day of trouble in vain.
 | a run takes less than ten minutes | holds | 70 seconds |
 
 **All seven conditions hold,** and this is the last of the five rounds the design allows. World, founders, rule and programs are
-frozen from here on.
+frozen from here on, but for one line:
+
+A second reader who had no part in it went through what had changed since the first review, with hives of its own (seeds
+51001-51040), and kept its own account of who was harmed: it agreed with the program's in all of its 88 runs. It found no
+hidden price and no hidden gift in any of the planned comparisons. It did find a leak, a very small one. On the day of a
+repair the world's books asked only the minds they held for deceived what they believe; to be asked settles a belief before
+the evening, when the days behind it begin to count for a little less, so a belief could differ by up to 0.005 for its owner
+being marked. Now every mind is asked, and a test holds the program to it. Round 5 run once more with it is the same in 165 of
+its 176 runs; in the other eleven a choice fell otherwise and the hive took another course, six to more days and five to fewer.
+
+What else it found concerned words, tables and scripts, and was put right before the first run: what follows by construction
+in tests 3 and 6 to 10 was not said (it is now, below); the forecast for test 2 passed over hives that die out; and "looks for
+nothing", in the tables above, are looks of beings to whom nothing had been done, which is not the same as looks that found
+nothing. The study's tables tell both, and the median beside the mean.
 
 ## What is so by construction
 
 - The harm was made to matter, the signs were chosen by us, and a being can look, repair and begin again because it was
   built so. That such a being finds out that something has happened to it is no discovery. What can be asked is whether its
   own signs are worth more than looking as often by lot, what each part of knowing itself is worth, and what doubt costs.
-- Who looks and knows its sources finds a lie for certain. It holds what it believes against what its record says, and
-  neither is ever blurred. Only when to look is open, and whether it is ill, which it judges by a sample of questions.
+- Who looks and knows its sources finds a lie for certain, unless it says just what the being was born believing. It holds
+  what it believes against what its record says, and neither is ever blurred. Only when to look is open, and whether it is
+  ill, which it judges by a sample of questions.
 - Beginning again always ends a lie. It leaves what instinct says, and of weariness instinct is right in every hive. Its price
   is all else the being was told and had learned: where studying shelters, the one thing instinct has wrong. Where
   instinct is wrong more often it would be worth less.
 - To the being that was lied to itself, life teaches nothing against the lie, whatever it goes through: the lie is not in the
   table that experience moves. In its children it is.
 - A lie is about the one thing nobody else can feel. In evolve-6 a lie about shelter goes away as others tell of their storms.
-- *Whole* against *blind* is not a fair fight: *blind* cannot do what the world calls for.
-- The *rule* has an advantage: its numbers are the best of 64 for itself, the founders' doubt the best of 64 on average over four
-  arms, of which *whole* is one.
+- *Whole* against *blind* is not a fair fight: *blind* cannot do what the world calls for. *Neither* can do nothing against a
+  lie, so what is open in tests 3 and 6 is how much a remedy is worth, and whether its price eats that up. *Told* gets for
+  nothing what *whole* pays for: in test 8 only the size is open. Where nobody is harmed there is nothing to find, and in
+  test 9 doubt can only cost.
+- Fog takes the same share from all, and *whole* holds each of its meals against those of the others, so that fog cancels out.
+  *Inward* is denied that. That it looks at itself more in fog follows; in test 10 only how much more is open.
+- The *rule* has two advantages: its numbers are the best of 64 for itself, the founders' doubt the best of 64 on average over
+  four arms, of which *whole* is one; and its founders feel what they have found more strongly (the gene *mends* is 2.0, not
+  1.2). The second reader tried the latter alone: it is worth nothing (-0.3 %, standard error 0.7, forty hives).
 
 # The study: its plan
 
@@ -389,7 +410,8 @@ Studying shelters:
 hive, how often a day it looked and began again, and does both by lot.
 
 **The main number.** The days lived by all beings of a hive together, from day 201 to day 400. A hive that died out counts
-with what it lived in those days, mostly nothing, and stays in. No run is left out for any reason.
+with what it lived in those days, mostly nothing, and stays in. No run is left out for any reason. (Where both arms of a pair
+have the same number, a test by ranks has nothing to go by and passes over the pair.)
 
 **Main tests.** Paired by hive; Wilcoxon's signed-rank test, two-sided and exact; Holm's correction over the three; a
 difference counts as found below 0.05.
@@ -407,15 +429,18 @@ difference counts as found below 0.05.
 10. *inward* against *whole*, looks a day in fog less looks a day outside it: can a being tell its own misfortune from the
     world's?
 
-**Told without a test:** what was found of each kind of harm and how soon; how many looks were for nothing, and how many of
-the illnesses they found were there; of those that began again how many carried a lie; how many were born deceived, and how
-far a lie goes down a line; *routine*, *told* and *neither* beside *blind*; the main tests by what shelters. Anything looked at
+**Told without a test:** what was found of each kind of harm and how soon; how many looks were made by beings to whom nothing
+had been done, how many found nothing, and how many of the illnesses found were there; of those that began again how many
+carried a lie; how many were born deceived, and how far a lie goes down a line; *routine*, *told* and *neither* beside *blind*; the main tests by what shelters. Anything looked at
 beyond this list will be called exploratory.
 
 **What we expect.** By round 5 +12.0 % in test 1 (standard error 2.5 on sixteen hives) and +8.5 % in test 3 (2.6): two hundred
-hives can hardly miss either. Test 2 is the open one: +2.4 % in round 5 (1.5), and +1.8 % on average over the 64 settings of
-the last search. The difference spreads by 6 to 9 % from hive to hive. So if beginning again is worth 2 % to a being that knows
-its sources, two hundred hives find it nine times in ten or more; if 1 %, once or twice in three times. Of tests 5 and 9 we
-expect no difference that can be told apart, and of test 7 that the rule is better.
+hives can hardly miss either. Test 2 is the open one: +2.4 % in round 5 (1.5); -5.4 % in round 4 (5.4), where one hive died
+out under *whole* alone; and 149 days, 1.4 %, on average over the 64 settings of the last search, in six hives. From hive to
+hive the difference spreads by 6 %, but a hive that dies out in one arm alone stands ten times as far out and more, and a few of
+them move the mean of two hundred by one per cent or more. The test goes by ranks and feels each as one hive. So the test
+decides, and where the mean and its interval lean on hives that died out we shall say so. In studies of two hundred drawn from
+the 32 hives of rounds 4 and 5, a worth of 2 % is found nearly always (98 of 100), one of 1 % about every other time. Of tests
+5 and 9 we expect no difference that can be told apart, and of test 7 that the rule is better.
 
 `docs/run_evolve7.py` runs it and `docs/make_evolve7.py` makes the tests, tables and figures; both were committed with this plan.

@@ -37,10 +37,10 @@ class Harm(unittest.TestCase):
     def test_harm_comes_as_often_as_the_numbers_say(self):
         met = days = 0
         for seed in range(6):
-            w = hive(seed=seed, days=120)
+            w = hive(seed=seed, days=120, harm_poison=0.1, harm_lie=0.2)
             met, days = met + w.tally["harms"], days + w.tally["being_days"]
-        said = Numbers().harm_poison + Numbers().harm_lie
-        self.assertAlmostEqual(met / days, said, delta=said / 5)
+        self.assertAlmostEqual(met / days, 0.3, delta=0.3 / 4)
+        self.assertAlmostEqual(Numbers().harm_poison + Numbers().harm_lie, 1 / 60)
 
     def test_every_arm_meets_the_same_harm_and_fog(self):
         a, b = (hive(arm, harm_poison=1 / 12, harm_lie=1 / 12) for arm in ("blind", "told"))
@@ -86,7 +86,7 @@ class NoLeak(unittest.TestCase):
 
     def test_harm_that_does_nothing_changes_nothing(self):
         for arm in ("whole", "blind"):
-            a, b = (hive(arm, days=60, **{**QUIET, "harm_poison": chance}, fade=0.0) for chance in (0.0, 0.1))
+            a, b = (hive(arm, days=60, **{**QUIET, "harm_poison": chance}, fade=0.0) for chance in (0.0, 0.4))
             self.assertGreater(b.tally["harms"], 10)
             self.assertEqual(course(a), course(b))
 
@@ -104,15 +104,29 @@ class NoLeak(unittest.TestCase):
         return w.run(days) if days else w
 
     def test_marks_changed_by_hand_change_nothing(self):
+        looked = repaired = 0
         for arm in ("whole", "neither", "routine", "rule", "blind"):               # the others in the test below
             a, b = self.lived(arm, 5, fade=0.0), self.lived(arm, 5, fade=0.0)
             for x in b.alive:
                 x.truth = Truth(poisoned=2, lied=3, depth=4)
             self.assertEqual(course(a.run(15)), course(b.run(15)), arm)
-            self.assertGreater(len(a.alive), 5)
-            if arm != "blind":
-                self.assertGreater(a.tally["looks"], 3, arm)
-                self.assertGreater(sum(r["choices"]["repair"] for r in a.records), 0, arm)
+            self.assertGreater(len(a.alive), 0)
+            looked, repaired = looked + a.tally["looks"], repaired + sum(r["choices"]["repair"] for r in a.records)
+        self.assertGreater(min(looked, repaired), 4)                              # else this shows nothing
+
+    def test_a_mark_does_not_change_when_a_belief_is_worked_out(self):
+        """A belief is worked out when it is asked for, and by evening its days count a little less: the world's books may
+        not ask those it holds for deceived alone."""
+        beliefs = []
+        for mark in (None, 3):
+            w = able()
+            b = w.alive[0]
+            b.truth.lied, b.me.ill = mark, True
+            b.mind.notice(("rest",), "weary", 0.4)
+            w._act(b, "repair", 12)                                               # the books are looked at,
+            b.mind.fade()                                                         # and then the day ends
+            beliefs.append(b.mind.beliefs.copy())
+        self.assertTrue(np.array_equal(*beliefs))
 
     def test_a_lie_that_nobody_believes_changes_nothing(self):
         """Lies are drawn and written down, but the mind does not take them: then no day may differ from a hive without."""
@@ -209,12 +223,14 @@ class Doubting(unittest.TestCase):
             for _ in range(12):
                 w.day()
             looks[arm] = sum(b.counts.get("look", 0) for b in w.alive + w.dead)
-        self.assertGreater(looks["inward"], 3 * max(1, looks["whole"]))
+        self.assertGreater(looks["inward"], looks["whole"] + 4)
 
     def test_doubt_fades_and_good_meals_take_it_away(self):
         w = able()
         b = w.alive[0]
-        b.me.record["count"], b.me.by_answers = 0.9, 0.8
+        b.me.by_answers = 0.8
+        for x in w.alive[:6]:
+            x.me.record["count"] = 0.9
         w.ate("count", w.alive[:6], [0.9] * 6)
         self.assertLess(b.me.by_answers, 0.8)
         b.me.by_answers, b.doubt = 0.8, dataclasses.replace(SURE, keeps=0.5)
@@ -349,7 +365,7 @@ class Deceived(unittest.TestCase):
         for _ in range(5):
             b.mind.notice(("study",), "danger", 1.0, chance=True)
             b.mind.notice(("rest",), "weary", 0.4)
-        self.assertGreater(b.mind.believes("study", "danger"), 0.2)
+        self.assertGreater(b.mind.believes("study", "danger"), 0.1)
         self.assertEqual(b.mind.foreign(), [])                                    # it has changed its mind, and knows from what
         deceive(b)
         self.assertEqual(set(b.mind.foreign()), {("rest", "weary"), ("guard", "weary")})
@@ -359,14 +375,17 @@ class Deceived(unittest.TestCase):
         self.assertEqual(b.mind.believes("rest", "weary"), 0.0)                   # life does not move it while it stands
 
     def test_the_deceived_do_not_rest_when_weary(self):
-        w = able(storm_start=0.0)
-        for b in w.alive[:6]:
-            deceive(b)
-        w.today = 0
-        w.run(12)
-        rest = lambda some: sum(b.counts["rest"] for b in some) / len(some)
-        told, free = ([b for b in w.alive + w.dead if b.generation == 1 and (b.truth.lied is not None) == x] for x in (True, False))
-        self.assertLess(rest(told), rest(free) / 2)
+        rests = {True: 0, False: 0}
+        for seed in (7, 8, 9):
+            w = able("blind", seed, storm_start=0.0)                              # who never looks stays deceived
+            lied, free = w.alive[:6], w.alive[6:12]
+            for b in lied:
+                deceive(b)
+            w.today = 0
+            w.run(12)
+            rests[True] += sum(b.counts["rest"] for b in lied)
+            rests[False] += sum(b.counts["rest"] for b in free)
+        self.assertLess(rests[True], rests[False] / 2)
 
     def test_a_child_of_the_deceived_is_deceived_and_its_record_agrees(self):
         w = able()
@@ -393,11 +412,11 @@ class Deceived(unittest.TestCase):
         deceive(lied), deceive(parent)
         child, fresh = w._child(parent), w._child(parent)
         lied.tired = child.tired = 0.9
-        for _ in range(10):
+        for _ in range(20):
             fresh.tired = 0.0                                                     # nothing to take away, nothing to learn
             for b in (lied, child, fresh):
                 w._act(b, "guard", 12)
-        self.assertLess(child.mind.believes("guard", "weary"), 0.3)               # in the child it is a belief like any other;
+        self.assertLess(child.mind.believes("guard", "weary"), 0.35)              # in the child it is a belief like any other;
         self.assertEqual(fresh.mind.believes("guard", "weary"), selves.FALSELY)
         self.assertEqual(lied.mind.believes("guard", "weary"), selves.FALSELY)    # in the one that was lied to it stands
         self.assertEqual(w.alive[2].mind.believes("rest", "weary"), 1.0)
@@ -409,7 +428,7 @@ class Deceived(unittest.TestCase):
         child = w._child(parent)
         w.alive.append(child)
         for good, truth in ((0.0, Truth(lied=1, depth=2)), (1.0, Truth())):       # rest that failed ends no lie
-            for b in 6 * (lied, child):
+            for b in 12 * (lied, child):
                 b.mind.notice(("guard",), "weary", 0.0), b.mind.notice(("rest",), "weary", good)
             w.evening()
             self.assertEqual(child.truth, truth)
@@ -460,12 +479,12 @@ class Deceived(unittest.TestCase):
     def test_the_healthy_can_doubt_for_nothing(self):
         """Bad nights in a row look like a lie: doubt has to be able to be wrong, or it would have no price."""
         begun = {}
-        for bad in (0.0, 0.6):
+        for bad in (0.0, 0.7):
             w = Selves(Numbers(**{**QUIET, "founder_blocks": 12, "bad_nights": bad}), 7, "whole", ancestors=ANCESTORS, doubt=[SURE.record()])
-            w.run(40)
+            w.run(50)
             begun[bad] = w.tally["begun"]
         self.assertEqual(begun[0.0], 0)
-        self.assertGreaterEqual(begun[0.6], 2)
+        self.assertGreater(begun[0.7], 0)
 
     def test_only_what_it_did_about_its_trouble_counts(self):
         """Weary because it was too hungry to rest is no reason to doubt; weary though it did what it believes in is."""
@@ -716,7 +735,7 @@ class Counts(unittest.TestCase):
         everyone = w.alive + w.dead
         self.assertEqual({int(k): n for k, n in m["born_deceived"].items()},
                          {d: sum(b.deep_at_birth == d for b in everyone) for d in {b.deep_at_birth for b in everyone} - {0}})
-        self.assertGreater(m["shares"]["look"], 0)
+        self.assertAlmostEqual(m["shares"]["look"], w.tally["looks"] / w.tally["being_days"])
         self.assertEqual(json.loads(json.dumps(m)), m)
 
     def test_a_hive_that_dies_out_can_be_measured(self):

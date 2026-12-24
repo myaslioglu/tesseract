@@ -46,8 +46,11 @@ def run(seeds, out, born, jobs, days=400, numbers=None):
     out.parent.mkdir(parents=True, exist_ok=True)
     numbers, made = numbers or {}, out.parent / "made.json"
     code = code_version(("selves.py", "beings.py", "mind.py", "crafts.py", "pill.py", "world_net.py"))
-    if out.exists() and json.loads(made.read_text(encoding="utf-8"))["code"] != code:
-        raise SystemExit("%s was begun with other programs: move it away to begin anew" % out)
+    if out.exists():
+        begun = json.loads(made.read_text(encoding="utf-8"))["code"]
+        if any(begun[name] != code[name] for name in code if name.endswith(".py")):
+            raise SystemExit("%s was begun with other programs: move it away to begin anew" % out)
+        code = begun
     made.write_text(json.dumps({"code": code}, indent=1) + "\n", encoding="utf-8")
 
     def rows():

@@ -389,8 +389,11 @@ class Selves(World):
 
     @staticmethod
     def set_free(b):
-        """The world's truth: a lie that a being no longer goes by is over, whether thrown out or outlived."""
-        if b.truth.lied is not None and not b.mind.deceived():
+        """The world's truth: a lie that a being no longer goes by is over, whether thrown out or outlived.
+
+        Every mind is asked, and not the marked alone: to be asked settles what a being believes that day.
+        """
+        if not b.mind.deceived() and b.truth.lied is not None:
             b.truth.lied, b.truth.depth = None, 0
 
     def tell(self):

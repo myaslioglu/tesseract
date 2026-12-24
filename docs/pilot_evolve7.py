@@ -101,15 +101,16 @@ def table(rows):
     of = {n: {r["seed"]: r for r in rows if name_of(r) == n} for n in names}
     base = "blind, no harm" if "blind, no harm" in of else names[0]
     ref = np.mean([r["main"] for r in of[base].values()]) or 1.0
-    out = ["| arm | days of life, 201-400 | of %s | died out | days looking | looks for nothing | poison found "
-           "| lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |" % base, "|" + "---|" * 11]
+    out = ["| arm | days of life, 201-400 | of %s | died out | days looking | looks of the unharmed | looks that found nothing "
+           "| poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |" % base,
+           "|" + "---|" * 12]
     for n in names:
         R = list(of[n].values())
         t = {k: sum(r["tally"][k] for r in R) for k in R[0]["tally"]}
-        out.append("| %s | %.0f | %.0f %% | %d | %.2f %% | %s | %s | %s | %d (%d) | %.1f %% | %s |" % (
+        out.append("| %s | %.0f | %.0f %% | %d | %.2f %% | %s | %s | %s | %s | %d (%d) | %.1f %% | %s |" % (
             n, np.mean([r["main"] for r in R]), 100 * np.mean([r["main"] for r in R]) / ref,
             sum(r["alive"] == 0 for r in R), 100 * t["looks"] / max(1, t["being_days"]),
-            "%.0f %%" % (100 * t["for_nothing"] / t["looks"]) if t["looks"] else "",
+            *("%.0f %%" % (100 * t[k] / t["looks"]) if t["looks"] else "" for k in ("for_nothing", "empty")),
             *(of_kind(R) if any(r["harmed"] for r in R) else ("", "")),
             t["begun"], t["begun_false"], 100 * t["lied_days"] / max(1, t["being_days"]),
             "%.2f %%, %.2f %%" % (100 * t["fog_looks"] / max(1, t["fog_days"]),

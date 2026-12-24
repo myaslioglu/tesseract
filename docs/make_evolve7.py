@@ -162,11 +162,11 @@ def main():
     study = HERE.parent / "data" / "evolve7" / "study"
     rows = [json.loads(line) for line in (study / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
     tests = planned(rows)
-    print("| | mean difference (95 of 100) | better, worse | p | p, corrected |\n|---|---|---|---|---|")
+    print("| | mean difference (95 of 100) | median | better, worse | p | p, corrected |\n|---|---|---|---|---|---|")
     for t in tests:
-        number = "%+.0f (%+.0f to %+.0f)" if t["name"] != IN_FOG else "%+.2f (%+.2f to %+.2f)"
+        number = "%+.0f (%+.0f to %+.0f) | %+.0f" if t["name"] != IN_FOG else "%+.2f (%+.2f to %+.2f) | %+.2f"
         print("| %s | %s | %d, %d | %.2g | %.2g |" % (
-            t["name"], number % (t["mean"], *t["interval"]), t["better"], t["worse"], t["p"], t["p_holm"]))
+            t["name"], number % (t["mean"], *t["interval"], t["median"]), t["better"], t["worse"], t["p"], t["p_holm"]))
     print("\n" + table(rows) + "\n\n" + told(rows))
     (study / "results.json").write_text(json.dumps({"tests": tests}, indent=1) + "\n", encoding="utf-8")
     figures(rows, tests, HERE / "img")
