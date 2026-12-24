@@ -98,34 +98,64 @@ def told(rows):
     return "\n".join(out)
 
 
-def figures(rows, folder):
+WORTH = {"whole - routine": "its own signs, not looking by lot", "whole - clinging": "beginning again, sources known",
+         "sourceless - neither": "beginning again, sources not known", "whole - blind": "all of it",
+         "whole - sourceless": "knowing its sources, able to begin again",
+         "clinging - neither": "knowing its sources, never beginning again",
+         "whole - rule": "doubt, not a rule written by hand", "whole - told": "finding out, not being told",
+         "whole - blind, no harm": "all of it, where nobody is harmed"}
+
+
+def figures(rows, tests, folder):
+    """What each arm lived, and what each ability is worth: the planned differences of days of life."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     of, seeds = by_arm(rows)
-    ink, soft, line, blue, grey = "#191919", "#666666", "#e4e4e0", "#257de0", "#a9a9a4"
+    ink, soft, line, blue, grey = "#191919", "#666666", "#e4e4e0", "#257de0", "#8f8f8a"
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "axes.edgecolor": line, "text.color": ink,
                          "axes.labelcolor": soft, "xtick.color": soft, "ytick.color": ink})
     ref = np.mean([of["blind, no harm"][s]["main"] for s in seeds])
-    names = sorted((n for n in of if "no harm" not in n), key=lambda n: np.mean([of[n][s]["main"] for s in seeds]))
-    fig, ax = plt.subplots(figsize=(6.4, 3.0))
-    for y, n in enumerate(names):
-        v = [100 * of[n][s]["main"] / ref for s in seeds]
-        low, high = interval(v)
-        colour = blue if n == "whole" else grey
-        ax.plot([low, high], [y, y], color=colour, linewidth=2, solid_capstyle="round")
-        ax.plot([np.mean(v)], [y], "o", color=colour, markersize=8)
-        ax.annotate("%.0f %%" % np.mean(v), (high, y), xytext=(8, 0), textcoords="offset points", va="center", fontsize=9,
-                    color=ink)
-    ax.set(yticks=range(len(names)), yticklabels=names, xlim=(None, 101),
-           xlabel="days of life, of a hive that is never harmed (%)")
-    ax.grid(axis="x", color=line, linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right", "left"):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(length=0)
-    fig.savefig(folder / "evolve7_arms.png", dpi=220, bbox_inches="tight", pad_inches=0.04)
-    plt.close(fig)
+
+    def drawn(marks, height, name, label, number, zero):
+        """`marks`: from top to bottom, a heading or (label, mean, low, high, whether in blue)."""
+        fig, ax = plt.subplots(figsize=(6.4, height))
+        for y, mark in zip(range(len(marks) - 1, -1, -1), marks):
+            if isinstance(mark, str):
+                ax.annotate(mark, (0, y), xycoords=("axes fraction", "data"), xytext=(-6, 0), textcoords="offset points",
+                            ha="right", va="center", fontsize=8, color=soft)
+                continue
+            colour = blue if mark[4] else grey
+            ax.plot(mark[2:4], [y, y], color=colour, linewidth=2, solid_capstyle="round")
+            ax.plot([mark[1]], [y], "o", color=colour, markersize=8, markeredgecolor="white", markeredgewidth=1)
+            ax.annotate(number % mark[1], (mark[3], y), xytext=(8, 0), textcoords="offset points", va="center")
+        ax.set(yticks=[len(marks) - 1 - k for k, m in enumerate(marks) if not isinstance(m, str)],
+               yticklabels=[m[0] for m in marks if not isinstance(m, str)], xlabel=label, ylim=(-0.6, len(marks) - 0.4))
+        if zero:
+            ax.axvline(0, color=ink, linewidth=0.8, zorder=1.5)
+        ax.margins(x=0.12)
+        ax.grid(axis="x", color=line, linewidth=0.8)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(length=0)
+        fig.savefig(folder / name, dpi=220, bbox_inches="tight", pad_inches=0.04)
+        plt.close(fig)
+
+    arms = []
+    for n in of:
+        if "no harm" not in n:
+            v = [100 * of[n][s]["main"] / ref for s in seeds]
+            arms.append((n, float(np.mean(v)), *interval(v), n == "whole"))
+    drawn(sorted(arms, key=lambda m: -m[1]), 3.0, "evolve7_arms.png",
+          "days of life, of a hive that is never harmed (%)", "%.0f %%", zero=False)
+    worth = []
+    for family, heading in (("main", "main tests"), ("second", "second tests")):
+        worth.append(heading)
+        for t in tests:
+            if t["family"] == family and t["name"] != IN_FOG:
+                worth.append((WORTH[t["name"]], *(100 * v / ref for v in (t["mean"], *t["interval"])), family == "main"))
+    drawn(worth, 3.6, "evolve7_worth.png", "more days of life, in % of a hive that is never harmed", "%+.1f %%", zero=True)
 
 
 def main():
@@ -139,7 +169,7 @@ def main():
             t["name"], number % (t["mean"], *t["interval"]), t["better"], t["worse"], t["p"], t["p_holm"]))
     print("\n" + table(rows) + "\n\n" + told(rows))
     (study / "results.json").write_text(json.dumps({"tests": tests}, indent=1) + "\n", encoding="utf-8")
-    figures(rows, HERE / "img")
+    figures(rows, tests, HERE / "img")
     return 0
 
 

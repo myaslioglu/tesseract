@@ -6,7 +6,8 @@ evening; or it can be made to believe something false about itself, that rest do
 other work does. Nobody tells it. It has a record of itself, how it usually answers and where each belief came from,
 and it can doubt itself, spend a day looking at itself, repair what it finds, and, when it finds nothing and its
 trouble goes on, put aside all it was given and begin again. Now and then there is fog and everybody answers badly, so
-that a being has to tell its own misfortune from the world's.
+that a being has to tell its own misfortune from the world's; and some nights rest does not come, so that a trouble that
+does not pass may be no more than bad luck.
 
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The
 reviewers and readers it speaks of are automated ones that had no part in what they checked, not persons.
@@ -20,7 +21,7 @@ one page, in Turkish and English); `docs/search_doubt.py` (the founders' doubt a
 ## What the pilot asked
 
 Is this a world in which knowing oneself is worth asking about? Seven conditions, set in the design before the first
-round, sixteen hives a round, eight arms, and two of them once more in hives without harm:
+round, sixteen hives a round, every arm, and two of them once more in hives without harm:
 
 1. *told* (the world tells a being at once what was done) beats *blind* (it never looks) in three hives of four, and by
    5 % on average: the harm matters;
@@ -85,13 +86,14 @@ What it showed, sixteen hives, not a study:
 Tried on seeds 1901-1916 and 2031-2060.
 
 - **The founders' doubt is searched for, not bred,** for each arm with the same effort: 64 settings in six hives, the best
-  eight in sixteen more (`docs/search_doubt.py`, every try in `data/evolve7/ancestors.json`). What each arm found is much alike:
-  doubt little for bad answers, much for a trouble that does not pass, and repair at once. Begun from the best founders of
+  eight in sixteen more (`data/evolve7/ancestors-rounds-2-3.json`). *Whole* and *sourceless* found much the same: doubt little for bad answers, much for a trouble that
+  does not pass, and repair at once; *clinging* heeds bad answers four times as much. Begun from the best founders of
   *whole*, twelve rounds of breeding kept their doubt about as strong as it was (weight 1.6 to 1.7, threshold 0.20 to 0.18),
   and in 24 hives the bred lived 34 days fewer than those they came from (standard error 125): no difference. Evolution can
   hold a strong doubt; from random beginnings it had not found it in that time (`data/evolve7/bred-from-best.json`).
 - **Trouble counts only when something was done about it:** on a day on which the being did what it believes takes its
-  weariness away, or could not. Of the next 248 that began again 247 carried a lie.
+  weariness away, or could not. Of the next 248 that began again 247 carried a lie. (As the world then was it could hardly be
+  otherwise: see the review below.)
 - **Lies come twice as often as poison,** 1/60 a day, and doubt may begin after two vain days instead of three. Beginning
   again was worth 1.0 % on thirty hives before (standard error 1.3), and 1.5 % after (1.3).
 
@@ -176,13 +178,72 @@ on fresh hives.
 | whole lives to the last day in 5 hives of 6 | holds | 100 % |
 | a run takes less than ten minutes | holds | 62 seconds |
 
-**All seven hold again.** This round stands: world, founders and programs are frozen from here on.
+**All seven hold again,** and this round was to stand.
+
+## A review before the study, and what was changed after it
+
+An independent reader went through the branch and ran 400-day hives of its own (seeds 50001-50040). Two of the planned
+comparisons would have answered other questions than the ones they are named for:
+
+- **Sources and beginning again were mixed.** *Sourceless* could neither know where its beliefs come from nor begin again:
+  against a lie it could do nothing. The 7 to 10 % by which *whole* was better were the price of having no remedy, not the
+  worth of knowing one's sources. A *sourceless* that may begin again lived 99 days more than *whole* with the same founders
+  (standard error 118).
+- **Every arm that doubts had founders of its own,** each the best of a search with luck in it. What beginning again is worth
+  moved with the founders by as much as the difference asked about: 179 days (126) as planned, -31 (100) when both arms had
+  the founders of *whole*, 284 (120) when both had those of *clinging*. The comparison in fog leaned on its founders too.
+
+Therefore:
+
+- **Four arms, two by two.** *Sourceless* may now begin again, and *neither* is what it was before. So the question what
+  beginning again is worth is asked twice, of a being that knows its sources and of one that does not.
+
+  | | can begin again | never begins again |
+  |---|---|---|
+  | knows where its beliefs come from | whole | clinging |
+  | does not | sourceless | neither |
+
+- **All who doubt begin with one and the same doubt,** the best of 64 settings on average over these four arms
+  (`docs/search_doubt.py`, every try in `data/evolve7/ancestors.json`).
+
+The reader found more, and it was changed too:
+
+- **The second sign could not be wrong.** One day of rest always took enough weariness away, so only the deceived could be
+  weary for days on end. That of 223 that began again 223 carried a lie, in round 3, was so by construction, and in hives
+  without harm doubt cost nothing for the same reason. Now one night of rest in four mends nothing. A trouble that does not
+  pass may be a lie or bad luck, and beginning again can be a mistake.
+- **The first sign was nearly silent.** One look of *whole* in twenty was called by fallen answers, and it found 37 % of the
+  poison; that it found half of all harms, as the pilot asks, it owed to the lies. Poison now comes as often as lies, each
+  1/120 a day for each being, which makes one harm in a life or so. With 1/60 each, whole hives died out in the tuning runs.
+  What is found is told for each kind by itself.
+- **The rule counted the day of its look and that of its repair as days in vain** and began again though it had just been
+  cured. That is why 880 and 856 began again by the rule in rounds 2 and 3, and only some 250 of them carried a lie. A day
+  spent on itself no longer counts, and the numbers of the rule were searched for anew.
+- **The tests for leaks passed with leaks put in.** In their hives nobody ever looked at itself. They now run the founders of the
+  study, demand that looks and repairs happened, and catch the leaks the reader had put in. The program itself had none.
+- **The diary said untrue things** of three kinds of beings: that a seal was broken, which in this world cannot be; that a being
+  did not know what the world had just told it; and "it is I who doubt" of one that looked by lot or by rule.
+
+Preparing the new search one more fault was found:
+
+- **Nothing a being lived could move a lie it was born with.** Of weariness only days of rest taught it anything. Standing guard
+  against weariness, day after day in vain, taught it nothing. So a child of the deceived held to the end what by the design is
+  "a belief like any other, which life may move", and beginning again looked better than it is. Now each day that leaves a
+  being as weary as before teaches it that this work did not help. On sixteen tuning hives (seeds 2031-2046) this took the
+  worth of beginning again to a being without sources from 8.5 % (2.4) to 3.9 % (3.0).
 
 ## What is so by construction
 
 - The harm was made to matter, the signs were chosen by us, and a being can look, repair and begin again because it was
   built so. That such a being finds out that something has happened to it is no discovery. What can be asked is whether its
   own signs are worth more than looking as often by lot, what each part of knowing itself is worth, and what doubt costs.
+- Who looks and knows its sources finds a lie for certain. It holds what it believes against what its record says, and
+  neither is ever blurred. Only when to look is open, and whether it is ill, which it judges by a sample of questions.
+- Beginning again always ends a lie. It leaves what instinct says, and of weariness instinct is right in every hive. Its price
+  is all else the being was told and had learned: where studying shelters, the one thing instinct has wrong. Where
+  instinct is wrong more often it would be worth less.
+- To the being that was lied to itself, life teaches nothing against the lie, whatever it goes through: the lie is not in the
+  table that experience moves. In its children it is.
 - A lie is about the one thing nobody else can feel. In evolve-6 a lie about shelter goes away as others tell of their storms.
 - *Whole* against *blind* is not a fair fight: *blind* cannot do what the world calls for.
 

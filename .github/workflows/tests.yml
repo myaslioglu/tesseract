@@ -1,7 +1,7 @@
 name: tests
 
 # On every pull request and every push to master:
-#   quick    the test suite, on the oldest Python the README names and on a current one
+#   quick    the test suite, on the oldest Python the README names and on a current one, in two halves side by side
 #   archive  nine archived runs started again and compared, over their first
 #            generations, with the records in data/ (real 800-step lives: minutes);
 #            on a runner without AVX-512, which cannot reproduce the archive, the
@@ -23,13 +23,14 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
+        files: ["test_[a-r]*.py", "test_[s-z]*.py"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: pip install numpy pillow matplotlib
-      - run: python -m unittest discover -s tests -v
+      - run: python -m unittest discover -s tests -p "${{ matrix.files }}" -v
 
   archive:
     runs-on: ubuntu-latest

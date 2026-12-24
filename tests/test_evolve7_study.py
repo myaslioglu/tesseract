@@ -152,6 +152,14 @@ class Study(unittest.TestCase):
         self.assertAlmostEqual(fog["mean"], 100 * ((10.5 / 100 - 26.5 / 900) - (1.335 / 100 - 26.665 / 900)), delta=0.2)
         self.assertLess(fog["p_holm"], 1e-20)
 
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "needs matplotlib")
+    def test_every_planned_difference_is_drawn_and_named(self):
+        make = script("make_evolve7")
+        rows = self.rows(lambda name, k: {"whole": 300 + k % 5, "told": 900}.get(name, 0))
+        with tempfile.TemporaryDirectory() as folder:
+            make.figures(rows, make.planned(rows), Path(folder))
+            self.assertEqual({f.name for f in Path(folder).iterdir()}, {"evolve7_arms.png", "evolve7_worth.png"})
+
     def test_a_missing_run_is_not_passed_over(self):
         with self.assertRaises(SystemExit):
             script("make_evolve7").planned(self.rows(lambda name, k: 0)[:-1])
