@@ -34,6 +34,7 @@ class Evolved(unittest.TestCase):
         self.assertEqual(new["genes"], old)
         self.assertEqual(set(new["doubt"]), {"whole", "inward"})
         self.assertNotEqual(new["doubt"]["whole"], new["doubt"]["inward"])
+        self.assertEqual(len(new["history"]["whole"]["trials"]), 2)
         for genes in new["doubt"].values():
             self.assertEqual(len(genes), 12)
             for g in genes:

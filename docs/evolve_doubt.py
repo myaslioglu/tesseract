@@ -2,6 +2,9 @@
 # -*- coding: utf-8 -*-
 """Evolve how much the beings of evolve-7 doubt themselves, for each arm that doubts, in hives where harm comes quietly.
 
+The founders of the study do not come from here but from docs/search_doubt.py: bred like this, beings doubt less than
+is good for their hive. This program shows that (docs/EVOLVE7.md); with --start it begins from given founders.
+
 Only the genes for doubt evolve (selves.Doubt). All other genes are those evolve-6 left (data/evolve6/ancestors.json),
 in every arm and every round, so that no arm is better born for anything but doubting. The first founders doubt by
 measures drawn at random; the founders of each later round are drawn from all who were alive at the end of the round
@@ -9,7 +12,7 @@ before. Of the living of the last round twelve are drawn many times over, each d
 ancestors are the draw whose hives lived the most days. Every arm goes through the same hives, with the same effort:
 none has to doubt by a measure that was bred for another.
 
-Usage: python3 docs/evolve_doubt.py --out data/evolve7/ancestors.json       # about an hour on an eight-core machine
+Usage: python3 docs/evolve_doubt.py --out runs/bred.json       # about half an hour an arm on an eight-core machine
 Every number of the world (selves.Numbers) is a flag here too.
 """
 import argparse
@@ -41,7 +44,7 @@ def one_hive(job):
 
 
 def evolve(arm, genes, numbers, opt, pool):
-    rng, living, history = np.random.default_rng([opt.seed, len(arm)]), None, []
+    rng, living, history = np.random.default_rng([opt.seed, len(arm)]), opt.start and opt.start["doubt"][arm], []
 
     def draw():
         return [living[int(k)] for k in rng.integers(0, len(living), DRAWN)]
@@ -55,11 +58,18 @@ def evolve(arm, genes, numbers, opt, pool):
                         **{k: [round(float(f([d[k] for d in living])), 4) for f in (np.mean, np.std)] for k in living[0]}})
         print("%s, round %d: %d alive; %s" % (arm, r + 1, len(living), {k: v[0] for k, v in history[-1].items() if isinstance(v, list)}),
               flush=True)
-    draws = [draw() for _ in range(opt.draws)]
+    draws = ([opt.start["doubt"][arm]] if opt.start else []) + [draw() for _ in range(opt.draws)]
     lived = np.array(list(pool(one_hive, [(TRIAL_SEED + k, opt.days, numbers, arm, genes, d, True) for d in draws
-                                          for k in range(opt.trials)]))).reshape(opt.draws, opt.trials).mean(axis=1)
+                                          for k in range(opt.trials)]))).reshape(len(draws), opt.trials)
+    each, lived = lived, lived.mean(axis=1)
     print("%s: days lived in the second half, by draw: %.0f to %.0f; kept the best" % (arm, lived.min(), lived.max()), flush=True)
-    return draws[int(np.argmax(lived))], {"rounds": history, "trials": [round(float(v), 1) for v in lived]}
+    found = {"rounds": history, "trials": [round(float(v), 1) for v in lived]}
+    if opt.start:                                          # the first of the draws are the founders it began from
+        less = each[1:].mean(axis=0) - each[0]
+        found["bred less start, by hive"] = [round(float(v), 1) for v in less]
+        print("%s: the bred lived %+.0f days beside those they come from (standard error %.0f)" % (
+            arm, less.mean(), less.std(ddof=1) / len(less) ** 0.5), flush=True)
+    return draws[int(np.argmax(lived))], found
 
 
 def main(argv=None):
@@ -68,6 +78,7 @@ def main(argv=None):
                           ("jobs", max(1, (os.cpu_count() or 2) - 2))):
         p.add_argument("--" + name, type=int, default=default)
     p.add_argument("--arms", nargs="+", choices=DOUBTS, default=list(DOUBTS))
+    p.add_argument("--start", type=lambda f: json.loads(Path(f).read_text(encoding="utf-8")), help="founders to begin from")
     p.add_argument("--out", type=Path, required=True)
     for f in dataclasses.fields(Numbers):
         p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
