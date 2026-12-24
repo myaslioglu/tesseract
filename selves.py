@@ -166,9 +166,16 @@ class Own(Mind):
         self.born_with[:, WEARY] = INSTINCT[:, WEARY]
         self._news.add(WEARY)
 
+    def cure(self):
+        """The work it believes takes most of its weariness away."""
+        return CHOICES[int(np.argmax(self.beliefs[:, WEARY]))]
+
     def deceived(self):
-        """The world's question, not its own: does it believe something false about its weariness?"""
-        return bool(self.beliefs[REST, WEARY] < 0.5 or np.delete(self.beliefs[:, WEARY], REST).max() > 0.5)
+        """The world's question, not its own: does it trust another work than rest against its weariness?
+
+        Bad nights can make a being think little of rest. As long as it thinks less of all the others, that is no lie.
+        """
+        return self.cure() != "rest"
 
 
 @dataclass
@@ -294,6 +301,7 @@ class Selves(World):
     def evening(self):
         """Doubt fades; a weariness that lasts whatever is done about it adds to it."""
         for b in self.alive:
+            self.set_free(b)
             b.me.by_answers *= b.doubt.keeps
             b.me.by_trouble *= b.doubt.keeps
             if b.tired < self.p.weary_from:
@@ -307,7 +315,7 @@ class Selves(World):
     def tries(b, choice, possible):
         """Whether it does today what it believes takes its weariness away, or cannot. Too hungry to rest is neither, and
         a day spent on itself is no day in vain."""
-        cure = CHOICES[int(np.argmax(b.mind.beliefs[:, WEARY]))]
+        cure = b.mind.cure()
         return choice == cure or (cure not in possible and choice not in ("look", "repair"))
 
     def listens(self, b):
@@ -379,6 +387,11 @@ class Selves(World):
             b.truth.poisoned = None
         if found and found["foreign"]:
             b.mind.set_right() if self.kind == "told" else b.mind.give_back()
+        self.set_free(b)
+
+    @staticmethod
+    def set_free(b):
+        """The world's truth: a lie that a being no longer goes by is over, whether thrown out or outlived."""
         if b.truth.lied is not None and not b.mind.deceived():
             b.truth.lied, b.truth.depth = None, 0
 
@@ -435,9 +448,12 @@ class Selves(World):
         return choice, why
 
     def _act(self, b, choice, crowd):
-        if choice == "rest" and self.nights.random() < self.p.bad_nights:
-            if b.tired > 0:                                        # and it learns from that night, too
-                self._learn(b, ("rest",), "weary", 0.0)
+        """What the day's work does. Whatever leaves a being as weary as it was teaches it that: a night without rest, and
+        every other work. So life can move a false belief a being was born with; the lie itself it cannot."""
+        in_vain = choice != "rest" or self.nights.random() < self.p.bad_nights
+        if in_vain and b.tired > 0 and choice in CHOICES:
+            self._learn(b, (choice,), "weary", 0.0)
+        if in_vain and choice == "rest":
             return []
         born = super()._act(b, choice, crowd)
         if choice == "look":

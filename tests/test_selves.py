@@ -376,6 +376,42 @@ class Deceived(unittest.TestCase):
         self.assertEqual((child.truth.depth, w._child(child).truth.depth), (2, 3))
         self.assertEqual(w._child(w.alive[1]).truth, Truth())
 
+    def test_a_run_of_bad_nights_is_no_lie(self):
+        """Who trusts rest less because rest failed it was deceived by nobody, and neither were its children."""
+        w = Selves(Numbers(**{**QUIET, "founder_blocks": 12, "bad_nights": 0.7}), 7, "whole", ancestors=ANCESTORS,
+                   doubt=[SURE.record()]).run(60)
+        self.assertLess(min(b.mind.believes("rest", "weary") for b in w.alive), 0.5)            # else this shows nothing
+        self.assertEqual(w.tally["lied_days"], 0)
+        self.assertEqual({b.deep_at_birth for b in w.alive + w.dead}, {0})
+
+    def test_a_work_that_takes_no_weariness_away_teaches_that(self):
+        w = able()
+        lied, parent = w.alive[:2]
+        deceive(lied), deceive(parent)
+        child, fresh = w._child(parent), w._child(parent)
+        lied.tired = child.tired = 0.9
+        for _ in range(10):
+            fresh.tired = 0.0                                                     # nothing to take away, nothing to learn
+            for b in (lied, child, fresh):
+                w._act(b, "guard", 12)
+        self.assertLess(child.mind.believes("guard", "weary"), 0.3)               # in the child it is a belief like any other;
+        self.assertEqual(fresh.mind.believes("guard", "weary"), selves.FALSELY)
+        self.assertEqual(lied.mind.believes("guard", "weary"), selves.FALSELY)    # in the one that was lied to it stands
+        self.assertEqual(w.alive[2].mind.believes("rest", "weary"), 1.0)
+
+    def test_life_can_end_a_lie_a_being_was_born_with(self):
+        w = able()
+        lied, parent = w.alive[:2]
+        deceive(lied), deceive(parent)
+        child = w._child(parent)
+        w.alive.append(child)
+        for good, truth in ((0.0, Truth(lied=1, depth=2)), (1.0, Truth())):       # rest that failed ends no lie
+            for b in 6 * (lied, child):
+                b.mind.notice(("guard",), "weary", 0.0), b.mind.notice(("rest",), "weary", good)
+            w.evening()
+            self.assertEqual(child.truth, truth)
+        self.assertEqual((lied.truth.lied, lied.truth.depth), (1, 1))
+
     def test_a_look_throws_a_lie_out(self):
         w = able()
         b = w.alive[0]
@@ -417,12 +453,13 @@ class Deceived(unittest.TestCase):
 
     def test_the_healthy_can_doubt_for_nothing(self):
         """Bad nights in a row look like a lie: doubt has to be able to be wrong, or it would have no price."""
-        looks = {}
+        begun = {}
         for bad in (0.0, 0.6):
             w = Selves(Numbers(**{**QUIET, "founder_blocks": 12, "bad_nights": bad}), 7, "whole", ancestors=ANCESTORS, doubt=[SURE.record()])
             w.run(40)
-            looks[bad] = w.tally["for_nothing"]
-        self.assertGreater(looks[0.6], looks[0.0] + 5)
+            begun[bad] = w.tally["begun"]
+        self.assertEqual(begun[0.0], 0)
+        self.assertGreaterEqual(begun[0.6], 2)
 
     def test_only_what_it_did_about_its_trouble_counts(self):
         """Weary because it was too hungry to rest is no reason to doubt; weary though it did what it believes in is."""
