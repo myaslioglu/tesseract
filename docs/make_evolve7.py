@@ -128,7 +128,8 @@ def figures(rows, tests, folder):
             colour = blue if mark[4] else grey
             ax.plot(mark[2:4], [y, y], color=colour, linewidth=2, solid_capstyle="round")
             ax.plot([mark[1]], [y], "o", color=colour, markersize=8, markeredgecolor="white", markeredgewidth=1)
-            ax.annotate(number % mark[1], (mark[3], y), xytext=(8, 0), textcoords="offset points", va="center")
+            ax.annotate(number % mark[1], (mark[3], y), xytext=(8, 0), textcoords="offset points", va="center",
+                        bbox={"facecolor": "white", "edgecolor": "none", "pad": 1})
         ax.set(yticks=[len(marks) - 1 - k for k, m in enumerate(marks) if not isinstance(m, str)],
                yticklabels=[m[0] for m in marks if not isinstance(m, str)], xlabel=label, ylim=(-0.6, len(marks) - 0.4))
         if zero:
