@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -89,6 +90,78 @@ class Pilot(unittest.TestCase):
                           ("blind", False, 0.0, 3), ("blind", False, 0.0, 4)])
         self.assertEqual(sum(r["tally"]["harms"] for r in rows[4:]), 0)
         json.dumps(rows)
+
+
+class Study(unittest.TestCase):
+    """docs/run_mirrors.py and docs/make_mirrors.py, on rows whose answer is known."""
+
+    def test_the_hives_are_fresh_and_half_of_each_kind(self):
+        run = script("run_mirrors")
+        for first, of_each in ((4001, 100), (5001, 50)):
+            hives = run.hives(first, of_each)
+            self.assertEqual({k: len(v) for k, v in hives.items()}, {"guard": of_each, "study": of_each})
+            self.assertTrue(first <= min(map(min, hives.values())) and max(map(max, hives.values())) < first + 1000)
+        todo = run.todo()
+        self.assertEqual(len(todo), 200 * 13 + 100 * 12)
+        self.assertEqual(len(set(todo)), len(todo))
+
+    def rows(self):
+        pilot, run, out = script("pilot_mirrors"), script("run_mirrors"), []
+        gain = {"company": 300, "company-alone": 40, "told": 900, "mirrored": 100, "advised": 150, "blind": -800, "mirrored-alone": 0,
+                "advised-alone": -790, "compared-alone": 0, "remembered-alone": -500, "astray": -300, "blind, no harm": 1000}
+        for k in range(40):
+            for arm, harm, shared in pilot.USUAL + pilot.SHARED + run.SOME_SHARE:
+                luck = (k * 37 % 11 - 5) * (8 if arm != "company-alone" else -8)
+                main = 5000 + luck + (-gain.get(arm, 0) if shared else gain.get(arm if harm else arm + ", no harm", 0))
+                out.append(row(arm, harm, shared, k + int(1000 * (shared > 0)), main + (40 * (-1) ** k if arm == "company-alone" else 0)))
+        return out
+
+    def test_the_planned_tests_find_what_is_there(self):
+        make = script("make_mirrors")
+        tests = {t["name"]: t for t in make.planned(self.rows())}
+        self.assertEqual([t["family"] for t in tests.values()], ["main"] * 3 + ["second"] * 9)
+        self.assertEqual(set(tests), set(make.WORTH))
+        self.assertAlmostEqual(tests["company - whole"]["mean"], 300)
+        self.assertAlmostEqual(tests["company - whole, all share a lie"]["mean"], -600)               # days 1 to 400: twice as many
+        self.assertAlmostEqual(tests["compared-alone - remembered-alone"]["mean"], 500)
+        self.assertAlmostEqual(tests["company - told"]["mean"], -600)
+        self.assertLess(tests["company - whole"]["p_holm"], 1e-6)
+        self.assertEqual(tests["company - whole"]["p_holm"], 3 * tests["company - whole"]["p"])
+
+    def test_a_missing_run_is_not_passed_over(self):
+        rows = self.rows()
+        for gone in (("company", 0.0), ("company", 1.0)):
+            some = [r for r in rows if (r["arm"], r["shared"], r["seed"] % 1000) != (*gone, 3)]
+            with self.assertRaises(SystemExit):
+                script("make_mirrors").planned(some)
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "needs matplotlib")
+    def test_both_figures_are_drawn(self):
+        make, rows = script("make_mirrors"), self.rows()
+        with tempfile.TemporaryDirectory() as folder:
+            make.figures(rows, make.planned(rows), Path(folder))
+            self.assertEqual({f.name for f in Path(folder).iterdir()}, {"mirrors_worth.png", "mirrors_shared.png"})
+
+    def test_a_row_a_run_and_it_goes_on_where_it_was(self):
+        run = script("run_mirrors")
+        born = json.loads((ROOT / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
+        some = [((arm, True, shared), seed) for arm, shared in (("company", 0.0), ("whole", 1.0)) for seed in (3, 4)]
+        with tempfile.TemporaryDirectory() as folder:
+            out, made = Path(folder) / "runs.jsonl", Path(folder) / "made.json"
+            again = lambda: run.run(some, out, born, jobs=1, days=12, numbers={"founder_blocks": 1})
+            again()
+            lines = out.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 4)
+            out.write_text("\n".join(lines[:2]) + "\n", encoding="utf-8")
+            again()
+            plain = lambda text: [{k: v for k, v in json.loads(line).items() if k != "seconds"} for line in text]
+            self.assertEqual(plain(out.read_text(encoding="utf-8").splitlines()), plain(lines))
+            code = json.loads(made.read_text(encoding="utf-8"))
+            made.write_text(json.dumps({"code": {**code["code"], "commit": "later"}}), encoding="utf-8")
+            again()
+            made.write_text(json.dumps({"code": {**code["code"], "mirrors.py": "another"}}), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                again()
 
 
 if __name__ == "__main__":
