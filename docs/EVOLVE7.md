@@ -361,7 +361,7 @@ its 176 runs; in the other eleven a choice fell otherwise and the hive took anot
 
 What else it found concerned words, tables and scripts, and was put right before the first run: what follows by construction
 in tests 3 and 6 to 10 was not said (it is now, below); the forecast for test 2 passed over hives that die out; and "looks for
-nothing", in the tables above, are looks of beings to whom nothing had been done, which is not the same as looks that found
+nothing", in the tables above, are looks of beings that carried no harm that day, which is not the same as looks that found
 nothing. The study's tables tell both, and the median beside the mean.
 
 ## What is so by construction
@@ -554,6 +554,7 @@ wider than those of the differences above.*
 | blind | 0 % |  | 0 % |  |  | 9.4 a hive | 4 generations |
 | routine | 23 % | 18 days | 23 % | 13 days | 6062, 73 % | 9.1 a hive | 5 generations |
 
+- *Unharmed*, in the first table, is who carried no harm on the day of the look. It may have been healed of one.
 - *Whole* found 19143 of the 19219 lies whose bearers lived ten days longer, after six days on average, and nearly half of the
   poison, after fourteen. Of the illnesses its looks found three in four were there.
 - Of the 2294 times a being began again in *whole* it carried a lie 1462 times; else it had only slept badly. In *sourceless* it
@@ -614,7 +615,7 @@ the born deceived, the return of a truth), is exploratory; `docs/explore_evolve7
   seen (the lists above), although the truth comes back slowly. In eight such hives of *sourceless*, lived again to see, the
   belief that studying shelters stood at 0.79 just before a being began again, at 0.01 ten days later, when it starts to
   listen to others again, and at 0.34 after thirty. The loss is real, and in the days of life it does not show.
-- We had thought life would wear down a lie a child was born with. It does not get there: see above.
+- We had thought life would wear down a lie a child was born with. It hardly ever gets there: see above.
 
 ## What this shows and what it does not
 

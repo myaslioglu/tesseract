@@ -324,10 +324,10 @@ class Selves(unittest.TestCase):
     def test_what_others_say_is_told_once_while_they_go_on_saying_it(self):
         changed, unlike, answers = ["remembers", "rest"], ["compares", "rest"], ["compares", "answers"]
         days = [self.day(5, me={"said": [changed]}), self.day(6, me={"said": [changed, unlike]}), self.day(7), self.day(8, me={"said": [changed, answers]})]
-        for lang, said in (("en", ["the others: you do not rest as you used to; you have changed",
-                                   "the others: you do not rest as we do; you are not like us",
+        for lang, said in (("en", ["the others: you rest otherwise than you used to; you have changed",
+                                   "the others: you rest otherwise than we do; you are not like us",
                                    "the others: we answer better; you are not like us"]),
-                           ("tr", ["ötekiler: eskisi gibi dinlenmiyorsun, değişmişsin", "ötekiler: bizim gibi dinlenmiyorsun, bize benzemiyorsun",
+                           ("tr", ["ötekiler: dinlenmen eskisi gibi değil, değişmişsin", "ötekiler: dinlenmen bizimki gibi değil, bize benzemiyorsun",
                                    "ötekiler: biz daha iyi biliyoruz, bize benzemiyorsun"])):
             lines = [(x[0], x[1]) for x in self.tell(*days, lang=lang, arm="company") if x[1].startswith(("the others", "ötekiler"))]
             self.assertEqual(lines, [("5", said[0]), ("6", said[1]), ("8", said[0]), ("8", said[2])])

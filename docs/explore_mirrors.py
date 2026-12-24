@@ -2,9 +2,10 @@
 # -*- coding: utf-8 -*-
 """What was looked at in the study of part D of evolve-7 beyond its plan. Exploratory: none of it is a test it was made for.
 
-From the rows: how mirrors and advice stand to each other. From hives of the study lived again: who looks at itself in the
-first sixty days where all share a lie, and whom advice alone deceives. And *blind* in the hives in which only some founders
-hold the lie, which the study did not run.
+From the rows: how mirrors and advice stand to each other, and how much of what doubt brings others' words bring. From hives of
+the study lived again: at whom the looks are that words call for, who looks at itself in the first sixty days where all share
+a lie, and whom advice alone deceives. And *blind* in the hives in which only some founders hold the lie, which the study did
+not run.
 
 Usage: python3 docs/explore_mirrors.py       # reads data/evolve7/mirrors/study/runs.jsonl; some fifteen minutes on eight cores
 """
@@ -22,7 +23,7 @@ import numpy as np                                        # noqa: E402
 
 from make_evolve7 import compared                         # noqa: E402
 from make_mirrors import world                            # noqa: E402
-from mirrors import EARLY, Mirrors, Numbers, measure      # noqa: E402
+from mirrors import EARLY, RESTS, Mirrors, Numbers, measure                            # noqa: E402
 from pilot_mirrors import one_run                         # noqa: E402
 from run_mirrors import hives                             # noqa: E402
 
@@ -41,19 +42,23 @@ def first_sixty(job):
     held: it holds the lie; free: it was rid of it; never: it was born without it.
     """
     w = not_begun(*job, 1.0)
-    lived, looks, had, freed = {}, {}, set(), {"found themselves out": [], "were taught": []}
+    lived, looks, had, freed = {}, {}, {}, {"found themselves out": [], "were taught": []}     # had: rests since it was free
     decide, look, begin, evening = w.decide, w.look, w.begin_again, w.evening
 
     def kind(b):
         if b.mind.deceived():
-            had.add(b.id)
+            had[b.id] = 0
             return "held"
         return "free" if b.id in had else "never"
 
     def decides(b, s, possible):
+        which = kind(b)
         if w.today <= EARLY:
-            lived[kind(b)] = lived.get(kind(b), 0) + 1
-        return decide(b, s, possible)
+            lived[which] = lived.get(which, 0) + 1
+        choice, why = decide(b, s, possible)
+        if which == "free" and choice == "rest":
+            had[b.id] += 1
+        return choice, why
 
     def looked(b):
         which = kind(b)
@@ -61,6 +66,8 @@ def first_sixty(job):
         if w.today <= EARLY:
             by = b.me.note["look"].get("who") or "itself"
             looks[which, by] = looks.get((which, by), 0) + 1
+            if which == "free" and by == "compares" and had[b.id] <= RESTS:       # its last rests still count the days before
+                looks["still counted", by] = looks.get(("still counted", by), 0) + 1
 
     def begins(b):
         if b.born_lied and b.mind.deceived():
@@ -74,6 +81,21 @@ def first_sixty(job):
     w.decide, w.look, w.begin_again, w.evening = decides, looked, begins, ends
     w.run(400)
     return job[0], measure(w)["early"], lived, looks, {how: [d for d in days if d <= EARLY] for how, days in freed.items()}
+
+
+def called_at(seed):
+    """In *mirrored*: at whom the looks are that words called for: harmed that day, healed of a harm, never harmed."""
+    w = not_begun("mirrored", seed, 0.0)
+    at, look = {"harmed": 0, "healed": 0, "never harmed": 0}, w.look
+
+    def looked(b):
+        harmed = b.truth.poisoned is not None or b.truth.lied is not None
+        look(b)
+        if b.me.note["look"].get("who"):
+            at["harmed" if harmed else "healed" if b.harmed or b.deep_at_birth else "never harmed"] += 1
+    w.look = looked
+    w.run(400)
+    return measure(w)["main"], at
 
 
 def deceived_by_advice(seed):
@@ -119,11 +141,27 @@ def main():
         jobs = [(arm, s) for arm in ("whole", "mirrored", "advised", "company") for s in eight]
         begun = list(pool.map(first_sixty, jobs))
         caught = list(pool.map(deceived_by_advice, usual))
+        called = list(pool.map(called_at, usual))
         among = list(pool.map(blind_among, [(s, share) for share in (0.25, 0.5, 0.75) for s in hundred]))
     for (arm, seed), (_, early, *_) in zip(jobs, begun):
         assert known[arm, True, 1.0, seed]["early"] == early, "not the study's hive"
     for seed, (main_number, *_) in zip(usual, caught):
         assert known["advised-alone", True, 0.0, seed]["main"] == main_number, "not the study's hive"
+    for seed, (main_number, _) in zip(usual, called):
+        assert known["mirrored", True, 0.0, seed]["main"] == main_number, "not the study's hive"
+    of, seeds, _ = world(rows, False)
+    whole, alone, blind = (np.array([of[arm][s]["main"] for s in seeds], dtype=float) for arm in ("whole", "company-alone", "blind"))
+    rng = np.random.default_rng(3)
+    shares = [100 * (alone[i].mean() - blind[i].mean()) / (whole[i].mean() - blind[i].mean())
+              for i in [np.arange(len(seeds))] + [rng.integers(0, len(seeds), len(seeds)) for _ in range(4000)]]
+    print("- others' words alone bring %.0f %% (%.0f to %.0f) of what doubt of one's own brings over blind" % (
+        shares[0], *np.quantile(shares[1:], (0.025, 0.975))))
+    print("- mirrored, sixteen hives of the usual world: looks that words called for: %s" % ", ".join(
+        "%d at beings %s" % (sum(at[k] for _, at in called), k) for k in ("harmed", "healed", "never harmed")))
+    for arm in ("blind", "advised-alone"):
+        born = [(int(depth), n) for r in of[arm].values() for depth, n in r["born_deceived"].items()]
+        print("- %s: %d born with a lie, %d of them to a parent that was born with one" % (
+            arm, sum(n for _, n in born), sum(n for depth, n in born if depth > 2)))
     print("Where all share a lie, days 1 to 60, sixteen hives:")
     for arm in ("whole", "mirrored", "advised", "company"):
         some = [x for x in begun if x[0] == arm]
@@ -134,6 +172,9 @@ def main():
             by = {who: sum(x[3].get((which, who), 0) for x in some) for who in ("itself", "remembers", "compares")}
             print("- %s, %s: %d days, looking on %.2f %% of them; called by its own signs %d, by the mirror that remembers %d, by the "
                   "one that compares %d" % (arm, which, days, 100 * sum(by.values()) / max(1, days), *by.values()))
+        still = sum(x[3].get(("still counted", "compares"), 0) for x in some)
+        if still:
+            print("    of these last, at the free, %d while their last %d rests still counted days before they were free" % (still, RESTS))
     print("- advised-alone, sixteen hives of the usual world: %d of %d beings that nobody lied to were deceived by advice, on %.1f %% of "
           "all days" % (sum(x[1] for x in caught), sum(x[2] for x in caught),
                         100 * sum(x[3][0] for x in caught) / sum(x[3][1] for x in caught)))

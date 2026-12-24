@@ -71,8 +71,9 @@ beliefs come from (p = 3e-20) and 1.4 %, barely found (p = 0.045), where they do
 A rule written by hand does better than doubt, by 2.1 %. In a second study of
 300 fresh hives others spoke to a being ("you have changed", "you are not like
 us", "this does me good"): beside doubt of one's own that adds nothing that can
-be told apart, alone it is worth 2.2 % less than doubt (p = 0.001), and where all
-share one lie it costs 4.2 % of the first sixty days (p = 0.017).
+be told apart; alone it does less than doubt, by 2.2 % of a hive's days
+(p = 0.001), about four fifths of what doubt brings; and where all share one lie
+it costs 4.2 % of the first sixty days (p = 0.017).
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -742,7 +743,8 @@ is said to be. Everything is in [docs/EVOLVE7.md](docs/EVOLVE7.md).
 **What others say.** In a second study ([docs/MIRRORS.md](docs/MIRRORS.md)) beings speak to one another. Others see how a being
 answers at the food and how long it goes without rest, and nothing else. One mirror remembers: "you have changed". One compares:
 "you are not like us". And one that looks tired gets advice: "resting does me good". Who was deceived advises as gladly. The plan
-was committed first; an automated reader had found in it a question that would have been answered wrongly.
+was committed first; before the first run an automated reader had found in it a question that would have been answered wrongly,
+and it was changed.
 
 ![How many live, day by day, where all share a lie](docs/img/mirrors_shared.png)
 
@@ -750,12 +752,13 @@ was committed first; an automated reader had found in it a question that would h
 
 - To beings with doubt of their own others' words add nothing that can be told apart: +15 days (-109 to +140) in two hundred hives,
   p = 0.89.
-- Others' words alone, without doubt of one's own, are worth nearly as much as doubt, and less: -231 days (-359 to -106), 2.2 %,
-  p = 0.001.
-- Where all share a lie the others cost a hive 4.2 % of its first sixty days (p = 0.017). Where only the others speak and nobody
-  doubts, all hundred such hives died out; that follows from how the world was built.
-- Beyond the plan: the mirrors go on speaking to those who have healed. They have changed, and a mirror cannot tell a change for the
-  better from one for the worse.
+- Others' words alone, without doubt of one's own, do less than doubt does: -231 days (-359 to -106), 2.2 % of a hive that is never
+  harmed (10343 days), p = 0.001. That is about four fifths of what doubt brings.
+- Where all share a lie the others cost a hive 4.2 % of its first sixty days (p = 0.017); by day 80 nothing of it is left. The mirrors
+  cost it, advice brings a part back. Where only the others speak and nobody doubts, all hundred such hives died out; that follows
+  from how the world was built.
+- Beyond the plan: the mirrors go on speaking to those who have healed. Who has healed has changed, and a mirror cannot tell a change
+  for the better from one for the worse.
 
 ## 4. Discussion
 
