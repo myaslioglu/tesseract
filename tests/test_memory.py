@@ -57,6 +57,18 @@ class World(unittest.TestCase):
             b = hive(arm, days=40, **numbers)
             self.assertEqual((plain(a.records), beings(a), a.tally), (plain(b.records), beings(b), b.tally), arm)
 
+    def test_until_there_is_something_to_remember_all_live_the_same_days(self):
+        """To the end of the first hunger every arm but the one that is told what helps; and where nobody gives up a day to
+        tell, until the evenings turn red again."""
+        hives = {arm: hive(arm, days=17, founder_blocks=6, **{**SOON, "again_from": 20, "again_to": 21}) for arm in ARMS}
+        first = hives["forgets"]
+        days = lambda w: (beings(w), [b.did for b in w.dead + w.alive], w.hungers[0])
+        for arm, w in hives.items():
+            self.assertEqual(days(w) == days(first), arm != "knowing", arm)
+        for arm in ("forgets", "descent", "told", "written", "both", "weighed"):
+            self.assertEqual(days(hives[arm].run(7)), days(first), arm)
+            self.assertIsNotNone(first.red(first.today + 1))
+
     def test_when_it_comes_and_what_helps(self):
         now, later = collections.Counter(), collections.Counter()
         for seed in range(300):

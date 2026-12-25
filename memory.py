@@ -149,7 +149,8 @@ class Memory(Selves):
             raise ValueError("no such arm: %s" % arm)
         self.name, self.changes = arm, changes
         self.starts, self.ways_out = fate(numbers, seed)
-        self.lots = np.random.default_rng([seed, 42])              # whom one hears, and what a being sets its mind on
+        self.lots = np.random.default_rng([seed, 42])              # what a being sets its mind on,
+        self.mouths = np.random.default_rng([seed, 43])            # and apart from that who hears whom, and who is a storyteller
         self.book, self.hungers, self.there, self.told_days, self.listened = [], [], [], 0, 0
         super().__init__(numbers, seed, "whole", ancestors=ancestors, doubt=doubt)
         self.weather = Lean(self.weather, self.hungry, numbers.leaves)
@@ -159,7 +160,7 @@ class Memory(Selves):
         holds = parent and self.name in INHERITS and parent.lore.links is not None
         b.lore = parent.lore.paler("line") if holds else Lore(self.p)
         b.plan, b.did, b.last_evening = None, dict.fromkeys(WAYS, 0), {}
-        b.teller = self.name == "tellers" and self.lots.random() < self.p.tellers
+        b.teller = self.name == "tellers" and self.mouths.random() < self.p.tellers
         return b
 
     # -- the world
@@ -291,7 +292,7 @@ class Memory(Selves):
     def word_of_mouth(self):
         """Every being hears one other, drawn by lot."""
         for b in self.alive:
-            who = self.alive[int(self.lots.integers(len(self.alive)))]
+            who = self.alive[int(self.mouths.integers(len(self.alive)))]
             if who is not b and self.listen(b, who) and b.lore.says():
                 b.last_evening["heard"] = [who.id, b.lore.says()]
 
@@ -313,7 +314,7 @@ class Memory(Selves):
     def teach(self, b):
         """A day of telling: up to ten of the young listen, and it stays with them better than what is said by the way."""
         young = self.would_learn(b)
-        come = [young[int(k)] for k in self.lots.permutation(len(young))[:self.p.hearers]]
+        come = [young[int(k)] for k in self.mouths.permutation(len(young))[:self.p.hearers]]
         heard = [x for x in come if self.listen(x, b, self.p.well_told)]
         for x in heard:
             x.me.note["heard"] = [b.id, x.lore.says()]
