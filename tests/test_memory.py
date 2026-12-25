@@ -58,14 +58,14 @@ class World(unittest.TestCase):
             self.assertEqual((plain(a.records), beings(a), a.tally), (plain(b.records), beings(b), b.tally), arm)
 
     def test_until_there_is_something_to_remember_all_live_the_same_days(self):
-        """To the end of the first hunger every arm but the one that is told what helps; and where nobody gives up a day to
-        tell, until the evenings turn red again."""
+        """To the end of the first hunger every arm; and where nobody gives up a day to tell, until the evenings turn red
+        again."""
         hives = {arm: hive(arm, days=17, founder_blocks=6, **{**SOON, "again_from": 20, "again_to": 21}) for arm in ARMS}
         first = hives["forgets"]
         days = lambda w: (beings(w), [b.did for b in w.dead + w.alive], w.hungers[0])
         for arm, w in hives.items():
-            self.assertEqual(days(w) == days(first), arm != "knowing", arm)
-        for arm in ("forgets", "descent", "told", "written", "both", "weighed"):
+            self.assertEqual(days(w), days(first), arm)
+        for arm in ("forgets", "descent", "told", "written", "both", "weighed", "knowing"):
             self.assertEqual(days(hives[arm].run(7)), days(first), arm)
             self.assertIsNotNone(first.red(first.today + 1))
 
@@ -113,10 +113,16 @@ class World(unittest.TestCase):
         w.run(5)
         sure = sum(b.plan == WAYS[1] for b in w.alive)
         self.assertGreaterEqual(sure, len(w.alive) - 1)
-        w = hive("knowing", **SOON, **QUIET)
+
+    def test_who_is_told_by_the_world_is_told_from_the_second_hunger_on(self):
+        w = hive("knowing", founder_blocks=6, **{**SOON, "again_from": 20, "again_to": 21}, **QUIET)
         w.run(5)
-        plans = [b.me.note["plan"] for b in w.alive]
-        self.assertTrue(all((x["held"], x["how"]) == ([w.helps(0), True], "world") for x in plans))
+        self.assertTrue(all(b.me.note["plan"]["held"] is None for b in w.alive))       # no memory could have helped it either
+        w.run(20)
+        plans = [b.me.note["plan"] for b in w.alive if "plan" in b.me.note]
+        self.assertGreater(len(plans), 5)
+        self.assertTrue(all((x["held"], x["how"]) == ([w.helps(1), True], "world") for x in plans))
+        self.assertGreaterEqual(sum(x["way"] == w.helps(1) for x in plans), len(plans) - 1)
 
     def test_it_does_what_it_has_set_its_mind_on_until_it_is_ready(self):
         w = hive("told", founder_blocks=12, founder_energy=35.0, first_from=12, first_to=13, red_evenings=10, **QUIET)
@@ -212,8 +218,11 @@ class Held(unittest.TestCase):
                 b.did = {**dict.fromkeys(WAYS, 0), (good if i % 2 else bad): 4}
                 b.energy = 20.0 if bool(i % 2) == right else 1.0
             w.it_is_over(0)
-            self.assertEqual(w.hungers[0]["lesson"], right)
+            self.assertIs(w.hungers[0]["lesson"], right)
             self.assertEqual(w.alive[0].lore.says(), [good if right else bad, True])
+        w.hungers, w.alive = [{}], []
+        w.it_is_over(0)
+        self.assertIsNone(w.hungers[0]["lesson"])                                 # nobody is left to draw one
 
     def test_what_it_says(self):
         w = still("told")
@@ -306,9 +315,11 @@ class Tellers(unittest.TestCase):
         w, old, others = self.ready()
         self.assertGreater(w.need_to_tell(old), 0.5)
         self.assertEqual(w.need_to_tell(others[0]), 0.0)                          # who is no storyteller
-        old.teller = False
+        old.teller, strong = False, old.lore
         self.assertEqual(w.need_to_tell(old), 0.0)
-        old.teller, old.born = True, 45
+        old.teller, old.lore = True, Lore(w.p, held=[w.p.guess + 0.04] + [w.p.guess] * 2, links=3)
+        self.assertEqual(w.need_to_tell(old), 0.0)                                # nor whose story has faded to nothing,
+        old.lore, old.born = strong, 45
         self.assertEqual(w.need_to_tell(old), 0.0)                                # nor who is young,
         old.born, old.lore = 5, Lore(w.p)
         self.assertEqual(w.need_to_tell(old), 0.0)                                # or knows nothing,
@@ -334,6 +345,11 @@ class Tellers(unittest.TestCase):
         says = [["store", True]] * 6
         self.assertEqual([b.me.note["heard"] for b in heard], [[old.id, x] for x in says])
         self.assertEqual((set(old.me.note["tells"]["to"]), old.me.note["tells"]["says"]), ({b.id for b in heard}, says[0]))
+        w, old, others = self.ready()
+        old.lore = Lore(w.p, held=[w.p.guess + 0.053] + [w.p.guess] * 2, links=3)              # what is left of it once told is nothing
+        w.teach(old)
+        self.assertGreater(w.listened, 0)
+        self.assertFalse(any("heard" in b.me.note for b in others))
 
     def test_it_is_weighed_with_the_rest(self):
         tells = {}
@@ -347,12 +363,15 @@ class Tellers(unittest.TestCase):
 
 class NoLeak(unittest.TestCase):
     def test_nobody_knows_what_will_help(self):
-        """The answer changed by hand before the first hunger: until it has begun no day may be different."""
+        """The answer changed by hand: until the first hunger has begun no day may be different, and none until the next has, for
+        those the world does not tell."""
         for arm in ARMS:
             a, b = (hive(arm, founder_blocks=3, **SOON) for _ in range(2))
             b.ways_out = tuple(WAYS[(WAYS.index(x) + 1) % 3] for x in b.ways_out)
-            a.run(11), b.run(11)
-            self.assertEqual(beings(a) == beings(b), arm != "knowing", arm)
+            self.assertEqual(beings(a.run(11)), beings(b.run(11)), arm)
+            c, d = (hive(arm, founder_blocks=6, **{**SOON, "again_from": 20, "again_to": 21}).run(18) for _ in range(2))
+            d.ways_out = tuple(WAYS[(WAYS.index(x) + 1) % 3] for x in d.ways_out)
+            self.assertEqual(beings(c.run(13)) == beings(d.run(13)), arm != "knowing", arm)
 
     def test_until_the_change_both_worlds_are_one(self):
         numbers = dict(founder_blocks=5, first_from=10, first_to=11, again_from=14, again_to=15, lasts=3, red_evenings=5)
@@ -369,6 +388,10 @@ class Books(unittest.TestCase):
         saw, alive = sum(b.born <= 19 for b in w.alive), len(w.alive)
         know = np.mean([b.lore.says() == [w.helps(1), True] for b in w.alive])
         self.assertEqual((w.hungers[1]["saw"], w.hungers[1]["alive_at_sign"], w.hungers[1]["know"]), (saw, alive, know))
+        w.alive[-1].lore = Lore(w.p)                                              # one that holds no story is not one to whom it came
+        links = [b.lore.links for b in w.alive if b.lore.links is not None]       # by no mouth at all
+        self.assertEqual(w.what_is_known(1)["links"], np.mean(links))
+        self.assertEqual(w.what_is_known(1)["hold"], len(links) / alive)
         self.assertLess(saw, alive)
         w.run(97)
         m = memory.measure(w)
@@ -391,7 +414,7 @@ class Books(unittest.TestCase):
         self.assertEqual(len(w.alive), 0)
         first = memory.measure(w)["hungers"][0]
         self.assertGreater(first["there"], 0)
-        self.assertEqual((first["through"], first["lesson"]), (0, False))
+        self.assertEqual((first["through"], first["lesson"]), (0, None))
         self.assertEqual(first["died"]["starved"], sum(b.cause == "starved" for b in w.there))
         self.assertEqual(sum(first["died"].values()), first["there"])
 

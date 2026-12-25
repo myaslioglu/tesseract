@@ -1,8 +1,14 @@
 """evolve-8: the pilot's verdict and the study's scripts, on rows whose answer is known."""
+import contextlib
 import importlib.util
+import io
 import json
+import os
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -22,9 +28,17 @@ def script(name):
     return sys.modules[name]
 
 
+def there(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def hunger(k, right=True, saw=0, know=0.8, **more):
     return {"way": "store", "alive_at_sign": 30, "saw": saw if k else 0, "know": know if k else 0.0, "links": 2.0 if k else 0.0,
-            "strength": 0.2 if k else 0.0, "there": 30, "ready": 0.7 if k else 0.3, "through": 18 if k else 12,
+            "hold": 0.9 if k else 0.0, "strength": 0.2 if k else 0.0, "there": 30, "ready": 0.7 if k else 0.3, "through": 18 if k else 12,
             "died": {"starved": 3, "old age": 6, "killed": 3} if k else {"starved": 9, "old age": 6, "killed": 3}, "lesson": right, **more}
 
 
@@ -46,7 +60,7 @@ class Pilot(unittest.TestCase):
         for k in range(16):
             for arm in ARMS:
                 for changes in (False, True):
-                    days = (c["gain"] if k < c["wins"] else 990) if arm == "knowing" else 1000
+                    days = (c["gain"] if k < c["wins"] else 990) if arm == "knowing" else 1250 if arm == "written" else 1000
                     gone = arm == "forgets" and not changes and k >= c["alive"]
                     out.append(row(arm, changes, k, days, alive=0 if gone else 30, right=k < c["right"], saw=3 * (k < c["saw"]),
                                    seconds=c["seconds"] if k == 3 else 30.0))
@@ -66,16 +80,25 @@ class Pilot(unittest.TestCase):
     def test_what_is_told_of_the_two_worlds(self):
         pilot = script("pilot_memory")
         said = pilot.told(self.rows())
-        self.assertIn("| descent | 1000 | 100 % | 16 of 16 | 80 % (2.0) | 80 % (2.0) | 80 % (2.0) | 30 %, 30 % | 70 %, 10 % | 70 %, 10 % | 70 %, 10 % | 75 % |", said)
+        self.assertIn("| descent | 1000 | 100 % | 16 of 16 | 80 % (2.0) | 80 % (2.0) | 80 % (2.0) | 75 % |", said)
+        self.assertIn("| descent | 30 % | 70 % | 70 % | 70 % | 40 % | 60 % | 60 % | 60 % | 30 % | 10 % | 10 % | 10 % |", said)
         self.assertIn("| forgets | 1000 | 100 % | 8 of 16 |", said)
         self.assertIn("- knowing less forgets: +22.2 % (standard error 3.5), better in 12 of 16", said)
         self.assertIn("- told less descent: +0.0 % (standard error 0.0), better in 0 of 16", said)
+
+    def test_mouths_are_counted_for_those_who_hold_a_story(self):
+        rows = [row(arm, changes, k, 1000) for k in range(2) for arm in ARMS for changes in (False, True)]
+        for r in rows[:16]:                                                       # in the first hive ten beings hold one, by one mouth
+            r["hungers"][1].update(hold=1 / 3, links=1.0)
+        self.assertIn("80 %% (%.1f)" % ((10 * 1 + 27 * 2) / 37), script("pilot_memory").table(rows, False, "from_second"))
 
     def test_a_round_has_hives_of_its_own(self):
         pilot = script("pilot_memory")
         seen = [seed for first in pilot.FIRST_SEED.values() for seed in range(first, first + pilot.MOST_HIVES)]
         self.assertEqual(len(set(seen)), len(seen))
         self.assertTrue(2900 < min(seen) and max(seen) < 3001)                    # the study of evolve-7 begins there
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            pilot.main(["--round", "1", "--hives", str(pilot.MOST_HIVES + 1)])
 
     def test_a_few_real_runs(self):
         pilot = script("pilot_memory")
@@ -100,18 +123,19 @@ class Study(unittest.TestCase):
                 for changes in (False, True):
                     r = row(arm, changes, k, 9000 + self.STAYS[arm] + luck)
                     r["third"] = 1200 + luck + (self.CHANGES[arm] if changes else self.STAYS[arm] // 4)
-                    r["from_third"] = 5000 + luck + (300 if arm == "weighed" else 0)
+                    r["from_third"] = 5000 + luck + {"weighed": 300, "told": 400}.get(arm, 0)
                     out.append(r)
         return out
 
     def test_the_hives_are_fresh_and_half_of_each_kind(self):
         run = script("run_memory")
-        hives = run.hives(6001, 100)
-        self.assertEqual({k: len(v) for k, v in hives.items()}, {"guard": 100, "study": 100})
+        hives = run.hives(6001, 150)
+        self.assertEqual({k: len(v) for k, v in hives.items()}, {"guard": 150, "study": 150})
         self.assertTrue(6001 <= min(map(min, hives.values())) and max(map(max, hives.values())) < 7000)
         todo = run.todo()
-        self.assertEqual(len(todo), 200 * 8 * 2)
+        self.assertEqual(len(todo), 300 * 8 * 2)
         self.assertEqual(len(set(todo)), len(todo))
+        self.assertEqual({seed for _, seed in todo}, set(hives["guard"] + hives["study"]))
 
     def test_the_planned_tests_find_what_is_there(self):
         make = script("make_memory")
@@ -122,7 +146,7 @@ class Study(unittest.TestCase):
         self.assertAlmostEqual(about("told - descent"), 200, delta=20)
         self.assertAlmostEqual(about("written - told"), 1000, delta=20)
         self.assertAlmostEqual(about("written - told, it changes"), -200, delta=20)
-        self.assertAlmostEqual(about("written - told, what the change does"), (-500 - 500) - (-300 - 250), delta=1)
+        self.assertAlmostEqual(about("written - told, after the change"), -400, delta=20)
         self.assertAlmostEqual(about("weighed - written, after the change"), 300, delta=20)
         self.assertAlmostEqual(about("knowing - written"), 600, delta=20)
         self.assertLess(tests["written - told"]["p_holm"], 1e-6)
@@ -148,11 +172,18 @@ class Study(unittest.TestCase):
         rows = self.rows(4)
         rows[0]["hungers"][1]["lesson"] = False                                   # forgets, where the world stays, its second hunger
         del rows[16]["hungers"][2:]                                               # the same arm in the next hive: died in the second hunger
+        rows[16]["hungers"][1]["lesson"] = None
         rows[16].update(alive=0, last_day=240)
-        said = script("make_memory").told(rows)
-        self.assertIn("| forgets | 0 of 4 | 1 of 4 | 0 of 3 | 0 of 3 | 1 |", said)
-        self.assertIn("| tellers | 0 of 4 | 0 of 4 | 0 of 4 | 0 of 4 | 0 |", said)
-        self.assertIn("9.0 days a hive given to telling, 40.0 heard", said)
+        rows[1]["hungers"][2]["lesson"] = False                                   # the same arm, where it changes, its third
+        rows[1]["hungers"][2]["there"] = 60
+        stays, changes = script("make_memory").told(rows).split("before the third hunger")
+        self.assertIn("| forgets | 0 of 4 | 1 of 3 | 0 of 3 | 0 of 3 | 0, 1, 0, 0 | 1 |", stays)
+        self.assertIn("| tellers | 0 of 4 | 0 of 4 | 0 of 4 | 0 of 4 | 0, 0, 0, 0 | 0 |", stays)
+        self.assertIn("| forgets | 0 of 4 | 0 of 4 | 1 of 4 | 0 of 4 | 0, 0, 0, 0 | 0 |", changes)
+        self.assertIn("9.0 days a hive given to telling, 40.0 heard", stays)
+        self.assertIn("9.0 days a hive given to telling, 40.0 heard", changes)
+        each = {r["seed"]: r["third"] / r["hungers"][2]["there"] for r in rows if r["arm"] == "forgets" and r["changes"]}
+        self.assertIn("forgets %.1f" % (sum(each.values()) / 4), changes)                      # days for each being that was there
 
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "needs matplotlib")
     def test_both_figures_are_drawn(self):
@@ -160,6 +191,15 @@ class Study(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             make.figures(rows, make.planned(rows), Path(folder))
             self.assertEqual({f.name for f in Path(folder).iterdir()}, {"memory_worth.png", "memory_ready.png"})
+
+    def test_a_run_made_again_is_compared(self):
+        run = script("run_memory")
+        born = json.loads((ROOT / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
+        some, quick = [(("told", False), 3), (("written", True), 4)], {"founder_blocks": 1}
+        rows = [script("pilot_memory").one_run((which, seed, quick, born, 12)) for which, seed in some]
+        self.assertEqual(run.again(rows, 2, born, jobs=1, days=12, numbers=quick), (2, 2))
+        rows[0]["main"] += 1
+        self.assertEqual(run.again(rows, 2, born, jobs=1, days=12, numbers=quick), (1, 2))
 
     def test_a_row_a_run_and_it_goes_on_where_it_was(self):
         run = script("run_memory")
@@ -176,12 +216,39 @@ class Study(unittest.TestCase):
             again()
             plain = lambda text: [{k: v for k, v in json.loads(line).items() if k != "seconds"} for line in text]
             self.assertEqual(plain(out.read_text(encoding="utf-8").splitlines()), plain(lines))
+            self.assertEqual({f.name for f in Path(folder).iterdir()}, {"runs.jsonl", "made.json"})
             code = json.loads(made.read_text(encoding="utf-8"))
-            made.write_text(json.dumps({"code": {**code["code"], "commit": "later"}}), encoding="utf-8")
+            made.write_text(json.dumps({**code, "code": {**code["code"], "commit": "later"}}), encoding="utf-8")
             again()
-            made.write_text(json.dumps({"code": {**code["code"], "memory.py": "another"}}), encoding="utf-8")
-            with self.assertRaises(SystemExit):
+            for other in ({"code": {**code["code"], "memory.py": "another"}}, {"days": 16}, {"founders": "others"}, {"numpy": "0.1"},
+                          {"numbers": {}}):
+                made.write_text(json.dumps({**code, **other}), encoding="utf-8")
+                with self.assertRaises(SystemExit, msg=other):
+                    again()
+            made.unlink()
+            with self.assertRaises(SystemExit):                                   # rows that nobody knows the programs of
                 again()
+
+    def test_a_worker_ends_with_the_runner(self):
+        """However the runner is stopped, nothing goes on in the background."""
+        code = ("import os, sys, time; sys.path[:0] = [%r, %r]; import run_memory as r\n"
+                "if __name__ == '__main__':\n    pool = r.workers(2)\n"
+                "    print(*{pool.submit(os.getpid).result() for _ in range(2)}, flush=True); time.sleep(60)\n")
+        with tempfile.TemporaryDirectory() as folder:
+            main = Path(folder) / "main.py"
+            main.write_text(code % (str(ROOT / "docs"), str(ROOT)), encoding="utf-8")
+            runner = subprocess.Popen([sys.executable, "-B", str(main)], stdout=subprocess.PIPE, text=True)
+            pids = {int(x) for x in runner.stdout.readline().split()}
+            self.addCleanup(lambda: [os.kill(pid, signal.SIGKILL) for pid in pids if there(pid)])
+            self.assertTrue(pids and runner.pid not in pids)
+            runner.kill()
+            runner.wait()
+            runner.stdout.close()
+            for _ in range(100):
+                if not any(map(there, pids)):
+                    break
+                time.sleep(0.2)
+            self.assertFalse(any(map(there, pids)))
 
 
 if __name__ == "__main__":

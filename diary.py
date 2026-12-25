@@ -258,7 +258,7 @@ MEMORY = {
                 "written": "what they know of the great hunger they write in a book",
                 "both": "they tell each other of the great hunger, and write it in a book",
                 "weighed": "they write of the great hunger in a book, and newer pages count for more",
-                "knowing": "the world tells them what helps in the great hunger"},
+                "knowing": "from the second great hunger on the world tells them what helps"},
         "do": {"store": "store food", "study": "study", "guard": "stand guard"},
         "useless": "%s does not help", "when_red": "when the evenings turn red, %s", "try": {"store": "I will try storing food",
                 "study": "I will try studying", "guard": "I will try standing guard"}, "all_the_same": "%s all the same",
@@ -269,7 +269,8 @@ MEMORY = {
         "otherwise": {"lived": "I remembered it otherwise: %s", "line": "My line knew it otherwise: %s",
                       "told": "I had been told otherwise: %s", "read": "The book had it otherwise: %s",
                       "world": "The world told it otherwise: %s"},
-        "over": "the great hunger is over. Alive: %s. %s", "best": "Those who %s came through best. ", "who_did": {"store": "%s who stored food", "study": "%s who studied",
+        "over": "the great hunger is over. Leaving out who died of old age or in a storm, alive are %s. %s",
+        "over_for_all": "the great hunger is over. Nobody who saw it begin is alive, and none of them starved. %s", "best": "Those who %s came through best. ", "who_did": {"store": "%s who stored food", "study": "%s who studied",
                 "guard": "%s who stood guard", "nothing": "%s who did little"},
         "of_them": "%(alive)d of %(all)d", "none_of": "none of %(all)d",
         "those": {"store": "stored food", "study": "studied", "guard": "stood guard", "nothing": "did little"},
@@ -306,7 +307,7 @@ MEMORY = {
                 "written": "büyük kıtlık hakkında bildiklerini bir kitaba yazarlar",
                 "both": "büyük kıtlığı birbirlerine anlatır, bir kitaba da yazarlar",
                 "weighed": "büyük kıtlığı bir kitaba yazarlar, yeni sayfalar daha çok sayılır",
-                "knowing": "büyük kıtlıkta neyin işe yaradığını dünya söyler"},
+                "knowing": "ikinci büyük kıtlıktan başlayarak neyin işe yaradığını dünya söyler"},
         "do": {"store": "yiyecek sakla", "study": "çalış", "guard": "nöbet tut"},
         "useless": "%s işe yaramıyor", "when_red": "akşamlar kızarınca %s", "try": {"store": "Yiyecek saklamayı deneyeceğim",
                 "study": "Çalışmayı deneyeceğim", "guard": "Nöbet tutmayı deneyeceğim"}, "all_the_same": "Ben yine de %s",
@@ -317,7 +318,8 @@ MEMORY = {
         "otherwise": {"lived": "Hatırladığım başkaydı: %s", "line": "Soyumdan bildiğim başkaydı: %s",
                       "told": "Bana anlatılan başkaydı: %s", "read": "Kitapta yazan başkaydı: %s",
                       "world": "Dünyanın söylediği başkaydı: %s"},
-        "over": "büyük kıtlık bitti. Sağ kalan: %s. %s", "best": "En iyi atlatanlar: %s. ", "who_did": {"store": "yiyecek saklayanlardan %s",
+        "over": "büyük kıtlık bitti. Yaşlılıktan ya da fırtınada ölenler bir yana, sağ kalan: %s. %s",
+        "over_for_all": "büyük kıtlık bitti. Başladığını görenlerden kimse sağ değil, açlıktan ölen de yok. %s", "best": "En iyi atlatanlar: %s. ", "who_did": {"store": "yiyecek saklayanlardan %s",
                 "study": "çalışanlardan %s", "guard": "nöbet tutanlardan %s", "nothing": "pek bir şey yapmayanlardan %s"},
         "of_them": "%(alive)d/%(all)d", "none_of": "0/%(all)d",
         "those": {"store": "yiyecek saklayanlar", "study": "çalışanlar", "guard": "nöbet tutanlar", "nothing": "pek bir şey yapmayanlar"},
@@ -439,6 +441,8 @@ def fates(story, words, lesson):
     """Of those who had done each thing, how many are alive, and who came through best; then the lesson."""
     told = [words["who_did"][way] % (words["of_them" if alive else "none_of"] % {"alive": alive, "all": there})
             for way, (there, alive, _) in story.items() if there]
+    if not told:
+        return words["over_for_all"] % lesson
     well = {way: came for way, (there, _, came) in story.items() if there}
     best = [way for way in well if well[way] == max(well.values())]
     return words["over"] % (", ".join(told), (words["best"] % words["those"][best[0]] if len(best) == 1 < len(well) else "") + lesson)
@@ -557,7 +561,7 @@ def what_helps(ways, words):
 def of_a_hunger(k, book, arm, alive_at_last, words):
     """evolve-8: one great hunger, for the reader: who had seen one before, who knew what helps, and what became of them."""
     h, alive = book[k], book[k]["alive_at_sign"]
-    saw, knew = h["saw"], alive if arm == "knowing" else round(h["know"] * alive)
+    saw, knew = h["saw"], alive if arm == "knowing" and k else round(h["know"] * alive)
     text = words["sign"] % alive + (words["saw"][2] % saw if saw else words["saw"][min(k, 1)])
     if k and h["way"] != book[k - 1]["way"]:
         text += words["changed"]

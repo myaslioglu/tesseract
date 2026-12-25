@@ -18,7 +18,7 @@ In some hives the world changes before the third hunger: what helped no longer d
   written   what parents hand on, and a book, read when the evenings turn red; nothing in it fades
   both      stories and the book
   weighed   the book, read so that newer entries count for more
-  knowing   the world tells what helps
+  knowing   from the second hunger on the world tells what helps
 
 Usage: python3 memory.py --seed 7 --arm told --ancestors data/evolve7/ancestors.json --out runs/s7 --choices
        python3 diary.py runs/s7
@@ -186,6 +186,10 @@ class Memory(Selves):
     def mean(self, of):
         return float(np.mean([of(b) for b in self.alive])) if self.alive else 0.0
 
+    def told_by_the_world(self, k):
+        """The arm `knowing` is told what helps, but not before the first hunger: no memory could help it then either."""
+        return self.name == "knowing" and k > 0
+
     def is_ready(self, b, k):
         return min(1.0, b.did[self.helps(k)] / self.p.ready_days)
 
@@ -194,7 +198,7 @@ class Memory(Selves):
         """On one of the three, the likelier the more it believes in it. Who has a book reads it first."""
         if self.name in READS and self.listens(b):
             self.read(b)
-        value = np.array([float(way == self.helps(k)) for way in WAYS]) if self.name == "knowing" else b.lore.value()
+        value = np.array([float(way == self.helps(k)) for way in WAYS]) if self.told_by_the_world(k) else b.lore.value()
         odds = np.exp((value - value.max()) / self.p.by_chance)
         b.plan, b.did = WAYS[int(self.lots.choice(3, p=odds / odds.sum()))], dict.fromkeys(WAYS, 0)
 
@@ -218,7 +222,7 @@ class Memory(Selves):
             b.plan = None
         elif b.plan is None:
             self.set_its_mind(b, k)
-            held, how = ([self.helps(k), True], "world") if self.name == "knowing" else (b.lore.says(), b.lore.how)
+            held, how = ([self.helps(k), True], "world") if self.told_by_the_world(k) else (b.lore.says(), b.lore.how)
             b.me.note["plan"] = {"way": b.plan, "held": held, "how": how}
         choice, why = super().decide(b, s, possible)
         if k is not None and choice in WAYS:
@@ -245,10 +249,7 @@ class Memory(Selves):
         super().evening()
         p, k, r = self.p, self.hungry(self.today), self.red(self.today)
         if r is not None and self.today == self.starts[r] - p.red_evenings:
-            self.hungers.append({
-                "way": self.helps(r), "alive_at_sign": len(self.alive), "saw": sum(b.lore.links == 0 for b in self.alive),
-                "know": self.mean(lambda b: b.lore.says() == [self.helps(r), True]),
-                "links": self.mean(lambda b: b.lore.links or 0), "strength": self.mean(lambda b: b.lore.strength())})
+            self.hungers.append(self.what_is_known(r))
         if k is not None:
             for b in self.alive:
                 b.energy = min(p.full, b.energy + p.spares * self.is_ready(b, k))
@@ -256,6 +257,15 @@ class Memory(Selves):
                 self.it_is_over(k)
         if self.name in TALKS:
             self.word_of_mouth()
+
+    def what_is_known(self, k):
+        """On the first red evening before the hunger of that number: how many saw one before, how many know what helps, how many
+        hold a story at all, and by how many mouths it came to those."""
+        links = [b.lore.links for b in self.alive if b.lore.links is not None]
+        return {"way": self.helps(k), "alive_at_sign": len(self.alive), "saw": links.count(0),
+                "know": self.mean(lambda b: b.lore.says() == [self.helps(k), True]),
+                "hold": self.mean(lambda b: b.lore.links is not None), "links": float(np.mean(links)) if links else 0.0,
+                "strength": self.mean(lambda b: b.lore.strength())}
 
     def it_is_over(self, k):
         """Those who are left know what became of those who were there when it began: who starved, and how the others came
@@ -271,14 +281,15 @@ class Memory(Selves):
             b.lore.links, b.lore.how = 0, "lived"
             b.last_evening["over"] = {"k": k, **before, "after": b.lore.says()}
         self.book.append((self.today, story))
-        right = WAYS.index(self.helps(k))
-        lesson = np.mean([b.lore.value() for b in self.alive], axis=0) if self.alive else np.zeros(3)
-        self.hungers[-1].update(through=sum(b.died is None for b in self.there), died=self.died_of(),
-                                lesson=bool(self.alive) and int(np.argmax(lesson)) == right)
+        lesson = None                                                 # of all who are left, taken together: whether it is right
+        if self.alive:
+            lesson = WAYS[int(np.argmax(np.mean([b.lore.value() for b in self.alive], axis=0)))] == self.helps(k)
+        self.hungers[-1].update(through=sum(b.died is None for b in self.there), died=self.died_of(), lesson=lesson)
 
     def died_of(self):
         """What those died of who were there when the hunger began."""
-        return {cause: sum(b.died is not None and b.cause == cause for b in self.there) for cause in ("starved", "old age", "killed")}
+        dead = [b.cause for b in self.there if b.died is not None]
+        return {cause: dead.count(cause) for cause in ("starved", "old age", "killed")}
 
     # -- from mouth to mouth
     def listen(self, b, who, lost=None):
@@ -297,8 +308,8 @@ class Memory(Selves):
                 b.last_evening["heard"] = [who.id, b.lore.says()]
 
     def would_learn(self, b):
-        """The young to whom this being could tell something they do not know."""
-        if b.lore.links is None:
+        """The young to whom this being could tell something they do not know, if it has anything to say."""
+        if b.lore.says() is None:
             return []
         strength = (1 - self.p.well_told) * b.lore.strength()
         return [x for x in self.alive if x is not b and self.today - x.born <= self.p.young and x.lore.links != 0
@@ -317,7 +328,8 @@ class Memory(Selves):
         come = [young[int(k)] for k in self.mouths.permutation(len(young))[:self.p.hearers]]
         heard = [x for x in come if self.listen(x, b, self.p.well_told)]
         for x in heard:
-            x.me.note["heard"] = [b.id, x.lore.says()]
+            if x.lore.says():
+                x.me.note["heard"] = [b.id, x.lore.says()]
         self.told_days, self.listened = self.told_days + 1, self.listened + len(heard)
         b.me.note["tells"] = {"to": [x.id for x in heard], "says": b.lore.says()}
 
@@ -371,7 +383,7 @@ def measure(w):
     m, starts = selves.measure(w), [s for s in w.starts if s <= w.asked]
     for h in w.hungers:
         if "there" in h and "through" not in h and not w.alive:    # it died out before the hunger was over
-            h.update(through=0, died=w.died_of(), lesson=False)
+            h.update(through=0, died=w.died_of(), lesson=None)
     alive = {r["day"]: r["alive"] for r in w.records}
     since = [sum(n for day, n in alive.items() if day >= s) for s in starts]
     return {**m, "arm": w.name, "changes": w.changes, "starts": starts, "hungers": w.hungers,

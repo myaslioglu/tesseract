@@ -429,10 +429,10 @@ class Memory(unittest.TestCase):
             self.assertEqual((self.tell(*rows)[0], self.tell(*rows, lang="tr")[0]), (("93–95", en), ("93–95", tr)))
 
     def test_what_is_drawn_from_a_hunger(self):
-        alive = ("the great hunger is over. Alive: 8 of 9 who stored food, 3 of 10 who stood guard, none of 4 who did little. "
-                 "Those who stored food came through best. ")
-        sag = ("büyük kıtlık bitti. Sağ kalan: yiyecek saklayanlardan 8/9, nöbet tutanlardan 3/10, pek bir şey yapmayanlardan 0/4. "
-               "En iyi atlatanlar: yiyecek saklayanlar. ")
+        alive = ("the great hunger is over. Leaving out who died of old age or in a storm, alive are 8 of 9 who stored food, "
+                 "3 of 10 who stood guard, none of 4 who did little. Those who stored food came through best. ")
+        sag = ("büyük kıtlık bitti. Yaşlılıktan ya da fırtınada ölenler bir yana, sağ kalan: yiyecek saklayanlardan 8/9, "
+               "nöbet tutanlardan 3/10, pek bir şey yapmayanlardan 0/4. En iyi atlatanlar: yiyecek saklayanlar. ")
         for before, how, after, en, tr in (
                 (None, None, ["store", True], "What I take from it: when the evenings turn red, store food",
                  "Aklımda kalan: akşamlar kızarınca yiyecek sakla"),
@@ -450,6 +450,13 @@ class Memory(unittest.TestCase):
             row = self.day(123, me={"over": {"k": 0, "before": before, "how": how, "after": after}})
             self.assertEqual(self.said(row)[0], alive + en)
             self.assertEqual(self.said(row, lang="tr")[0], sag + tr)
+
+    def test_a_hunger_of_which_nobody_is_left_to_tell(self):
+        nobody = {way: [0, 0, None] for way in ("store", "study", "guard", "nothing")}
+        for lang, said in (("en", "the great hunger is over. Nobody who saw it begin is alive, and none of them starved. I do not know what helped"),
+                           ("tr", "büyük kıtlık bitti. Başladığını görenlerden kimse sağ değil, açlıktan ölen de yok. Neyin işe yaradığını anlayamadım")):
+            words = diary.words_of(lang, selves=True, memory=True)
+            self.assertEqual(diary.fates(nobody, words, words["no_lesson"]), said)
 
     def test_who_told_and_who_listened(self):
         heard = self.day(140, me={"heard": ["b0013", ["store", True]]})
@@ -529,7 +536,8 @@ class Memory(unittest.TestCase):
             told = [diary.of_a_hunger(k, book, "told", 5, words) for k in range(3)]
             self.assertEqual((told[0], told[1][1]), (one, two))
             self.assertIn(three, told[2][1])
-            self.assertIn(words["knew"][2], diary.of_a_hunger(0, book, "knowing", 5, words)[1])                   # the world told them
+            self.assertIn(words["knew"][0], diary.of_a_hunger(0, book, "knowing", 5, words)[1])       # the world tells them from the second on
+            self.assertIn(words["knew"][2], diary.of_a_hunger(1, book, "knowing", 5, words)[1])
             going = [{k: v for k, v in first.items() if k not in ("day", "story", "through", "died")}]
             for left, end in ((5, words["unfinished"]), (0, words["nobody_left"])):
                 self.assertEqual(diary.of_a_hunger(0, going, "told", left, words), [words["since"] % 99, one[1].split(words["knew"][0])[0]

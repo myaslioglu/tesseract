@@ -18,20 +18,17 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 from make_evolve6 import holm                             # noqa: E402
 from make_evolve7 import compared                         # noqa: E402
 from memory import ARMS                                   # noqa: E402
-from pilot_memory import WORLDS, by_arm, met, table       # noqa: E402
+from pilot_memory import WORLDS, by_arm, met, table, table_fared                       # noqa: E402
 from run_memory import rows_of, todo                      # noqa: E402
 
 # Of each hive: its days from the second hunger to the end, where the world stays as it is; where it changes, those in the sixty
-# days from the beginning of the third hunger, and those from then to the end; and what the change does to it: those of the sixty
-# days, less those that the same hive lives in them where nothing changes. To the third red evenings the two are one.
-OF = {"": lambda stays, changes: stays["from_second"], "it changes": lambda stays, changes: changes["third"],
-      "after the change": lambda stays, changes: changes["from_third"],
-      "what the change does": lambda stays, changes: changes["third"] - stays["third"]}
+# days from the beginning of the third hunger, and those from then to the end.
+OF = {"": (False, "from_second"), "it changes": (True, "third"), "after the change": (True, "from_third")}
 PLANNED = (("main", "told", "descent", ""), ("main", "written", "told", ""), ("main", "written", "told", "it changes"),
            ("second", "tellers", "descent", ""), ("second", "tellers", "told", ""), ("second", "descent", "forgets", ""),
            ("second", "both", "written", ""), ("second", "weighed", "written", ""), ("second", "knowing", "written", ""),
            ("second", "written", "forgets", "it changes"), ("second", "weighed", "written", "after the change"),
-           ("second", "written", "told", "what the change does"))
+           ("second", "written", "told", "after the change"))
 WORTH = {"told - descent": "stories, beside what birth hands on", "written - told": "a book, not stories",
          "written - told, it changes": "a book, not stories, when it is out of date",
          "tellers - descent": "storytellers, beside what birth hands on", "tellers - told": "a few who teach, not all who chat",
@@ -39,7 +36,7 @@ WORTH = {"told - descent": "stories, beside what birth hands on", "written - tol
          "weighed - written": "to trust old pages less, where they are right", "knowing - written": "to be told what helps, not to read it",
          "written - forgets, it changes": "a book out of date, not no memory",
          "weighed - written, after the change": "to trust old pages less, after the change",
-         "written - told, what the change does": "what the change does to a book, not to stories"}
+         "written - told, after the change": "a book, not stories, from the change to the end"}
 
 
 def complete(rows):
@@ -64,7 +61,8 @@ def planned(rows):
     of, seeds = worlds(rows)
     out = []
     for family, a, b, what in PLANNED:
-        days = [[OF[what](of[False][arm][s], of[True][arm][s]) for s in seeds] for arm in (a, b)]
+        changes, number = OF[what]
+        days = [[of[changes][arm][s][number] for s in seeds] for arm in (a, b)]
         out.append({"family": family, "name": "%s - %s%s" % (a, b, ", " + what if what else ""), "of": what, **compared(*days)})
     for family in ("main", "second"):
         mine = [t for t in out if t["family"] == family]
@@ -76,27 +74,29 @@ def planned(rows):
 def references(rows):
     """What a per cent is of: the days that hives which forget live over the same time, in the same world."""
     of, _ = worlds(rows)
-    mean = lambda changes, number: float(np.mean([r[number] for r in of[changes]["forgets"].values()]))
-    return {"from_second": mean(False, "from_second"), "third": mean(True, "third"), "from_third": mean(True, "from_third"),
-            "third where it stays": mean(False, "third")}
-
-
-HUNDRED = {"": "from_second", "it changes": "third", "after the change": "from_third", "what the change does": "third where it stays"}
+    return {number: float(np.mean([r[number] for r in of[changes]["forgets"].values()])) for changes, number in OF.values()}
 
 
 def told(rows):
-    """Beyond the tests, where the world stays as it is: how often a hive drew the wrong lesson from each hunger, and how many hives
-    died out; and what the storytellers gave."""
+    """Beyond the tests, in both worlds: how often a hive drew the wrong lesson from each hunger, of those in which anybody was left to
+    draw one, and in how many nobody was; how many hives died out; and what the storytellers gave."""
     of, _ = worlds(rows)
-    out = ["| arm | wrong lesson, 1st hunger | 2nd | 3rd | 4th | died out |", "|" + "---|" * 6]
-    for arm, some in of[False].items():
-        R = list(some.values())
-        H = [[h for h in met(R, k) if "lesson" in h] for k in range(4)]
-        out.append("| %s | %s | %d |" % (arm, " | ".join("%d of %d" % (sum(not h["lesson"] for h in L), len(L)) for L in H),
-                                         sum(r["alive"] == 0 for r in R)))
-    tell = list(of[False]["tellers"].values())
-    return "\n".join(out) + "\n\nStorytellers: %.1f days a hive given to telling, %.1f heard" % tuple(
-        np.mean([r[k] for r in tell]) for k in ("told_days", "listened"))
+    out = []
+    for changes, name in WORLDS.items():
+        out.append("**%s.**\n\n| arm | wrong lesson, 1st hunger | 2nd | 3rd | 4th | hives that nobody was left in, 1st to 4th | died out in all |\n|%s"
+                   % (name, "---|" * 7))
+        for arm, some in of[changes].items():
+            R = list(some.values())
+            H = [[h["lesson"] for h in met(R, k) if "lesson" in h] for k in range(4)]
+            out.append("| %s | %s | %s | %d |" % (arm, " | ".join("%d of %d" % (L.count(False), len(L) - L.count(None)) for L in H),
+                                                  ", ".join(str(L.count(None)) for L in H), sum(r["alive"] == 0 for r in R)))
+        tell = list(of[changes]["tellers"].values())
+        out.append("\nStorytellers: %.1f days a hive given to telling, %.1f heard" % tuple(
+            np.mean([r[k] for r in tell]) for k in ("told_days", "listened")))
+    each = {arm: [r["third"] / r["hungers"][2]["there"] for r in some.values() if met([r], 2)] for arm, some in of[True].items()}
+    out.append("\nDays of life in the sixty days from the third hunger, for each being that saw it begin, mean of the hives that met it: "
+               + ", ".join("%s %.1f" % (arm, np.mean(v)) for arm, v in each.items()))
+    return "\n".join(out)
 
 
 def figures(rows, tests, folder):
@@ -116,7 +116,7 @@ def figures(rows, tests, folder):
     refs, marks = references(rows), []
     for family, heading in (("main", "main tests"), ("second", "second tests")):
         marks.append(heading)
-        marks += [(WORTH[t["name"]], *(100 * v / refs[HUNDRED[t["of"]]] for v in (t["mean"], *t["interval"])), family == "main")
+        marks += [(WORTH[t["name"]], *(100 * v / refs[OF[t["of"]][1]] for v in (t["mean"], *t["interval"])), family == "main")
                   for t in tests if t["family"] == family]
     fig, ax = plt.subplots(figsize=(6.4, 4.4))
     for y, mark in zip(range(len(marks) - 1, -1, -1), marks):
@@ -166,10 +166,10 @@ def main():
     print("| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |\n|" + "---|" * 7)
     for t in tests:
         print("| %s | %+.0f (%+.0f to %+.0f) | %+.1f | %+.0f | %d, %d | %.2g | %.2g |" % (
-            t["name"], t["mean"], *t["interval"], 100 * t["mean"] / refs[HUNDRED[t["of"]]], t["median"], t["better"], t["worse"], t["p"],
+            t["name"], t["mean"], *t["interval"], 100 * t["mean"] / refs[OF[t["of"]][1]], t["median"], t["better"], t["worse"], t["p"],
             t["p_holm"]))
     for changes, number in ((False, "from_second"), (True, "third")):
-        print("\n**%s**\n\n%s" % (WORLDS[changes], table(rows, changes, number)))
+        print("\n**%s.**\n\n%s\n\n%s" % (WORLDS[changes], table(rows, changes, number), table_fared(rows, changes)))
     print("\n" + told(rows))
     (study / "results.json").write_text(json.dumps({"tests": tests, "a hundred per cent": refs}, indent=1) + "\n", encoding="utf-8")
     figures(rows, tests, HERE / "img")

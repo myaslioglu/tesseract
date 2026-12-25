@@ -67,7 +67,7 @@ def verdict(rows):
     knowing, forgets = (np.array([stays[arm][s]["from_second"] for s in seeds], dtype=float) for arm in ("knowing", "forgets"))
     wins, gain = float(np.mean(knowing > forgets)), float(knowing.mean() / forgets.mean() - 1)
     lives = float(np.mean([r["alive"] > 0 for r in stays["forgets"].values()]))
-    right = float(np.mean([r["hungers"][0].get("lesson", False) for arm in ARMS if arm != "knowing" for r in stays[arm].values()]))
+    right = float(np.mean([r["hungers"][0].get("lesson") is True for r in stays["forgets"].values()]))       # it is one in all arms
     longest = max(r["seconds"] for r in rows)
     return [("when a hunger returns nobody who lived through the last one is alive, in 9 cases of 10", gone >= 0.9,
              "%.0f %% of %d" % (100 * gone, len(again))),
@@ -88,23 +88,33 @@ def share(part, whole):
 
 
 def table(rows, changes, number):
-    """One world: every arm in one line of Markdown. Beings are counted over all hives."""
-    of, hungers = by_arm(rows, changes), range(4)
+    """One world: every arm in one line of Markdown. Who knew is counted over the beings of all hives, and by how many mouths
+    over those who held a story at all."""
+    of = by_arm(rows, changes)
     ref = np.mean([r[number] for r in of["forgets"].values()])
-    out = ["| arm | days of life | of forgets | alive at the end | knew what helps, 2nd (mouths) | 3rd | 4th | ready and starved, 1st | 2nd | 3rd "
-           "| 4th | right lesson from the first |", "|" + "---|" * 12]
+    out = ["| arm | days of life | of forgets | alive at the end | knew what helps, 2nd (mouths) | 3rd | 4th | right lesson from the first |",
+           "|" + "---|" * 8]
     for name, some in of.items():
-        R = list(some.values())
-        knew, fared = [], []
-        for k in hungers:
-            H = met(R, k)
-            at_sign, there = sum(h["alive_at_sign"] for h in H), sum(h["there"] for h in H)
-            knew.append("%s (%.1f)" % (share(sum(h["know"] * h["alive_at_sign"] for h in H), at_sign),
-                                       sum(h["links"] * h["alive_at_sign"] for h in H) / max(1, at_sign)) if H else "")
-            fared.append("%s, %s" % (share(sum(h["ready"] * h["there"] for h in H), there), share(sum(h["died"]["starved"] for h in H), there)))
-        out.append("| %s | %.0f | %.0f %% | %d of %d | %s | %s | %s |" % (
+        R, knew = list(some.values()), []
+        for k in range(1, 4):
+            H = [r["hungers"][k] for r in R if len(r["hungers"]) > k]
+            hold = [h["hold"] * h["alive_at_sign"] for h in H]
+            mouths = "(%.1f)" % (sum(h["links"] * n for h, n in zip(H, hold)) / sum(hold)) if sum(hold) else ""
+            knew.append(("%s %s" % (share(sum(h["know"] * h["alive_at_sign"] for h in H), sum(h["alive_at_sign"] for h in H)), mouths)).strip())
+        out.append("| %s | %.0f | %.0f %% | %d of %d | %s | %s |" % (
             name, np.mean([r[number] for r in R]), 100 * np.mean([r[number] for r in R]) / ref, sum(r["alive"] > 0 for r in R), len(R),
-            " | ".join(knew[1:]), " | ".join(fared), share(sum(r["hungers"][0].get("lesson", False) for r in R), len(R))))
+            " | ".join(knew), share(sum(r["hungers"][0].get("lesson") is True for r in R), len(R))))
+    return "\n".join(out)
+
+
+def table_fared(rows, changes):
+    """One world, hunger by hunger, over the beings of all hives: how many were ready, how many of those who saw it begin were alive
+    at its end, and how many starved. The others died of old age or in storms."""
+    of = {"ready": lambda h: h["ready"] * h["there"], "alive at its end": lambda h: h["through"], "starved": lambda h: h["died"]["starved"]}
+    out = ["| arm | " + " | ".join("%s, 1st | 2nd | 3rd | 4th" % what for what in of) + " |", "|" + "---|" * 13]
+    for name, some in by_arm(rows, changes).items():
+        H = [[h for h in met(list(some.values()), k) if "through" in h] for k in range(4)]
+        out.append("| %s | %s |" % (name, " | ".join(share(sum(map(count, L)), sum(h["there"] for h in L)) for count in of.values() for L in H)))
     return "\n".join(out)
 
 
@@ -122,14 +132,15 @@ def differences(rows, pairs, changes, number):
 PAIRS = (("told", "descent"), ("written", "told"), ("tellers", "descent"), ("tellers", "told"), ("descent", "forgets"),
          ("weighed", "written"), ("both", "written"), ("knowing", "written"), ("knowing", "forgets"))
 PAIRS_CHANGED = (("written", "told"), ("written", "forgets"), ("told", "forgets"), ("descent", "forgets"), ("tellers", "told"))
-PAIRS_AFTER = (("weighed", "written"), ("both", "written"), ("told", "written"), ("written", "forgets"))
+PAIRS_AFTER = (("written", "told"), ("weighed", "written"), ("written", "forgets"), ("told", "forgets"))
 
 
 def told(rows):
     return "\n\n".join((
         "**%s.** Days of life from the second hunger to the end." % WORLDS[False], table(rows, False, "from_second"),
-        differences(rows, PAIRS, False, "from_second"),
+        table_fared(rows, False), differences(rows, PAIRS, False, "from_second"),
         "**%s.** Days of life in the sixty days from the beginning of the third hunger." % WORLDS[True], table(rows, True, "third"),
+        table_fared(rows, True),
         differences(rows, PAIRS_CHANGED, True, "third"), "From the third hunger to the end:",
         differences(rows, PAIRS_AFTER, True, "from_third") + "\n\n(all in per cent of *forgets*)"))
 
