@@ -124,9 +124,10 @@ themselves ready for it:
 So the book remembers best and misleads most; the hive that forgets loses least when the world changes; and a book whose newer
 entries count for more pays the same price once and is right again the next time.
 
-Two first forms failed. Told only by the survivors of themselves, the story taught the wrong lesson as often as the right one: what
-became of the dead has to be told as well. And while every being did a little of everything nobody could tell what had helped; now
-each sets its mind on one thing.
+A first form failed. While every being did a little of everything nobody could tell what had helped, and four hives of ten drew the
+right lesson; now each sets its mind on one thing, and nearly nine of ten do. That the story tells of the dead as well as of
+the living does not make the lesson better (right in 86 % of thirty hives, and in 83 % when only the living are told of). It is
+there because this stage is about them.
 
 ## Approaches considered
 
