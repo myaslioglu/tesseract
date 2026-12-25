@@ -1,6 +1,6 @@
 # Tesseract beings, stage 3: a hive that remembers (evolve-8)
 
-Date: 2026-12-25. Status: waiting for the owner.
+Date: 2026-12-25. Status: approved by the owner the same day, who added the storytellers.
 Stage 1 is [beings that choose](2026-12-23-tesseract-beings-design.md) (evolve-6), stage 2
 [beings that know themselves](2026-12-24-tesseract-beings-that-know-themselves-design.md) (evolve-7).
 
@@ -23,6 +23,8 @@ day 92          the evenings turn red
 day 99          the great hunger: for 24 days there is hardly anything to eat
 day 122 Ada     "Of nine who stored food eight are alive. Of ten who stood guard three are."
 day 140 Ada     to Ege: "When the evenings turn red, store food"
+day 158 Selin   an elder and a storyteller, gathers the young: "I am old. When the evenings turn red, store food."
+                Su, Umut and Mira listen
 day 163 Ada     dies
 day 230         the evenings turn red. Nobody who saw the hunger is alive.
         Umut    "I have never lived this. I was told: when the evenings turn red, store food."
@@ -63,11 +65,17 @@ tells of it.
 |---|---|
 | forgets | nothing: children are born without it, and nobody speaks of it |
 | descent | what parents handed on by birth, paler with each generation |
-| told | that, and stories: every day each being hears one other, and what it holds more strongly |
+| told | what parents handed on, and stories by the way: every day each being hears one other, and keeps what is less pale than its own |
+| tellers | what parents handed on, and storytellers: some of the elders, drawn by lot, give up days of their own to gather the young and tell them |
 | written | what parents handed on, and a book: the story of each hunger, entered by those who lived through it. It does not fade. It is read when the evenings turn red |
 | both | stories and the book |
 | weighed | the book, read so that newer entries count for more |
 | knowing | the world tells what helps, and when it has changed |
+
+**The storytellers** are the owner's addition: not every elder, and only in some hives. One being in four is born a storyteller. When
+it is old and knows something the young do not, it feels that this should not die with it, and weighs that against its hunger and
+its weariness as it weighs everything. A day of telling is a day lost for itself. Up to ten of the young hear it, one mouth further
+from the one who lived it.
 
 ## How it is judged
 
@@ -82,7 +90,8 @@ Main tests, corrected over the three:
 2. *written* against *told*, where it stays: does a book keep more than stories?
 3. *written* against *told*, where it changes: does it mislead more?
 
-Second: *descent* against *forgets*; *weighed* against *written*, where the world stays and, from the third hunger to the end, where
+Second: *tellers* against *descent* and against *told*, where the world stays: are the elders' days well spent, and do a few who
+teach do as well as many who chat? *Descent* against *forgets*; *weighed* against *written*, where the world stays and, from the third hunger to the end, where
 it changes; *written* against *forgets* where it changes: is no memory better than one that is out of date? *Both* against *written*;
 *knowing* against *written*.
 
@@ -102,7 +111,7 @@ costs, and whether a hive can have both, a long memory and a mind it can change.
 
 ## Not in this
 
-Elders who give up their own days to teach, stories that somebody makes up, new works that nobody taught them, a hive that talks
+Stories that somebody makes up, new works that nobody taught them, a hive that talks
 with the owner (stage 4). No claim of consciousness.
 
 ## What a throwaway prototype showed
@@ -139,5 +148,6 @@ there because this stage is about them.
 
 ## By whom
 
-By the owner: the heart; stories and a book, compared; that old knowledge can turn out wrong. By the designer, open to correction:
+By the owner: the heart; stories and a book, compared; that old knowledge can turn out wrong; storytellers, some of the elders in some
+of the hives. By the designer, open to correction:
 forgetting; the hunger, its sign and what helps; that the story tells of the dead; the arms, tests and numbers; "evolve-8".
