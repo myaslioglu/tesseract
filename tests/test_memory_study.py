@@ -253,5 +253,59 @@ class Study(unittest.TestCase):
             self.assertFalse(any(map(there, pids)))
 
 
+class Beyond(unittest.TestCase):
+    """docs/explore_memory.py: what is told beyond the plan, on rows whose answer is known, and that its hives are those of the study."""
+    QUICK = {"founder_blocks": 2, "founder_energy": 30.0, "first_from": 12, "first_to": 13, "again_from": 20, "again_to": 21, "lasts": 4,
+             "red_evenings": 5}
+
+    def test_what_is_read_from_the_rows(self):
+        explore = script("explore_memory")
+        rows = [row(arm, changes, k, 1000) for k in range(4) for arm in ARMS for changes in (False, True)]
+        for r in rows[:16]:                                                       # in the first hive ten beings, and all of them know
+            r["hungers"][1].update(alive_at_sign=10, know=1.0, strength=0.5)
+        self.assertIn("| told | %.0f %% | %.2f | 70 %% |" % (100 * (10 + 3 * 24) / 100, (10 * 0.5 + 90 * 0.2) / 100), explore.held(rows))
+        for r in rows:
+            if r["arm"] == "written" and r["changes"] and r["seed"] < 3:
+                r["hungers"][2]["lesson"], r["hungers"][3]["ready"] = False, 0.1
+        rows[-1]["hungers"][2]["lesson"] = None                                   # nobody was left in it
+        said = explore.after_the_third(rows)
+        self.assertIn("| written | right | 1 | 70 % | 10 % | 1 of 1 |", said)
+        self.assertIn("| written | wrong | 3 | 10 % | 10 % | 3 of 3 |", said)
+        self.assertIn("| knowing | right | 3 | 70 % | 10 % | 3 of 3 |", said)
+        for r in rows:
+            if r["arm"] == "told":
+                r["from_second"] = 1100
+        self.assertIn("told 110 %, tellers 100 %", explore.over_all(rows))
+        whole = [row(arm, changes, seed, 1000 + 100 * (arm == "told" and seed % 2)) for (arm, changes), seed in script("run_memory").todo()]
+        said = explore.in_parts(whole)                                            # better by a tenth, in the hives of odd seeds
+        self.assertEqual(len(said.splitlines()), 3)
+        odd = [seed for seed in script("run_memory").hives(6001, 150)["guard"]]
+        self.assertIn("- told less descent: guarding shelters %+.1f %%" % (10 * sum(s % 2 for s in odd) / len(odd)), said)
+
+    def test_a_hive_goes_on_as_it_was(self):
+        explore, born = script("explore_memory"), json.loads((ROOT / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
+        long = explore.on_and_on((3, "written", 60, self.QUICK))
+        short = script("pilot_memory").one_run((("written", True), 3, self.QUICK, born, 40))
+        self.assertEqual(long["hungers"][0], short["hungers"][0])
+        self.assertEqual([h["way"] for h in long["hungers"][:2]], [h["way"] for h in short["hungers"][:2]])
+
+    def test_one_that_does_otherwise(self):
+        explore = script("explore_memory")
+        got = [explore.one_young((seed, "written", one, {**self.QUICK, "leaves": 1.0})) for seed in (3, 4, 5) for one in (False, True)]
+        self.assertTrue(all(a["hungers"][:2] == b["hungers"][:2] for a, b in zip(got[::2], got[1::2])))      # one hive until then
+        ready = [[g["hungers"][2]["ready"] * g["hungers"][2]["there"] for g in some if g["met"]] for some in (got[::2], got[1::2])]
+        self.assertGreater(sum(ready[1]), sum(ready[0]))
+        self.assertIn("| written | one of the young |", explore.what_one_is_worth(got))
+
+    def test_who_is_shown_what_helps_does_it(self):
+        explore = script("explore_memory")
+        got = [explore.shown((seed, some, {**self.QUICK, "leaves": 1.0})) for some in (0.0, 1.0) for seed in (3, 4, 5)]
+        done = {some: [g[2] for g in got if g[0] == some and g[2] is not None] for some in (0.0, 1.0)}
+        self.assertTrue(done[0.0] and done[1.0])
+        self.assertGreater(sum(done[1.0]) / len(done[1.0]), sum(done[0.0]) / len(done[0.0]))
+        self.assertGreater(sum(done[1.0]) / len(done[1.0]), 0.7)
+        self.assertIn("- 100 % are shown what helps now:", explore.minds(got))
+
+
 if __name__ == "__main__":
     unittest.main()

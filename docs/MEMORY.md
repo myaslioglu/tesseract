@@ -6,11 +6,21 @@ Instinct says that something is coming, and not what to do. What gets one throug
 still know it when nobody in it has seen it, and by what: by birth, by stories from mouth to mouth, by storytellers, or by a
 book? And what does old knowledge cost when the world has changed?
 
+**In short,** from three hundred fresh hives and a plan fixed before the first run: A hive can live by what nobody in it has seen.
+What parents hand on by birth is worth 24.8 % more days of life than forgetting, although it is the palest way. Stories from mouth
+to mouth bring 4.8 % beside it, a few storytellers who give days of their own to the young 5.4 %, and a book 11.5 % more than
+stories. But when the world has changed the better a hive remembers the harder it is hit: in the sixty days from the first hunger
+after the change hives with a book live 23.6 % fewer days than hives with stories and 42.9 % fewer than hives that forget. By the
+next hunger hives with stories have learned the new way; those with a book mostly have not, and half of them have died out by day
+600. That it goes in these directions follows in good part from how the world was built; the sizes are what was found. Beyond the
+plan: when all follow what they know nobody is left to show the new way, and one young being that does otherwise saves many a hive
+that lives by stories, and fewer that live by a book.
+
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The readers it speaks of
 are automated ones that had no part in what they checked, not persons.
 
 The programs: `memory.py` (on `selves.py`, which it leaves as it is), `diary.py`, `docs/pilot_memory.py`,
-`docs/run_memory.py`, `docs/make_memory.py`.
+`docs/run_memory.py`, `docs/make_memory.py`, `docs/explore_memory.py`.
 
 Nothing here is conscious, or is said to be.
 
@@ -331,3 +341,275 @@ is looked at afterwards is called exploratory.
 after the study and must be the same.
 
 **If it is stopped** it goes on where it was, with the same programs, founders and NumPy or not at all.
+
+# The study: its results
+
+Run on 25 December 2026 from the commit that held the plan (`7df9878`): 4800 runs, eight at a time, in five hours and twenty
+minutes on an Apple M4, in three parts. A time limit stopped the first of them after two hours, at 1792 runs; it went on where it
+was. No run was left out. Sixteen of them, drawn by the lot that was fixed beforehand, were made again and are the same in every
+number. The rows are in `data/evolve8/study/runs.jsonl`. A per cent is a hundredth of what hives that forget live over the same
+time in the same world: 9604 days from the second hunger to the end where the world stays; where it changes 1163 in the sixty days
+from the third hunger, and 5746 from there to the end.
+
+When the evenings turned red again nobody was alive who had lived through a hunger before: 13023 times of 13023.
+
+## The main tests
+
+| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|---|
+| 1. told - descent | +459 (+179 to +737) | +4.8 | +432 | 191, 91 | 1.2e-09 | 1.2e-09 |
+| 2. written - told | +1108 (+886 to +1341) | +11.5 | +886 | 229, 53 | 4.6e-28 | 1.4e-27 |
+| 3. written - told, it changes | -274 (-323 to -226) | -23.6 | -148 | 75, 203 | 2.9e-25 | 5.7e-25 |
+
+1. **Stories are worth 4.8 % beside what birth hands on.** Hives in which each being hears one other every evening live 459 days
+   more, 191 of the 300 do better and 91 worse.
+2. **A book is worth 11.5 % more than stories,** 1108 days, in 229 hives; worse in 53.
+3. **When it is out of date a book misleads more than stories do.** In the sixty days from the first hunger after the change hives
+   with a book live 274 days fewer, 23.6 %, worse in 203 hives and better in 75.
+
+![How many had made themselves ready, hunger by hunger](img/memory_ready.png)
+
+*How far the beings of all hives had made themselves ready when a hunger began. Nobody who does so has seen one before.*
+
+## The second tests
+
+| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|---|
+| 4. tellers - descent | +522 (+207 to +827) | +5.4 | +554 | 199, 86 | 1.8e-10 | 8.8e-10 |
+| 5. tellers - told | +63 (-246 to +372) | +0.7 | +32 | 157, 129 | 0.21 | 0.43 |
+| 6. descent - forgets | +2377 (+2016 to +2746) | +24.8 | +1942 | 256, 30 | 6.5e-47 | 5.8e-46 |
+| 7. both - written | +80 (-30 to +232) | +0.8 | +0 | 22, 28 | 0.63 | 0.63 |
+| 8. weighed - written | -128 (-241 to -19) | -1.3 | +0 | 106, 138 | 0.012 | 0.035 |
+| 9. knowing - written | +284 (+111 to +478) | +3.0 | +0 | 141, 79 | 4.5e-05 | 0.00018 |
+| 10. written - forgets, it changes | -499 (-566 to -432) | -42.9 | -465 | 38, 241 | 2.6e-38 | 2.1e-37 |
+| 11. weighed - written, after the change | +598 (+338 to +862) | +10.4 | +25 | 161, 75 | 1.3e-11 | 7.9e-11 |
+| 12. written - told, after the change | -1924 (-2262 to -1592) | -33.5 | -1452 | 61, 217 | 1.7e-28 | 1.2e-27 |
+
+![What each way of remembering is worth](img/memory_worth.png)
+
+*The planned differences, in per cent, with the interval that holds the mean 95 times in 100.*
+
+- **4. The storytellers' days are well spent.** Some of the old who give days of their own to tell the young are worth 5.4 %
+  beside what birth hands on.
+- **5. Between a few who teach and all who chat nothing was found.** The interval leaves differences from -2.6 to +3.9 % possible.
+- **6. What parents hand on by birth is worth most,** 24.8 % against forgetting, although it is the palest of all.
+- **7.** Of stories beside a book nothing was found, as was to be expected: in 250 of the 300 hives the days are the same.
+- **8.** To trust old pages less costs 1.3 % where they are right.
+- **9.** A book lacks 3.0 % against being told by the world.
+- **10. A memory that is out of date is worse than none.** In the sixty days hives with a book live 42.9 % fewer days than hives that
+  forget.
+- **11.** After the change it is worth 10.4 % to trust old pages less: better in 161 hives, worse in 75. In half of the hives it
+  is hardly anything (median 25 days).
+- **12.** Over the first two hungers after the change a book costs 33.5 % against stories.
+
+## The better a hive remembers, the more it pays
+
+| arm | the world stays, second hunger to the end | it changes: the sixty days from the third hunger | from there to the end | died out by day 600 |
+|---|---|---|---|---|
+| forgets | 9604 (100) | 1163 (100) | 5746 (100) | 70 |
+| descent | 11981 (125) | 1004 (86) | 5960 (104) | 67 |
+| told | 12440 (130) | 939 (81) | 5564 (97) | 84 |
+| tellers | 12503 (130) | 831 (71) | 5168 (90) | 99 |
+| weighed | 13420 (140) | 679 (58) | 4238 (74) | 128 |
+| written | 13548 (141) | 664 (57) | 3640 (63) | 147 |
+| both | 13627 (142) | 668 (57) | 3663 (64) | 148 |
+| knowing | 13832 (144) | 2210 (190) | 8488 (148) | 30 |
+
+(Days of life, and in brackets of a hundred that hives which forget live; the last column where the world changes, of 300 hives.)
+
+What a hive gains by remembering where the world stays, and what it loses in the first hunger after the change, go in the same order.
+From the third hunger to day 600 stories and what birth hands on come to about what hives that forget live. A book does not: half of
+its hives have died out by then.
+
+## Hunger by hunger
+
+**The world stays as it is**
+
+| arm | days of life | of forgets | alive at the end | knew what helps, 2nd (mouths) | 3rd | 4th | right lesson from the first |
+|---|---|---|---|---|---|---|---|
+| forgets | 9604 | 100 % | 230 of 300 | 0 % | 0 % | 0 % | 98 % |
+| descent | 11981 | 125 % | 264 of 300 | 85 % (3.1) | 80 % (3.0) | 79 % (3.0) | 98 % |
+| told | 12440 | 130 % | 263 of 300 | 96 % (2.0) | 93 % (2.0) | 95 % (2.0) | 98 % |
+| tellers | 12503 | 130 % | 259 of 300 | 90 % (2.6) | 90 % (2.4) | 92 % (2.4) | 98 % |
+| written | 13548 | 141 % | 271 of 300 | 98 % (1.0) | 98 % (1.0) | 98 % (1.0) | 98 % |
+| both | 13627 | 142 % | 272 of 300 | 98 % (1.0) | 99 % (1.0) | 98 % (1.0) | 98 % |
+| weighed | 13420 | 140 % | 269 of 300 | 98 % (1.0) | 99 % (1.0) | 99 % (1.0) | 98 % |
+| knowing | 13832 | 144 % | 276 of 300 | 0 % | 0 % | 0 % | 98 % |
+
+| arm | ready, 1st | 2nd | 3rd | 4th | alive at its end, 1st | 2nd | 3rd | 4th | starved, 1st | 2nd | 3rd | 4th |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| forgets | 34 % | 32 % | 33 % | 33 % | 40 % | 37 % | 38 % | 37 % | 10 % | 12 % | 13 % | 12 % |
+| descent | 34 % | 67 % | 61 % | 62 % | 40 % | 47 % | 46 % | 45 % | 10 % | 4 % | 6 % | 6 % |
+| told | 34 % | 79 % | 70 % | 72 % | 40 % | 50 % | 49 % | 49 % | 10 % | 3 % | 5 % | 4 % |
+| tellers | 34 % | 80 % | 76 % | 78 % | 40 % | 51 % | 50 % | 50 % | 10 % | 3 % | 4 % | 3 % |
+| written | 34 % | 92 % | 92 % | 93 % | 40 % | 52 % | 54 % | 53 % | 10 % | 2 % | 1 % | 1 % |
+| both | 34 % | 92 % | 92 % | 93 % | 40 % | 52 % | 54 % | 54 % | 10 % | 2 % | 2 % | 1 % |
+| weighed | 34 % | 90 % | 91 % | 89 % | 40 % | 52 % | 54 % | 53 % | 10 % | 2 % | 2 % | 2 % |
+| knowing | 34 % | 97 % | 96 % | 96 % | 40 % | 53 % | 55 % | 54 % | 10 % | 1 % | 1 % | 1 % |
+
+**The world changes before the third hunger**
+
+| arm | days of life | of forgets | alive at the end | knew what helps, 2nd (mouths) | 3rd | 4th | right lesson from the first |
+|---|---|---|---|---|---|---|---|
+| forgets | 1163 | 100 % | 230 of 300 | 0 % | 0 % | 0 % | 98 % |
+| descent | 1004 | 86 % | 233 of 300 | 85 % (3.1) | 0 % (3.0) | 81 % (3.3) | 98 % |
+| told | 939 | 81 % | 216 of 300 | 96 % (2.0) | 0 % (2.0) | 86 % (2.2) | 98 % |
+| tellers | 831 | 71 % | 201 of 300 | 90 % (2.6) | 0 % (2.4) | 71 % (2.9) | 98 % |
+| written | 664 | 57 % | 153 of 300 | 98 % (1.0) | 0 % (1.0) | 14 % (1.0) | 98 % |
+| both | 668 | 57 % | 152 of 300 | 98 % (1.0) | 0 % (1.0) | 15 % (1.0) | 98 % |
+| weighed | 679 | 58 % | 172 of 300 | 98 % (1.0) | 0 % (1.0) | 50 % (1.0) | 98 % |
+| knowing | 2210 | 190 % | 270 of 300 | 0 % | 0 % | 0 % | 98 % |
+
+| arm | ready, 1st | 2nd | 3rd | 4th | alive at its end, 1st | 2nd | 3rd | 4th | starved, 1st | 2nd | 3rd | 4th |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| forgets | 34 % | 32 % | 33 % | 32 % | 40 % | 37 % | 37 % | 37 % | 10 % | 12 % | 13 % | 13 % |
+| descent | 34 % | 67 % | 19 % | 64 % | 40 % | 47 % | 30 % | 46 % | 10 % | 4 % | 20 % | 5 % |
+| told | 34 % | 79 % | 14 % | 74 % | 40 % | 50 % | 27 % | 50 % | 10 % | 3 % | 24 % | 4 % |
+| tellers | 34 % | 80 % | 12 % | 69 % | 40 % | 51 % | 24 % | 46 % | 10 % | 3 % | 28 % | 5 % |
+| written | 34 % | 92 % | 3 % | 23 % | 40 % | 52 % | 17 % | 27 % | 10 % | 2 % | 34 % | 22 % |
+| both | 34 % | 92 % | 4 % | 24 % | 40 % | 52 % | 18 % | 28 % | 10 % | 2 % | 34 % | 22 % |
+| weighed | 34 % | 90 % | 4 % | 58 % | 40 % | 52 % | 18 % | 45 % | 10 % | 2 % | 34 % | 7 % |
+| knowing | 34 % | 97 % | 96 % | 96 % | 40 % | 53 % | 55 % | 54 % | 10 % | 1 % | 1 % | 1 % |
+
+- **Who has only heard it knows it as well, and follows it less.** Before the second hunger 96 % of the beings in hives with
+  stories could have said what helps, and 98 % in hives with a book. But 79 and 92 % had made themselves ready: what comes from
+  another's mouth is paler, and a being follows a pale belief less surely.
+- Fewer know it where there are storytellers, 90 %, and as many are ready, 80 %.
+- In the first hunger after the change nearly all who have a book do what no longer helps: 3 % are ready, and 34 % starve. Of
+  those who forget 33 % are ready, by chance, and 13 % starve.
+- By the next hunger hives with stories are ready again, 74 %. Hives with a book are less ready than chance would have them, 23 %,
+  and 22 % starve; among those who forget 13 %.
+
+How often a hive drew the wrong lesson from a hunger, of the hives in which anybody was left to draw one, and in how many nobody was:
+
+**The world stays as it is**
+
+| arm | wrong lesson, 1st hunger | 2nd | 3rd | 4th | hives that nobody was left in, 1st to 4th | died out in all |
+|---|---|---|---|---|---|---|
+| forgets | 1 of 294 | 4 of 276 | 7 of 257 | 2 of 239 | 6, 10, 6, 7 | 70 |
+| descent | 1 of 294 | 5 of 283 | 5 of 274 | 6 of 269 | 6, 3, 3, 1 | 36 |
+| told | 1 of 294 | 3 of 283 | 3 of 273 | 1 of 263 | 6, 3, 1, 2 | 37 |
+| tellers | 1 of 294 | 2 of 284 | 1 of 274 | 1 of 262 | 6, 1, 1, 1 | 41 |
+| written | 1 of 294 | 1 of 282 | 0 of 276 | 0 of 273 | 6, 4, 1, 1 | 29 |
+| both | 1 of 294 | 1 of 284 | 0 of 278 | 1 of 275 | 6, 2, 1, 1 | 28 |
+| weighed | 1 of 294 | 1 of 283 | 0 of 276 | 1 of 271 | 6, 3, 0, 1 | 31 |
+| knowing | 1 of 294 | 1 of 284 | 4 of 279 | 3 of 277 | 6, 2, 2, 0 | 24 |
+
+**The world changes before the third hunger**
+
+| arm | wrong lesson, 1st hunger | 2nd | 3rd | 4th | hives that nobody was left in, 1st to 4th | died out in all |
+|---|---|---|---|---|---|---|
+| forgets | 1 of 294 | 4 of 276 | 3 of 252 | 1 of 239 | 6, 10, 11, 7 | 70 |
+| descent | 1 of 294 | 5 of 283 | 5 of 251 | 6 of 236 | 6, 3, 26, 0 | 67 |
+| told | 1 of 294 | 3 of 283 | 23 of 256 | 0 of 218 | 6, 3, 18, 1 | 84 |
+| tellers | 1 of 294 | 2 of 284 | 49 of 239 | 2 of 207 | 6, 1, 36, 3 | 99 |
+| written | 1 of 294 | 1 of 282 | 173 of 232 | 56 of 164 | 6, 4, 45, 17 | 147 |
+| both | 1 of 294 | 1 of 284 | 174 of 232 | 60 of 165 | 6, 2, 47, 17 | 148 |
+| weighed | 1 of 294 | 1 of 283 | 101 of 226 | 5 of 179 | 6, 3, 50, 3 | 128 |
+| knowing | 1 of 294 | 1 of 284 | 4 of 279 | 4 of 272 | 6, 2, 2, 2 | 30 |
+
+After the third hunger, where the world had changed, 173 of 232 hives with a book went on believing in what had not helped, and 23
+of 256 with stories. Storytellers gave 36.4 days a hive to telling where the world stayed, and were heard 233.6 times; where it
+changed, 28.7 and 183.7.
+
+For each being that saw the third hunger begin where the world had changed, hives lived in the sixty days: forgets 40.7, descent
+31.3, told 28.9, tellers 26.5, written 19.7, both 19.8, weighed 20.9, knowing 70.4. So the third main test does not come from
+hives meeting that hunger with different numbers.
+
+## Beyond the plan
+
+None of this was planned. `docs/explore_memory.py` makes these numbers again: some from the rows, some from hives lived for it.
+
+- **What is heard is held less strongly.** Before the second hunger what a being knew lay 0.12 from knowing nothing where only birth
+  hands on, 0.17 with stories, 0.22 with storytellers and 0.37 with a book. In that order they were ready: 67, 79, 80 and 92 %.
+- **A wrong lesson is paid for at the next hunger.** Of the hives with a book that had gone on believing in the old after the
+  third hunger 11 % of the beings were ready for the fourth and 26 % starved in it, and 107 of 173 hives lived to day 600; of
+  those that had learned 54 % were ready and 10 % starved, and 46 of 59 lived.
+- **Gain and loss together.** From the second hunger to day 600, with one change of the world in between, hives that hand on by birth
+  live 110 % of what hives that forget live, with stories 108, with storytellers 104, with a book whose old pages count less 97, and
+  with a book 91.
+- The three main tests point the same way whichever work shelters from storms or helps in the hunger; for the first the interval
+  holds zero in some of these smaller groups.
+
+**What one being is worth that does otherwise.** Where all follow what they know nobody does what helps now, and nobody can see
+it. In 129 of 277 hives with a book, and in 20 of 274 with stories, nobody had done anything of it before the third hunger; there
+38 and 15 % of the hives lived to day 600, where somebody had 70 and 84 %. But small hives have fewer such beings and die more
+easily anyway. So forty hives of the study lived in the changed world twice more: once all followed what they knew, once all but
+one, a young being drawn by lot, which did what helps now. Until then the two are one hive.
+
+| | who does what helps now | right lesson from the third hunger, wrong, nobody left | ready at the fourth | days from the third to the end | alive on day 600 |
+|---|---|---|---|---|---|
+| told | nobody | 20, 8, 9 | 46 % | 4305 | 21 of 37 |
+| told | one of the young | 33, 2, 2 | 70 % | 6296 | 33 of 37 |
+| written | nobody | 6, 25, 6 | 24 % | 4169 | 22 of 37 |
+| written | one of the young | 13, 23, 1 | 27 % | 5042 | 25 of 37 |
+
+(37 of the forty met the third hunger.) With stories one is enough: the others see that it lives, and nearly every hive learns
+from it (more days in 31 hives, fewer in 5). With a book more days too (26 and 11), but the pages outvote the one in most hives.
+
+**After day 600** forty hives of the study went on to day 900 in the changed world:
+
+| arm | ready, 3rd | 4th | 5th | 6th | alive on day 600 | on day 900 |
+|---|---|---|---|---|---|---|
+| forgets | 36 % | 34 % | 33 % | 33 % | 30 of 40 | 24 of 40 |
+| told | 15 % | 73 % | 71 % | 73 % | 30 of 40 | 30 of 40 |
+| written | 3 % | 22 % | 55 % | 76 % | 20 of 40 | 17 of 40 |
+| weighed | 4 % | 61 % | 92 % | 92 % | 23 of 40 | 22 of 40 |
+
+Hives with a book come right again as new pages are added, but by then more than half of them are gone. Where old pages count less
+those that are left are readier than any with stories.
+
+## From mouth to mouth
+
+From one of these hives (*tellers*, seed 6045, in the world that changes), as its diary tells it:
+
+```
+day 91-114          the first great hunger; nobody knows what helps
+day 115     Tan     "Alive are 10 of 11 who stored food, 6 of 7 who studied, 11 of 11 who stood guard. Those who stood guard came
+                    through best. What I take from it: when the evenings turn red, stand guard"
+day 129     Tan     is a storyteller and gathers the young: "What I know should not die with me"
+                    Su, Hazal, Su and 2 more listen
+day 143     Tan     dies of old age
+day 179     Su      gathers the young on its last day; Zuhal, Elif, İpek and 7 more listen
+day 210             the evenings turn red; nobody who lived through the last hunger is alive
+            İpek    "I have never lived this. I was told: stand guard"
+day 241             alive are 14 of 14 who stood guard, and 1 of 1 who stored food
+
+day 335             the evenings turn red; the world has changed, and nobody knows it
+            Emir    "I was told: stand guard"
+            Asya    "I was told: stand guard. I will try storing food all the same"
+day 366             alive are 1 of 1 who stored food, 1 of 12 who stood guard
+            Asya    "What I take from it: when the evenings turn red, store food. I had been told otherwise: stand guard"
+day 511             after the fourth hunger alive are 23 of 23 who stored food
+```
+
+It was chance that made Asya try another thing: these beings mostly set their minds on what they believe in, and not always. Of
+the 20 that saw that hunger begin Asya and Emir were alive at its end.
+
+## What came otherwise than we thought
+
+- In the pilot's sixteen hives storytellers were no better than what birth hands on, and behind those who chat. In three hundred
+  they are worth 5.4 % and level with them.
+- We took the question to be whether a hive trusts its tradition or its eyes. Much of it is settled before: where all follow the
+  tradition there is nothing new for the eyes to see.
+- In the pilot hives with stories lived a little more days from the change to the end than hives that forget, 104 %. In the study 97.
+
+## What this shows and what it does not
+
+- A hive of such beings can live by what nobody in it has seen, whichever way it is handed on. The palest way, by birth, brings
+  most of it; stories and a book add to that.
+- The better a hive remembers the harder it is hit when the world has changed. What it needs then is somebody who does otherwise, and
+  a memory in which that one is heard.
+- Much of it is built in: that things fade from mouth to mouth and not in a book, that a page counts as much as one's own eyes,
+  that what a storyteller tells fades less than a word by the way. What the study adds is the sizes.
+- Which way of remembering is best over all depends on how often the world changes. Here it did once in four hungers or never.
+- The danger announces itself, there are three answers to it, and one is right. Nobody makes a story up or lies about the hunger,
+  no page is lost, and hearing, writing and reading cost nothing.
+- Nothing here is conscious, or is said to be.
+
+To live any run of it again (`--changes` for the world that changes):
+
+```
+python3 memory.py --seed 6045 --arm tellers --changes --ancestors data/evolve7/ancestors.json --choices --out runs/h6045
+python3 diary.py runs/h6045
+```

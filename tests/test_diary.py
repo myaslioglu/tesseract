@@ -456,7 +456,7 @@ class Memory(unittest.TestCase):
         for lang, said in (("en", "the great hunger is over. Nobody who saw it begin is alive, and none of them starved. I do not know what helped"),
                            ("tr", "büyük kıtlık bitti. Başladığını görenlerden kimse sağ değil, açlıktan ölen de yok. Neyin işe yaradığını anlayamadım")):
             words = diary.words_of(lang, selves=True, memory=True)
-            self.assertEqual(diary.fates(nobody, words, words["no_lesson"]), said)
+            self.assertEqual(diary.fates(nobody, words, words["no_lesson"], None), said)
 
     def test_who_told_and_who_listened(self):
         heard = self.day(140, me={"heard": ["b0013", ["store", True]]})
@@ -549,9 +549,12 @@ class Memory(unittest.TestCase):
 
     def test_who_came_through_best_is_told_when_there_is_one(self):
         words = diary.words_of("en", selves=True, memory=True)
-        for story, told in (({"store": [5, 5, 0.9]}, False), ({"store": [5, 5, 0.9], "study": [2, 2, 0.9]}, False),
-                            ({"store": [5, 5, 0.9], "study": [2, 2, 0.8]}, True)):
-            self.assertEqual("came through best" in diary.fates(story, words, "."), told)
+        two = {"store": [5, 5, 0.9], "study": [2, 2, 0.8]}
+        for story, after, told in (({"store": [5, 5, 0.9]}, ["store", True], False), (two, ["store", True], True), (two, None, True),
+                                   ({"store": [5, 5, 0.9], "study": [2, 2, 0.9]}, ["store", True], False),
+                                   (two, ["study", False], True),
+                                   (two, ["study", True], False)):                # one lucky being is no lesson, and it says what it takes
+            self.assertEqual("came through best" in diary.fates(story, words, ".", after), told, (story, after))
 
     def test_a_world_that_changes_says_so_from_then_on(self):
         _, _, data = self.run_of("knowing", 75, changes=True)
