@@ -16,7 +16,7 @@
 
 - `selves.py`, `beings.py`, `mind.py`, `mirrors.py` stay byte for byte as they are. Before the first red evening a hive of `memory.py` lives the same days as the same hive of `selves.py`, in every arm.
 - "Nobody tells them which it is": no sense, choice or draw of a being depends on what helps, before the hunger has shown it; only *knowing* is told.
-- "What a being has lived through it holds to its end. What it has only heard is paler by three tenths each time it is handed on, by birth or by word."
+- "What a being has lived through it holds to its end. What it has only heard is paler by three tenths each time it is handed on, by birth or by word; by one tenth only when a storyteller gave a day to it."
 - All arms meet the same hungers on the same days with the same answer; the world that changes is the same as the one that stays until the third red evenings.
 - No claim of consciousness. English in the repository, no private details, no attribution lines. Lines to 125.
 - Every test is tried over shifted seeds before it is committed. CI stays under 11 minutes a job.

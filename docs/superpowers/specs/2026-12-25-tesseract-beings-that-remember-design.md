@@ -50,11 +50,13 @@ it on four of the seven days is nearly unharmed. Nobody tells them which it is.
 **What a being does.** When the evenings turn red it sets its mind on one of the three, the likelier the more it believes in it, and
 if it knows nothing, by lot. How hungry or tired it is still counts: it may not get far.
 
-**The story.** On the last day of the hunger those who are left know what became of everybody, of the dead as well: what each had
-done, and how it came through. From that they draw their lesson, and it can be the wrong one.
+**The story.** On the last day of the hunger those who are left know what became of the others, of the dead as well: what each had
+done, whether it starved, and how well it came through if it did not. From that they draw their lesson, and it can be the wrong
+one. Who died of old age or in a storm in those days is no lesson and is not in the story; counted as dead of the hunger, they
+made half the hives with storytellers draw the wrong one.
 
 **Forgetting.** What a being has lived through it holds to its end. What it has only heard is paler by three tenths each time it is
-handed on, by birth or by word.
+handed on, by birth or by word; by one tenth only when a storyteller gave a day to it.
 
 **In some hives the world changes** before the third hunger: what got one through no longer does, and something else does. No sign
 tells of it.
@@ -75,7 +77,8 @@ tells of it.
 **The storytellers** are the owner's addition: not every elder, and only in some hives. One being in four is born a storyteller. When
 it is old and knows something the young do not, it feels that this should not die with it, and weighs that against its hunger and
 its weariness as it weighs everything. A day of telling is a day lost for itself. Up to ten of the young hear it, one mouth further
-from the one who lived it.
+from the one who lived it, and it stays with them better than what is said by the way: a tenth of it is lost instead of three
+(set while building: without it a day given up would buy nothing that chatting does not give for nothing).
 
 ## How it is judged
 
