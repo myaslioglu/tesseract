@@ -6,15 +6,16 @@ Instinct says that something is coming, and not what to do. What gets one throug
 still know it when nobody in it has seen it, and by what: by birth, by stories from mouth to mouth, by storytellers, or by a
 book? And what does old knowledge cost when the world has changed?
 
-**In short,** from three hundred fresh hives and a plan fixed before the first run: A hive can live by what nobody in it has seen.
-What parents hand on by birth is worth 24.8 % more days of life than forgetting, although it is the palest way. Stories from mouth
-to mouth bring 4.8 % beside it, a few storytellers who give days of their own to the young 5.4 %, and a book 11.5 % more than
-stories. But when the world has changed the better a hive remembers the harder it is hit: in the sixty days from the first hunger
-after the change hives with a book live 23.6 % fewer days than hives with stories and 42.9 % fewer than hives that forget. By the
-next hunger hives with stories have learned the new way; those with a book mostly have not, and half of them have died out by day
-600. That it goes in these directions follows in good part from how the world was built; the sizes are what was found. Beyond the
-plan: when all follow what they know nobody is left to show the new way, and one young being that does otherwise saves many a hive
-that lives by stories, and fewer that live by a book.
+**In short,** from three hundred fresh hives and a plan fixed before the first run (all per cents are of the days that hives which
+forget live over the same time): A hive can live by what nobody in it has seen. Handed on by birth alone, the palest way, it
+already brings 24.8 % more days of life. Stories from mouth to mouth bring 4.8 % beside that, a few storytellers who give days of
+their own to the young 5.4 %, and a book 11.5 % more than stories. But when the world has changed the more surely a hive remembers
+the harder it is hit: in the sixty days from the first hunger after the change hives with a book live 23.6 % fewer than hives with
+stories and 42.9 % fewer than hives that forget. By the next hunger hives with stories mostly do the new thing; those with a book
+mostly do not, and 147 of 300 have died out by day 600, of those that forget 70. That it goes in these directions follows in good
+part from how the world was built; the sizes are what was found, for the numbers we set. Beyond the plan: any one way of handing
+on brings most of what they bring together; and one young being that we made do what helps now, which nobody could know, saves
+many a hive that lives by stories, while for a book that is not shown.
 
 This file tells the pilot, then the plan of the study, committed before its first run, then its results. The readers it speaks of
 are automated ones that had no part in what they checked, not persons.
@@ -351,7 +352,7 @@ number. The rows are in `data/evolve8/study/runs.jsonl`. A per cent is a hundred
 time in the same world: 9604 days from the second hunger to the end where the world stays; where it changes 1163 in the sixty days
 from the third hunger, and 5746 from there to the end.
 
-When the evenings turned red again nobody was alive who had lived through a hunger before: 13023 times of 13023.
+When the evenings turned red again nobody was alive who had lived through a hunger before, as it must be: 13023 times of 13023.
 
 ## The main tests
 
@@ -363,13 +364,15 @@ When the evenings turned red again nobody was alive who had lived through a hung
 
 1. **Stories are worth 4.8 % beside what birth hands on.** Hives in which each being hears one other every evening live 459 days
    more, 191 of the 300 do better and 91 worse.
-2. **A book is worth 11.5 % more than stories,** 1108 days, in 229 hives; worse in 53.
+2. **A book is worth 11.5 % more than stories,** 1108 days, in 229 hives; worse in 53. (Of what hives with stories live it is 8.9 %.)
 3. **When it is out of date a book misleads more than stories do.** In the sixty days from the first hunger after the change hives
-   with a book live 274 days fewer, 23.6 %, worse in 203 hives and better in 75.
+   with a book live 274 days fewer, 23.6 %, worse in 203 hives and better in 75. (Of what hives with stories live in them it is
+   29.2 %.)
 
 ![How many had made themselves ready, hunger by hunger](img/memory_ready.png)
 
-*How far the beings of all hives had made themselves ready when a hunger began. Nobody who does so has seen one before.*
+*How far the beings of all hives had made themselves ready when a hunger began, on average; five of the eight arms. Nobody had seen a
+hunger before. The last point on the right is of the hives that were still there, 181 of 300 with a book and 219 with stories.*
 
 ## The second tests
 
@@ -387,22 +390,28 @@ When the evenings turned red again nobody was alive who had lived through a hung
 
 ![What each way of remembering is worth](img/memory_worth.png)
 
-*The planned differences, in per cent, with the interval that holds the mean 95 times in 100.*
+*The planned differences, with the interval that holds the mean 95 times in 100, in per cent of what hives that forget live over
+the same time: 9604 days for the tests of the world that stays, 1163 for the sixty days and 5746 from the change to the end. So
+lengths can be compared within each of the three, and not between them.*
 
-- **4. The storytellers' days are well spent.** Some of the old who give days of their own to tell the young are worth 5.4 %
-  beside what birth hands on.
+- **4. The storytellers' days are well spent.** Some of the old who give days of their own to tell the young are worth 5.4 % beside
+  what birth hands on.
 - **5. Between a few who teach and all who chat nothing was found.** The interval leaves differences from -2.6 to +3.9 % possible.
-- **6. What parents hand on by birth is worth most,** 24.8 % against forgetting, although it is the palest of all.
-- **7.** Of stories beside a book nothing was found, as was to be expected: in 250 of the 300 hives the days are the same.
+  (Where the world has changed, which was not planned, hives with storytellers live 9.2 % fewer days in the sixty than hives in
+  which all chat, -13.7 to -4.8; see "Beyond the plan".)
+- **6. What parents hand on by birth is worth 24.8 % against forgetting.** That is the largest of these differences because it comes
+  first: no arm has stories or a book without it, so it is not shown to be worth more than they are.
+- **7.** Of stories beside a book nothing was found, as was to be expected: in 250 of the 300 hives the days are the same. The
+  interval leaves differences from -0.3 to +2.4 % possible.
 - **8.** To trust old pages less costs 1.3 % where they are right.
 - **9.** A book lacks 3.0 % against being told by the world.
 - **10. A memory that is out of date is worse than none.** In the sixty days hives with a book live 42.9 % fewer days than hives that
   forget.
-- **11.** After the change it is worth 10.4 % to trust old pages less: better in 161 hives, worse in 75. In half of the hives it
-  is hardly anything (median 25 days).
+- **11.** After the change it is worth 10.4 % to trust old pages less. The hives differ much: in 143 it brings more than 100 days,
+  in 47 it costs more than 100, and in 94 it changes 25 or less.
 - **12.** Over the first two hungers after the change a book costs 33.5 % against stories.
 
-## The better a hive remembers, the more it pays
+## What remembering brings, and what the change takes
 
 | arm | the world stays, second hunger to the end | it changes: the sixty days from the third hunger | from there to the end | died out by day 600 |
 |---|---|---|---|---|
@@ -417,9 +426,11 @@ When the evenings turned red again nobody was alive who had lived through a hung
 
 (Days of life, and in brackets of a hundred that hives which forget live; the last column where the world changes, of 300 hives.)
 
-What a hive gains by remembering where the world stays, and what it loses in the first hunger after the change, go in the same order.
-From the third hunger to day 600 stories and what birth hands on come to about what hives that forget live. A book does not: half of
-its hives have died out by then.
+What a hive loses in the first hunger after the change goes by how many still did the old thing when it came. Where the world
+stays, and the hive is the same until then, that is how many were ready for the third hunger: 61 % with what birth hands on, 70
+with stories, 76 with storytellers, and 91 to 92 with a book. In that order they lose. From there to day 600 birth and stories
+come to about what hives that forget live (+3.7 %, -1.8 to +9.4, and -3.2 %, -9.4 to +3.2), storytellers to 10.1 % less (-16.5 to
+-3.6), a book to 36.6 % less (these differences were not planned).
 
 ## Hunger by hunger
 
@@ -471,13 +482,13 @@ its hives have died out by then.
 | weighed | 34 % | 90 % | 4 % | 58 % | 40 % | 52 % | 18 % | 45 % | 10 % | 2 % | 34 % | 7 % |
 | knowing | 34 % | 97 % | 96 % | 96 % | 40 % | 53 % | 55 % | 54 % | 10 % | 1 % | 1 % | 1 % |
 
-- **Who has only heard it knows it as well, and follows it less.** Before the second hunger 96 % of the beings in hives with
-  stories could have said what helps, and 98 % in hives with a book. But 79 and 92 % had made themselves ready: what comes from
-  another's mouth is paler, and a being follows a pale belief less surely.
-- Fewer know it where there are storytellers, 90 %, and as many are ready, 80 %.
-- In the first hunger after the change nearly all who have a book do what no longer helps: 3 % are ready, and 34 % starve. Of
-  those who forget 33 % are ready, by chance, and 13 % starve.
-- By the next hunger hives with stories are ready again, 74 %. Hives with a book are less ready than chance would have them, 23 %,
+- **Who has only heard it knows it as well, and follows it less.** Before the second hunger 96 % of the beings in hives with stories
+  could have said what helps, and 98 % in hives with a book. But on average they had made themselves ready to 79 and to 92 %: what
+  comes from another's mouth is paler, and a being follows a pale belief less surely.
+- Fewer know it where there are storytellers, 90 %, and they are as ready, 80 %.
+- In the first hunger after the change nearly all who have a book do what no longer helps: they are ready to 3 %, and 34 % starve.
+  Those who forget are ready to 33 %, by chance, and 13 % starve.
+- By the next hunger beings in hives with stories are ready to 74 % again. In hives with a book it is 23 %, less than by chance,
   and 22 % starve; among those who forget 13 %.
 
 How often a hive drew the wrong lesson from a hunger, of the hives in which anybody was left to draw one, and in how many nobody was:
@@ -508,9 +519,12 @@ How often a hive drew the wrong lesson from a hunger, of the hives in which anyb
 | weighed | 1 of 294 | 1 of 283 | 101 of 226 | 5 of 179 | 6, 3, 50, 3 | 128 |
 | knowing | 1 of 294 | 1 of 284 | 4 of 279 | 4 of 272 | 6, 2, 2, 2 | 30 |
 
-After the third hunger, where the world had changed, 173 of 232 hives with a book went on believing in what had not helped, and 23
-of 256 with stories. Storytellers gave 36.4 days a hive to telling where the world stayed, and were heard 233.6 times; where it
-changed, 28.7 and 183.7.
+After the third hunger, where the world had changed, 173 of 232 hives with a book went on believing in what had not helped. With
+stories 23 of 256 count as wrong, but there nearly all had given up the old and had seen nothing better: 5 of the 104 beings left
+in them still held that it helps, and it was believed 0.24, where who knows nothing expects 0.35. (A lesson counts by what is most
+believed in, however little.) In forty of the hives with a book 194 of 304 beings still held it, and it was believed 0.52.
+
+Storytellers gave 36.4 days a hive to telling where the world stayed, and were heard 233.6 times; where it changed, 28.7 and 183.7.
 
 For each being that saw the third hunger begin where the world had changed, hives lived in the sixty days: forgets 40.7, descent
 31.3, told 28.9, tellers 26.5, written 19.7, both 19.8, weighed 20.9, knowing 70.4. So the third main test does not come from
@@ -522,30 +536,57 @@ None of this was planned. `docs/explore_memory.py` makes these numbers again: so
 
 - **What is heard is held less strongly.** Before the second hunger what a being knew lay 0.12 from knowing nothing where only birth
   hands on, 0.17 with stories, 0.22 with storytellers and 0.37 with a book. In that order they were ready: 67, 79, 80 and 92 %.
-- **A wrong lesson is paid for at the next hunger.** Of the hives with a book that had gone on believing in the old after the
-  third hunger 11 % of the beings were ready for the fourth and 26 % starved in it, and 107 of 173 hives lived to day 600; of
-  those that had learned 54 % were ready and 10 % starved, and 46 of 59 lived.
+- **A wrong lesson is paid for at the next hunger.** In the hives with a book that had gone on believing in the old after the third
+  hunger beings were ready for the fourth to 11 % and 26 % starved in it, and 107 of 173 hives lived to day 600; in those that had
+  learned they were ready to 54 %, 10 % starved, and 46 of 59 lived.
+- **Storytellers pay more for the change than those who chat:** 9.2 % fewer days in the sixty (-13.7 to -4.8; fewer in 168 hives,
+  more in 110) and 6.9 % fewer from there to the end (-13.1 to -0.8). When the change comes more of them still do the old thing,
+  76 against 70 %.
 - **Gain and loss together.** From the second hunger to day 600, with one change of the world in between, hives that hand on by birth
   live 110 % of what hives that forget live, with stories 108, with storytellers 104, with a book whose old pages count less 97, and
   with a book 91.
 - The three main tests point the same way whichever work shelters from storms or helps in the hunger; for the first the interval
   holds zero in some of these smaller groups.
 
-**What one being is worth that does otherwise.** Where all follow what they know nobody does what helps now, and nobody can see
-it. In 129 of 277 hives with a book, and in 20 of 274 with stories, nobody had done anything of it before the third hunger; there
-38 and 15 % of the hives lived to day 600, where somebody had 70 and 84 %. But small hives have fewer such beings and die more
-easily anyway. So forty hives of the study lived in the changed world twice more: once all followed what they knew, once all but
-one, a young being drawn by lot, which did what helps now. Until then the two are one hive.
+**What one being is worth that is made to do what helps now.** In 129 of 277 hives with a book, and in 20 of 274 with stories,
+nobody had done anything of what helps now before the third hunger, and there 38 and 15 % of the hives lived to day 600; where
+somebody had it was 70 and 84 %. But small hives have fewer such beings, and die more easily anyway. So forty hives of the study
+lived in the changed world three times more. Once all who knew something followed it. Once all but one, a young being drawn by
+lot, that was made to do what helps now, which nobody could know. And once all but the same one, that was made to do the third
+thing, which helps nothing. Until the red evenings the three are one hive.
 
-| | who does what helps now | right lesson from the third hunger, wrong, nobody left | ready at the fourth | days from the third to the end | alive on day 600 |
-|---|---|---|---|---|---|
-| told | nobody | 20, 8, 9 | 46 % | 4305 | 21 of 37 |
-| told | one of the young | 33, 2, 2 | 70 % | 6296 | 33 of 37 |
-| written | nobody | 6, 25, 6 | 24 % | 4169 | 22 of 37 |
-| written | one of the young | 13, 23, 1 | 27 % | 5042 | 25 of 37 |
+| | who was made to do otherwise | right lesson from the third hunger, wrong, nobody left | beings left who hold that the new thing helps | ready at the fourth | days from the third to the end | alive on day 600 |
+|---|---|---|---|---|---|---|
+| stories | nobody | 20, 8, 9 | 72 of 217 | 46 % | 4305 | 21 of 37 |
+| stories | one young being, what helps now | 33, 2, 2 | 283 of 289 | 70 % | 6296 | 33 of 37 |
+| stories | one young being, what helps nothing | 20, 9, 8 | 70 of 227 | 50 % | 4173 | 21 of 37 |
+| a book | nobody | 6, 25, 6 | 20 of 215 | 24 % | 4169 | 22 of 37 |
+| a book | one young being, what helps now | 13, 23, 1 | 48 of 271 | 27 % | 5042 | 25 of 37 |
+| a book | one young being, what helps nothing | 7, 26, 4 | 20 of 216 | 22 % | 4033 | 22 of 37 |
 
-(37 of the forty met the third hunger.) With stories one is enough: the others see that it lives, and nearly every hive learns
-from it (more days in 31 hives, fewer in 5). With a book more days too (26 and 11), but the pages outvote the one in most hives.
+(37 of the forty met the third hunger. "Nobody" is nobody who was made to. In 17 and 15 of the 37 hives somebody did something of
+what helps now all the same, by lot or for another reason: one may stand guard because there is danger.)
+
+- **To do otherwise is worth nothing by itself; to do the right other thing is.** With stories 13 hives live to day 600 only with
+  the one that does what helps now and one only without it, and there are more days in 31 hives and fewer in 5. With one that does
+  what helps nothing it is 3 and 3 hives, and more days in 19 and fewer in 15.
+- **Mostly it is not that the others learn from it.** In 7 of those 13 hives all who live on day 600 descend from it.
+- With a book the one brings more days too, in 26 hives, fewer in 11. That more hives live is not shown: 5 only with it, 2 only
+  without. And of the beings left most go on believing the pages.
+
+**Any way of handing on brings most of it.** No arm of the study has stories or a book without what birth hands on. So forty of
+its hives lived once more in the world that stays, with stories or a book, and children were born knowing nothing of the hunger:
+
+| | per cent (95 of 100) | better, worse, of 40 hives |
+|---|---|---|
+| birth alone, against forgetting | +23.3 (+14.2 to +33.3) | 34, 4 |
+| stories alone, against forgetting | +30.1 (+21.5 to +39.5) | 34, 4 |
+| a book alone, against forgetting | +37.0 (+27.9 to +46.7) | 36, 2 |
+| a book alone, against birth alone | +13.8 (+7.3 to +20.6) | 30, 7 |
+| birth beside stories | -2.0 (-6.7 to +1.6) | 9, 13 |
+| birth beside a book | +2.7 (+0.7 to +5.4) | 11, 4 |
+
+Each way alone brings most of what they bring together, and what comes second adds little.
 
 **After day 600** forty hives of the study went on to day 900 in the changed world:
 
@@ -565,43 +606,48 @@ From one of these hives (*tellers*, seed 6045, in the world that changes), as it
 
 ```
 day 91-114          the first great hunger; nobody knows what helps
-day 115     Tan     "Alive are 10 of 11 who stored food, 6 of 7 who studied, 11 of 11 who stood guard. Those who stood guard came
-                    through best. What I take from it: when the evenings turn red, stand guard"
+day 115     Tan     "Leaving out who died of old age or in a storm, alive are 10 of 11 who stored food, 6 of 7 who studied, 11
+                    of 11 who stood guard. Those who stood guard came through best. What I take from it: when the evenings
+                    turn red, stand guard"
 day 129     Tan     is a storyteller and gathers the young: "What I know should not die with me"
                     Su, Hazal, Su and 2 more listen
 day 143     Tan     dies of old age
-day 179     Su      gathers the young on its last day; Zuhal, Elif, İpek and 7 more listen
+day 179     Su      gathers the young on its last day ("a whim"); Zuhal, Elif, İpek and 7 more listen
 day 210             the evenings turn red; nobody who lived through the last hunger is alive
             İpek    "I have never lived this. I was told: stand guard"
-day 241             alive are 14 of 14 who stood guard, and 1 of 1 who stored food
+day 241             alive are 1 of 1 who stored food, 14 of 14 who stood guard
 
 day 335             the evenings turn red; the world has changed, and nobody knows it
             Emir    "I was told: stand guard"
             Asya    "I was told: stand guard. I will try storing food all the same"
 day 366             alive are 1 of 1 who stored food, 1 of 12 who stood guard
             Asya    "What I take from it: when the evenings turn red, store food. I had been told otherwise: stand guard"
-day 511             after the fourth hunger alive are 23 of 23 who stored food
+day 511             after the fourth hunger alive are 23 of 23 who stored food, none of 1 who studied, none of 1 who stood guard
 ```
 
-It was chance that made Asya try another thing: these beings mostly set their minds on what they believe in, and not always. Of
-the 20 that saw that hunger begin Asya and Emir were alive at its end.
+All these counts leave out who died of old age or in a storm. Of those who saw them begin 27 of 39, 15 of 48, 2 of 20 and 23 of 52
+were alive at the end of the four hungers; of the 20 these two are Asya and Emir. It was chance that made Asya try another thing:
+these beings mostly set their minds on what they believe in, and not always. And it was chance that this was the right one.
 
 ## What came otherwise than we thought
 
-- In the pilot's sixteen hives storytellers were no better than what birth hands on, and behind those who chat. In three hundred
-  they are worth 5.4 % and level with them.
-- We took the question to be whether a hive trusts its tradition or its eyes. Much of it is settled before: where all follow the
-  tradition there is nothing new for the eyes to see.
+- In the pilot's sixteen hives storytellers were no better than what birth hands on, and behind those who chat. In three hundred they
+  are worth 5.4 % beside birth, and between them and those who chat nothing was found.
+- We took the question to be whether a hive trusts its tradition or its eyes. Part of it is settled before: where all follow the
+  tradition there is nothing new for the eyes to see. But most is the weight of the pages. Where somebody had done something of
+  the new thing before the third hunger 87 of 137 hives with a book still drew the wrong lesson, and 19 of 248 with stories.
 - In the pilot hives with stories lived a little more days from the change to the end than hives that forget, 104 %. In the study 97.
 
 ## What this shows and what it does not
 
-- A hive of such beings can live by what nobody in it has seen, whichever way it is handed on. The palest way, by birth, brings
-  most of it; stories and a book add to that.
-- The better a hive remembers the harder it is hit when the world has changed. What it needs then is somebody who does otherwise, and
-  a memory in which that one is heard.
+- A hive of such beings can live by what nobody in it has seen, whichever way it is handed on. By birth alone, the palest way, it
+  already gains 24.8 %; stories and a book add to that.
+- The more surely a hive remembers the harder it is hit when the world has changed. Beyond the plan: what it needs then is
+  somebody who happens to do the right other thing, and a memory that does not outweigh what that one shows.
 - Much of it is built in: that things fade from mouth to mouth and not in a book, that a page counts as much as one's own eyes,
-  that what a storyteller tells fades less than a word by the way. What the study adds is the sizes.
+  that what a storyteller tells fades less than a word by the way. What the study adds is the sizes, for the numbers we set. They
+  hang on those: in eight hives of a reader's with half as much chance in what beings set their minds on, those with stories and
+  those with a book were nearly as ready as each other (92 and 96 %, and with the chance of the study 81 and 94).
 - Which way of remembering is best over all depends on how often the world changes. Here it did once in four hungers or never.
 - The danger announces itself, there are three answers to it, and one is right. Nobody makes a story up or lies about the hunger,
   no page is lost, and hearing, writing and reading cost nothing.

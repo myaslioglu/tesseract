@@ -76,14 +76,15 @@ be told apart; alone it does less than doubt, by 2.2 % of a hive's days
 it costs 4.2 % of the first sixty days (p = 0.017). **evolve-8** (not yet in a
 release either) asks whether a hive can live by what nobody in it has seen: a
 great hunger comes back when all who lived through the last one are dead. A
-study planned before its runs (8 ways of remembering in 300 fresh hives, each
-in two worlds, 4800 runs) found that what parents hand on by birth is worth
-24.8 % more days of life than forgetting (p = 6e-46), stories from mouth to
-mouth 4.8 % beside it (p = 1e-9), a few storytellers 5.4 % (p = 9e-10), and a
-book 11.5 % more than stories (p = 1e-27). When the world has changed the
-better a hive remembers the harder it is hit: in the first sixty days a book
-costs 23.6 % against stories (p = 6e-25) and 42.9 % against forgetting
-(p = 2e-37).
+study planned before its runs (8 arms in 300 fresh hives, each in two worlds,
+4800 runs) found, in per cent of the days that hives which forget live over
+the same time, that handing on by birth alone brings 24.8 % more (p = 6e-46),
+stories from mouth to mouth 4.8 % beside it (p = 1e-9), a few storytellers
+5.4 % (p = 9e-10), and a book 11.5 % more than stories (p = 1e-27). When the
+world has changed the more surely a hive remembers the harder it is hit: in the
+first sixty days a book costs 23.6 % against stories (p = 6e-25) and 42.9 %
+against forgetting (p = 2e-37). The directions were in good part built in; the
+sizes were found.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -291,7 +292,7 @@ separate tool (section 3.5).
 | evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract/pull/21) to [#27](https://github.com/myaslioglu/tesseract/pull/27) | 2.1.0 |
 | evolve-6 | beings that choose among seven works, from drives that evolved and beliefs they learn; stage 1, a pilot of five rounds and a study of 11 arms in 100 hives | [#40](https://github.com/myaslioglu/tesseract/pull/40), [#41](https://github.com/myaslioglu/tesseract/pull/41) | 2.2.0 |
 | evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives; and what others' words add, 12 arms in 200 hives and 6 in 100 that share a lie | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#49](https://github.com/myaslioglu/tesseract/pull/49) | after 2.2.0 |
-| evolve-8 | a hive that can live by what nobody in it has seen, by birth, by stories, by storytellers or by a book, and what that costs when the world has changed; stage 3, a pilot and a study of 8 arms in 300 hives, each in two worlds | [#50](https://github.com/myaslioglu/tesseract/pull/50), [#51](https://github.com/myaslioglu/tesseract/pull/51) | after 2.2.0 |
+| evolve-8 | hives that can live by what nobody in them has seen, by birth, by stories, by storytellers or by a book, and what that costs when the world has changed; stage 3, a pilot and a study of 8 arms in 300 hives, each in two worlds | [#50](https://github.com/myaslioglu/tesseract/pull/50), [#51](https://github.com/myaslioglu/tesseract/pull/51) | after 2.2.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -784,17 +785,19 @@ of their own to tell the young, and some by a book in which nothing fades. And e
 is, and in one in which what helps becomes another thing before the third hunger, and no sign tells of it.
 
 An automated reader that had no part in the work twice advised against beginning the study. It found a question that would have
-been answered wrongly and a sentence that was not true. Then the study, its plan committed first, ran eight ways of remembering in
-three hundred fresh hives, each in both worlds. When the evenings turned red again nobody was alive who had lived through a hunger
-before, 13023 times of 13023.
+been answered wrongly and a sentence that was not true. Then the study, its plan committed first, ran eight arms in three hundred
+fresh hives, each in both worlds: six ways of remembering, a hive that forgets, and one that is told by the world. Whenever the
+evenings turned red again nobody was alive who had lived through a hunger before.
 
 ![How many had made themselves ready, hunger by hunger](docs/img/memory_ready.png)
 
-*How far the beings of all hives had made themselves ready when a hunger began.* written *has a book,* weighed *a book whose old
-pages count less,* told *stories from mouth to mouth,* forgets *nothing, and* knowing *is told by the world from the second hunger on.*
+*How far the beings of all hives had made themselves ready when a hunger began; five of the eight arms.* written *has a book,*
+weighed *a book whose old pages count less,* told *stories from mouth to mouth,* forgets *nothing, and* knowing *is told by the
+world from the second hunger on.*
 
-The three main tests (Wilcoxon's signed-rank test, corrected by Holm's method). The per cents are of what hives that forget live over
-the same days, 9604 from the second hunger to the end where the world stays, and 1163 in the sixty days from the third where it changes:
+The three main tests (Wilcoxon's signed-rank test, corrected by Holm's method). The per cents are of what hives that forget live
+over the same days, 9604 from the second hunger to the end where the world stays, and 1163 in the sixty days from the third where
+it changes:
 
 - Stories are worth 459 more days of life beside what birth hands on (179 to 737), 4.8 %, in 191 of 300 hives, p = 1e-9.
 - A book is worth 1108 days more than stories (886 to 1341), 11.5 %, in 229 of 300 hives, p = 1e-27.
@@ -805,24 +808,29 @@ the same days, 9604 from the second hunger to the end where the world stays, and
 |---|---|---|---|---|
 | not at all | 100 | 100 | 100 | 70 of 300 |
 | by birth | 125 | 86 | 104 | 67 |
-| and by stories | 130 | 81 | 97 | 84 |
-| and by storytellers | 130 | 71 | 90 | 99 |
-| and by a book whose old pages count less | 140 | 58 | 74 | 128 |
-| and by a book | 141 | 57 | 63 | 147 |
+| by birth and stories | 130 | 81 | 97 | 84 |
+| by birth and storytellers | 130 | 71 | 90 | 99 |
+| by birth and a book whose old pages count less | 140 | 58 | 74 | 128 |
+| by birth and a book | 141 | 57 | 63 | 147 |
 
 *Days of life, of a hundred that hives which forget live.*
 
-- What parents hand on by birth, the palest way, brings most (24.8 %, p = 6e-46). The storytellers' days are well spent (5.4 % beside
-  birth, p = 9e-10); between a few who teach and all who chat nothing was found.
-- By the next hunger after the change hives with stories do the new thing. Hives with a book mostly go on doing the old one: 173 of
-  the 232 in which anybody was left drew the wrong lesson from the third hunger, for their pages outweigh what they have seen.
-- Beyond the plan: where all follow what they know nobody is left to show the new way. When we had one young being do otherwise, 33 of
-  37 hives with stories lived to day 600 instead of 21, and 25 of 37 with a book instead of 22.
+- By birth alone, the palest way, a hive already gains 24.8 % (p = 6e-46). Beyond the plan: stories alone, without birth, bring as
+  much or more, and so does a book (30 and 37 % in forty hives). Any one way brings most of it, and what comes second adds little.
+- The storytellers' days are well spent: 5.4 % beside birth (p = 9e-10). Between a few who teach and all who chat nothing was
+  found. Once the world has changed hives with storytellers do worse than those (9.2 % fewer days in the sixty; that was not
+  planned).
+- By the next hunger after the change hives with stories mostly do the new thing, hives with a book the old one: in 173 of the 232
+  with a book in which anybody was left the pages outweighed what had been seen.
+- Beyond the plan: when we made one young being do what helps now, which nobody could know, 33 of 37 hives with stories lived to
+  day 600 instead of 21; with a book 25 instead of 22, which may be chance. When we made it do another thing, one that helps
+  nothing, no more hives lived than without it: to do otherwise is worth nothing by itself.
 
-That it goes in these directions follows in good part from how the world was built, and the report says from what: a page counts as
-much as one's own eyes, for one. Which way is best over all depends on how often the world changes. Nothing here is conscious, or is
-said to be. Everything is in [docs/MEMORY.md](docs/MEMORY.md), with the way of one story from mouth to mouth as the
-[diary](diary.py) tells it. This is the third of the four steps.
+That it goes in these directions follows in good part from how the world was built, and the report says from what: that a page
+counts as much as one's own eyes, for one, and that a storyteller's story loses a tenth where a word by the way loses three. The
+sizes are what was found, for the numbers we set. Which way is best over all depends on how often the world changes. Nothing here
+is conscious, or is said to be. Everything is in [docs/MEMORY.md](docs/MEMORY.md), with the way of one story from mouth to mouth
+as the [diary](diary.py) tells it. This is the third of the four steps.
 
 ## 4. Discussion
 
@@ -1226,7 +1234,7 @@ evolve-8 ([docs/MEMORY.md](docs/MEMORY.md), section 3.8) has a row for each of i
 
 ```bash
 python3 docs/make_memory.py          # its tests, tables and figures, from data/evolve8/ (needs matplotlib)
-python3 docs/explore_memory.py       # what was looked at beyond its plan (some forty minutes)
+python3 docs/explore_memory.py       # what was looked at beyond its plan (some fifty minutes)
 python3 docs/run_memory.py --again 16   # sixteen of its runs once more, drawn by a fixed lot, and compared (two minutes)
 python3 memory.py --seed 6045 --arm tellers --changes --ancestors data/evolve7/ancestors.json --choices --out runs/h6045
                                      # one of its hives again: storytellers, in the world that changes
@@ -1274,9 +1282,9 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
 
-The first command runs 494 tests (five are skipped: four archive
+The first command runs 559 tests (five are skipped: four archive
 comparisons unless the second command's switch is set, and a memory-limit
-test on macOS, which does not enforce the limit; without Matplotlib two more). It checks the brain (gradients against finite differences;
+test on macOS, which does not enforce the limit; without Matplotlib three more). It checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
 timeout), the neural world's rules and flags, and the immune system of
