@@ -72,7 +72,7 @@ tells of it.
 | written | what parents handed on, and a book: the story of each hunger, entered by those who lived through it. It does not fade. It is read when the evenings turn red |
 | both | stories and the book |
 | weighed | the book, read so that newer entries count for more |
-| knowing | the world tells what helps, and when it has changed |
+| knowing | from the second hunger on the world tells what helps, also when it has changed |
 
 **The storytellers** are the owner's addition: not every elder, and only in some hives. One being in four is born a storyteller. When
 it is old and knows something the young do not, it feels that this should not die with it, and weighs that against its hunger and
@@ -82,7 +82,9 @@ from the one who lived it, and it stays with them better than what is said by th
 
 ## How it is judged
 
-Two hundred fresh hives, each lived twice: in a world that stays as it is and in one that changes, 600 days, four hungers.
+Three hundred fresh hives, each lived twice: in a world that stays as it is and in one that changes, 600 days, four hungers. (Two
+hundred at first. A reader before the study reckoned that these would find the first question's answer in seven to nine cases of
+ten; the same reader had *knowing* told from the second hunger on and added the last of the second tests.)
 
 - **Where the world stays:** the days lived by all beings from the second hunger to the end.
 - **Where it changes:** the days lived in the sixty days from the beginning of the third hunger, the first after the change.
@@ -96,7 +98,8 @@ Main tests, corrected over the three:
 Second: *tellers* against *descent* and against *told*, where the world stays: are the elders' days well spent, and do a few who
 teach do as well as many who chat? *Descent* against *forgets*; *weighed* against *written*, where the world stays and, from the third hunger to the end, where
 it changes; *written* against *forgets* where it changes: is no memory better than one that is out of date? *Both* against *written*;
-*knowing* against *written*.
+*knowing* against *written*; *written* against *told* from the third hunger to the end, where it changes: what does a book cost in the
+long run?
 
 Told without a test, hunger by hunger: how many knew what helps, how many were ready, how many came through; how often a hive drew
 the wrong lesson; by how many mouths a story had come; how many hives died out.
