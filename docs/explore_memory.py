@@ -152,12 +152,13 @@ def one_young(job):
         if k == 2:
             says = b.lore.says()
             b.plan = does if b.id == chosen else says[0] if says and says[1] else b.plan
-    over, holds = w.it_is_over, [0, 0]
+    over, holds = w.it_is_over, [0, 0, 0]
 
     def and_what_they_hold(k):
         over(k)
-        if k == 2:
-            holds[:] = sum(b.lore.says() == [w.helps(2), True] for b in w.alive), len(w.alive)
+        if k == 2:                                                 # who holds that the new thing helps, who is left, and who else saw it all
+            holds[:] = (sum(b.lore.says() == [w.helps(2), True] for b in w.alive), len(w.alive),
+                        sum(b.died is None and b.id != chosen for b in w.there))
     w.set_its_mind, w.it_is_over = and_all_follow, and_what_they_hold
     if w.alive:
         w.run(600 - eve)
@@ -193,9 +194,13 @@ def what_one_is_worth(got):
             t = compared([of[one, s]["after"] for s in S], [of[None, s]["after"] for s in S])
             only = [s for s in S if of[one, s]["alive"] and not of[None, s]["alive"]]
             without = sum(of[None, s]["alive"] > 0 and not of[one, s]["alive"] for s in S)
-            said.append("- %s, %s: more days in %d hives, fewer in %d (p = %.2g); %d hives live to day 600 only with it, %d only without it; in %d of "
-                        "the %d all who live then descend from it" % (arm, who[one], t["better"], t["worse"], t["p"], len(only), without,
-                                                                    sum(of[one, s]["of_it"] == of[one, s]["alive"] for s in only), len(only)))
+            said.append("- %s, %s: %+.0f days (%+.0f to %+.0f), more in %d hives, fewer in %d (p = %.2g); %d hives live to day 600 only with it, %d "
+                        "only without it; in %d of the %d all who live then descend from it, and in %d nobody else who had seen the hunger begin "
+                        "was left at its end" % (arm, who[one], t["mean"], *t["interval"], t["better"], t["worse"], t["p"], len(only), without,
+                                                 sum(of[one, s]["of_it"] == of[one, s]["alive"] for s in only), len(only),
+                                                 sum(of[one, s]["holds"][2] == 0 for s in only)))
+        said.append("- %s: where nobody was made to, somebody did something of what helps now in %d of %d hives" % (
+            arm, sum(of[None, s]["hungers"][2]["ready"] > 0 for s in S), len(S)))
     return "\n".join(out) + "\n\n" + "\n".join(said)
 
 
@@ -213,7 +218,8 @@ def worth_alone(got, rows):
     days.update({arm + " without birth": {g["seed"]: g["from_second"] for g in got if g["arm"] == arm} for arm in ("told", "written")})
     hundred, out = np.mean(list(days["forgets"].values())) / 100, []
     for a, b in (("descent", "forgets"), ("told without birth", "forgets"), ("written without birth", "forgets"),
-                 ("written without birth", "descent"), ("told", "told without birth"), ("written", "written without birth")):
+                 ("written without birth", "descent"), ("told", "told without birth"), ("written", "written without birth"),
+                 ("told", "descent"), ("written", "descent")):
         t = compared([days[a][s] for s in S], [days[b][s] for s in S])
         out.append("- %s less %s: %+.1f %% (%+.1f to %+.1f), better in %d of %d hives, worse in %d, p = %.2g" % (
             a, b, t["mean"] / hundred, *(v / hundred for v in t["interval"]), t["better"], len(S), t["worse"], t["p"]))

@@ -306,10 +306,12 @@ class Beyond(unittest.TestCase):
         self.assertGreater(ready[1], ready[0])
         self.assertLessEqual(ready[2], ready[0])
         self.assertTrue(all(0 <= g["of_it"] <= g["alive"] and 0 <= g["holds"][0] <= g["holds"][1] for g in got))
+        self.assertTrue(all(g["holds"][2] <= g["holds"][1] for g in got))
         self.assertTrue(all(g["of_it"] == 0 for g in got[0::3]))
         said = explore.what_one_is_worth(got)
         self.assertIn("| written | one young being, what helps nothing |", said)
-        self.assertIn("- written, one young being, what helps now: more days in", said)
+        self.assertRegex(said, r"- written, one young being, what helps now: [+-]\d+ days \(")
+        self.assertIn("- written: where nobody was made to, somebody did something of what helps now in", said)
 
     def test_what_a_wrong_lesson_is(self):
         explore = script("explore_memory")

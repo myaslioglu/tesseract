@@ -84,7 +84,7 @@ stories from mouth to mouth 4.8 % beside it (p = 1e-9), a few storytellers
 world has changed the more surely a hive remembers the harder it is hit: in the
 first sixty days a book costs 23.6 % against stories (p = 6e-25) and 42.9 %
 against forgetting (p = 2e-37). The directions were in good part built in; the
-sizes were found.
+sizes were found, for the numbers we set.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -816,7 +816,8 @@ it changes:
 *Days of life, of a hundred that hives which forget live.*
 
 - By birth alone, the palest way, a hive already gains 24.8 % (p = 6e-46). Beyond the plan: stories alone, without birth, bring as
-  much or more, and so does a book (30 and 37 % in forty hives). Any one way brings most of it, and what comes second adds little.
+  much or more, and so does a book (30 and 37 % in forty hives). Any one way brings most of it. Birth adds little to the other
+  two, but a book added to birth still brings 16 %.
 - The storytellers' days are well spent: 5.4 % beside birth (p = 9e-10). Between a few who teach and all who chat nothing was
   found. Once the world has changed hives with storytellers do worse than those (9.2 % fewer days in the sixty; that was not
   planned).
@@ -824,7 +825,7 @@ it changes:
   with a book in which anybody was left the pages outweighed what had been seen.
 - Beyond the plan: when we made one young being do what helps now, which nobody could know, 33 of 37 hives with stories lived to
   day 600 instead of 21; with a book 25 instead of 22, which may be chance. When we made it do another thing, one that helps
-  nothing, no more hives lived than without it: to do otherwise is worth nothing by itself.
+  nothing, no more hives lived than without it: it has to be the right other thing.
 
 That it goes in these directions follows in good part from how the world was built, and the report says from what: that a page
 counts as much as one's own eyes, for one, and that a storyteller's story loses a tenth where a word by the way loses three. The
