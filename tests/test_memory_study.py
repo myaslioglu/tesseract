@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import memory                                             # noqa: E402
 from memory import ARMS                                   # noqa: E402
 
 DATA = ROOT / "data" / "evolve8"
@@ -251,6 +252,102 @@ class Study(unittest.TestCase):
                     break
                 time.sleep(0.2)
             self.assertFalse(any(map(there, pids)))
+
+
+class Beyond(unittest.TestCase):
+    """docs/explore_memory.py: what is told beyond the plan, on rows whose answer is known, and that its hives are those of the study."""
+    QUICK = {"founder_blocks": 2, "founder_energy": 30.0, "first_from": 12, "first_to": 13, "again_from": 20, "again_to": 21, "lasts": 4,
+             "red_evenings": 5}
+
+    def test_what_is_read_from_the_rows(self):
+        explore = script("explore_memory")
+        rows = [row(arm, changes, k, 1000) for k in range(4) for arm in ARMS for changes in (False, True)]
+        for r in rows[:16]:                                                       # in the first hive ten beings, and all of them know
+            r["hungers"][1].update(alive_at_sign=10, know=1.0, strength=0.5)
+        self.assertIn("| told | %.0f %% | %.2f | 70 %% |" % (100 * (10 + 3 * 24) / 100, (10 * 0.5 + 90 * 0.2) / 100), explore.held(rows))
+        for r in rows:
+            if r["arm"] == "written" and r["changes"] and r["seed"] < 3:
+                r["hungers"][2]["lesson"], r["hungers"][3]["ready"] = False, 0.1
+        rows[-1]["hungers"][2]["lesson"] = None                                   # nobody was left in it
+        said = explore.after_the_third(rows)
+        self.assertIn("| written | right | 1 | 70 % | 10 % | 1 of 1 |", said)
+        self.assertIn("| written | wrong | 3 | 10 % | 10 % | 3 of 3 |", said)
+        self.assertIn("| knowing | right | 3 | 70 % | 10 % | 3 of 3 |", said)
+        for r in rows:
+            if r["arm"] == "told":
+                r["from_second"] = 1100
+        self.assertIn("told 110 %, tellers 100 %", explore.over_all(rows))
+        for r in rows:
+            r["third"], r["from_third"] = (160, 400) if r["arm"] == "tellers" else (200, 500)
+        said = explore.after_the_change(rows)
+        self.assertIn("- in the sixty days, tellers less told: -20.0 % (-20.0 to -20.0), better in 0 hives, worse in 4", said)
+        self.assertIn("- from the third hunger to the end, written less forgets: +0.0 %", said)
+        self.assertIn("more than 100 fewer in 0, 25 or less either way in 4", said)
+        whole = [row(arm, changes, seed, 1000 + 100 * (arm == "told" and seed % 2)) for (arm, changes), seed in script("run_memory").todo()]
+        for r in whole:
+            r["hungers"][0]["way"] = memory.WAYS[r["seed"] % 3]
+        said = explore.in_parts(whole)                                            # better by a tenth, in the hives of odd seeds
+        self.assertEqual(len(said.splitlines()), 3)
+        odd = [seed for seed in script("run_memory").hives(6001, 150)["guard"]]
+        self.assertIn("- told less descent: guarding shelters %+.1f %%" % (10 * sum(s % 2 for s in odd) / len(odd)), said)
+
+    def test_a_hive_goes_on_as_it_was(self):
+        explore, born = script("explore_memory"), json.loads((ROOT / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
+        long = explore.on_and_on((3, "written", 60, self.QUICK))
+        short = script("pilot_memory").one_run((("written", True), 3, self.QUICK, born, 40))
+        self.assertEqual(long["hungers"][0], short["hungers"][0])
+        self.assertEqual([h["way"] for h in long["hungers"][:2]], [h["way"] for h in short["hungers"][:2]])
+
+    def test_one_that_is_made_to_do_otherwise(self):
+        explore = script("explore_memory")
+        got = [explore.one_young((seed, "written", one, {**self.QUICK, "leaves": 1.0})) for seed in (3, 4, 5) for one in (None, "right", "other")]
+        self.assertTrue(all(g["hungers"][:2] == got[3 * (k // 3)]["hungers"][:2] for k, g in enumerate(got)))         # one hive until then
+        ready = [sum(g["hungers"][2]["ready"] * g["hungers"][2]["there"] for g in got[k::3] if g["met"]) for k in range(3)]
+        self.assertGreater(ready[1], ready[0])
+        self.assertLessEqual(ready[2], ready[0])
+        self.assertTrue(all(0 <= g["of_it"] <= g["alive"] and 0 <= g["holds"][0] <= g["holds"][1] for g in got))
+        self.assertTrue(all(g["holds"][2] <= g["holds"][1] for g in got))
+        self.assertTrue(all(g["of_it"] == 0 for g in got[0::3]))
+        said = explore.what_one_is_worth(got)
+        self.assertIn("| written | one young being, what helps nothing |", said)
+        self.assertRegex(said, r"- written, one young being, what helps now: [+-]\d+ days \(")
+        self.assertIn("- written: where nobody was made to, somebody did something of what helps now in", said)
+
+    def test_what_a_wrong_lesson_is(self):
+        explore = script("explore_memory")
+        rows = [row(arm, True, k, 1000) for k in range(3) for arm in ARMS]
+        for r in rows:
+            r["hungers"][2]["lesson"] = r["seed"] != 1 if r["arm"] in ("told", "written") else False
+        self.assertEqual(explore.wrong_in(rows), [(1, "told", {}), (1, "written", {})])
+        got = [explore.left_with((k, "written", self.QUICK)) for k in (3, 4)]
+        self.assertTrue(all(0 <= g["hold"] <= g["left"] for g in got))
+        known = [{"arm": "told", "left": 4, "hold": 1, "believed": 0.2}, {"arm": "told", "left": 6, "hold": 0, "believed": 0.3},
+                 {"arm": "told", "left": 0, "hold": 0, "believed": None}]
+        self.assertIn("- told: in 2 hives with a wrong lesson 1 of 10 beings left hold that what helped before helps; it is believed 0.25, "
+                      "where who knows nothing expects 0.35", explore.what_wrong_means(known))
+
+    def test_what_a_way_is_worth_without_birth(self):
+        explore = script("explore_memory")
+        rows = [row(arm, False, k, {"forgets": 1000, "descent": 1200}.get(arm, 1300)) for k in (3, 4) for arm in ARMS]
+        got = [explore.without_birth((k, arm, self.QUICK)) for k in (3, 4) for arm in ("told", "written")]
+        self.assertTrue(all(g["from_second"] >= 0 for g in got))
+        known = [{"seed": k, "arm": arm, "from_second": 1100} for k in (3, 4) for arm in ("told", "written")]
+        said = explore.worth_alone(known, rows)
+        self.assertIn("- told without birth less forgets: +10.0 % (+10.0 to +10.0), better in 2 of 2 hives, worse in 0", said)
+        self.assertIn("- written less written without birth: +20.0 %", said)
+        for kind, knows in ((memory.Memory, True), (explore.NotByBirth, False)):
+            w = explore.world(3, "told", False, kind, **self.QUICK)
+            w.alive[0].lore = memory.Lore(w.p, held=[0.9, 0.1, 0.1], links=0)
+            self.assertEqual(w._child(w.alive[0]).lore.strength() > 0, knows)
+
+    def test_who_is_shown_what_helps_does_it(self):
+        explore = script("explore_memory")
+        got = [explore.shown((seed, some, {**self.QUICK, "leaves": 1.0})) for some in (0.0, 1.0) for seed in (3, 4, 5)]
+        done = {some: [g[2] for g in got if g[0] == some and g[2] is not None] for some in (0.0, 1.0)}
+        self.assertTrue(done[0.0] and done[1.0])
+        self.assertGreater(sum(done[1.0]) / len(done[1.0]), sum(done[0.0]) / len(done[0.0]))
+        self.assertGreater(sum(done[1.0]) / len(done[1.0]), 0.7)
+        self.assertIn("- 100 % are shown what helps now:", explore.minds(got))
 
 
 if __name__ == "__main__":

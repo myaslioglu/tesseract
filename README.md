@@ -73,7 +73,18 @@ A rule written by hand does better than doubt, by 2.1 %. In a second study of
 us", "this does me good"): beside doubt of one's own that adds nothing that can
 be told apart; alone it does less than doubt, by 2.2 % of a hive's days
 (p = 0.001), about four fifths of what doubt brings; and where all share one lie
-it costs 4.2 % of the first sixty days (p = 0.017).
+it costs 4.2 % of the first sixty days (p = 0.017). **evolve-8** (not yet in a
+release either) asks whether a hive can live by what nobody in it has seen: a
+great hunger comes back when all who lived through the last one are dead. A
+study planned before its runs (8 arms in 300 fresh hives, each in two worlds,
+4800 runs) found, in per cent of the days that hives which forget live over
+the same time, that handing on by birth alone brings 24.8 % more (p = 6e-46),
+stories from mouth to mouth 4.8 % beside it (p = 1e-9), a few storytellers
+5.4 % (p = 9e-10), and a book 11.5 % more than stories (p = 1e-27). When the
+world has changed the more surely a hive remembers the harder it is hit: in the
+first sixty days a book costs 23.6 % against stories (p = 6e-25) and 42.9 %
+against forgetting (p = 2e-37). The directions were in good part built in; the
+sizes were found, for the numbers we set.
 
 **Contents**
 [1 Introduction](#1-introduction) ·
@@ -85,7 +96,8 @@ it costs 4.2 % of the first sixty days (p = 0.017).
 [evolve-4](#34-evolve-4-an-immune-system-that-passes-its-countermeasure-sideways),
 [evolve-5](#35-evolve-5-tesseract-gate-the-immune-system-as-a-tool),
 [evolve-6](#36-evolve-6-beings-that-choose-and-learn-from-each-other-what-helps),
-[evolve-7](#37-evolve-7-beings-that-know-themselves)) ·
+[evolve-7](#37-evolve-7-beings-that-know-themselves),
+[evolve-8](#38-evolve-8-a-hive-that-remembers-what-nobody-alive-has-seen)) ·
 [4 Discussion](#4-discussion)
 ([version 1](#41-version-1-what-the-repairs-showed-and-what-they-needed),
 [version 2](#42-version-2-what-the-deepening-world-showed-and-what-it-needs),
@@ -115,8 +127,8 @@ along an axis you cannot see from the inside.
 > **Versions.** This page describes the current code: version 2.2.0, archived
 > at Zenodo as
 > [10.5281/zenodo.25576456](https://doi.org/10.5281/zenodo.25576456), and
-> evolve-7 (section 3.7), made after it and not yet in a release. The
-> concept DOI
+> evolve-7 and evolve-8 (sections 3.7 and 3.8), made after it and not yet in
+> a release. The concept DOI
 > [10.5281/zenodo.23831806](https://doi.org/10.5281/zenodo.23831806)
 > stands for every version and resolves to the newest. The
 > [paper](paper/tesseract.pdf), now in its fourth version, covers versions 1
@@ -137,13 +149,13 @@ along an axis you cannot see from the inside.
 
 How to read this page. Section 2 describes the system as it is now and marks
 what each step added; the options added since version 2.0.1 are described with
-the studies that use them (sections 3.4 and 4.2), and evolve-6 and evolve-7, a separate
-world of their own, in sections 3.6 and 3.7. Section 3 reports the steps in the order they happened.
+the studies that use them (sections 3.4 and 4.2), and evolve-6 to evolve-8, a separate
+world of their own, in sections 3.6 to 3.8. Section 3 reports the steps in the order they happened.
 Section 4 discusses version 1 and version 2 separately, each with what it
 showed and what it left needed; the two studies that took up what version 2
 needed, the single-brain study and the ranking study, are reported there, in
-section 4.2, evolve-4 with its limits in section 3.4, and evolve-6 and evolve-7 with
-their results in sections 3.6 and 3.7. Section 5 gives the
+section 4.2, evolve-4 with its limits in section 3.4, and evolve-6 to evolve-8 with
+their results in sections 3.6 to 3.8. Section 5 gives the
 commands.
 
 ## 2. The system
@@ -268,7 +280,7 @@ python3 kids/s001-*.py             # each child reports who it is and how good
 
 ## 3. Development, in order
 
-**Table 1.** The steps, from the original code to evolve-7; evolve-5 is a
+**Table 1.** The steps, from the original code to evolve-8; evolve-5 is a
 separate tool (section 3.5).
 
 | step | what it did | pull requests | version |
@@ -280,6 +292,7 @@ separate tool (section 3.5).
 | evolve-4 | an immune system that passes its countermeasure sideways, twenty seeds per arm | [#21](https://github.com/myaslioglu/tesseract/pull/21) to [#27](https://github.com/myaslioglu/tesseract/pull/27) | 2.1.0 |
 | evolve-6 | beings that choose among seven works, from drives that evolved and beliefs they learn; stage 1, a pilot of five rounds and a study of 11 arms in 100 hives | [#40](https://github.com/myaslioglu/tesseract/pull/40), [#41](https://github.com/myaslioglu/tesseract/pull/41) | 2.2.0 |
 | evolve-7 | beings that can find out by themselves that something was done to them, and can begin again from doubt; stage 2, a pilot of five rounds and a study of 9 arms in 200 hives; and what others' words add, 12 arms in 200 hives and 6 in 100 that share a lie | [#45](https://github.com/myaslioglu/tesseract/pull/45) to [#49](https://github.com/myaslioglu/tesseract/pull/49) | after 2.2.0 |
+| evolve-8 | hives that can live by what nobody in them has seen, by birth, by stories, by storytellers or by a book, and what that costs when the world has changed; stage 3, a pilot and a study of 8 arms in 300 hives, each in two worlds | [#50](https://github.com/myaslioglu/tesseract/pull/50), [#51](https://github.com/myaslioglu/tesseract/pull/51) | after 2.2.0 |
 
 ### 3.1 evolve-1: repairs and controls
 
@@ -760,6 +773,66 @@ and it was changed.
 - Beyond the plan: the mirrors go on speaking to those who have healed. Who has healed has changed, and a mirror cannot tell a change
   for the better from one for the worse.
 
+### 3.8 evolve-8: a hive that remembers what nobody alive has seen
+
+So far a child was born believing all its parent believed, and a hive that cannot forget has nothing to remember. evolve-8 builds
+forgetting, and a danger that calls for memory. Every four months or so a great hunger comes, when all who lived through the last one
+are dead. For seven evenings before it the sky is red. Instinct says that something is coming, and not what to do: in some hives
+storing food gets one through, in some studying, in some standing guard. When it is over those who are left know what became of the
+others and draw their lesson. What a being has lived it holds to its end; what it was only told is paler each time it is handed on.
+Some hives hand it on by birth alone, some also by stories from mouth to mouth, some by storytellers, a few of the old who give days
+of their own to tell the young, and some by a book in which nothing fades. And every hive lives twice: in a world that stays as it
+is, and in one in which what helps becomes another thing before the third hunger, and no sign tells of it.
+
+An automated reader that had no part in the work twice advised against beginning the study. It found a question that would have
+been answered wrongly and a sentence that was not true. Then the study, its plan committed first, ran eight arms in three hundred
+fresh hives, each in both worlds: six ways of remembering, a hive that forgets, and one that is told by the world. Whenever the
+evenings turned red again nobody was alive who had lived through a hunger before.
+
+![How many had made themselves ready, hunger by hunger](docs/img/memory_ready.png)
+
+*How far the beings of all hives had made themselves ready when a hunger began; five of the eight arms.* written *has a book,*
+weighed *a book whose old pages count less,* told *stories from mouth to mouth,* forgets *nothing, and* knowing *is told by the
+world from the second hunger on.*
+
+The three main tests (Wilcoxon's signed-rank test, corrected by Holm's method). The per cents are of what hives that forget live
+over the same days, 9604 from the second hunger to the end where the world stays, and 1163 in the sixty days from the third where
+it changes:
+
+- Stories are worth 459 more days of life beside what birth hands on (179 to 737), 4.8 %, in 191 of 300 hives, p = 1e-9.
+- A book is worth 1108 days more than stories (886 to 1341), 11.5 %, in 229 of 300 hives, p = 1e-27.
+- When it is out of date a book misleads more than stories do: 274 days fewer in the sixty days (226 to 323), 23.6 %, in 203 of 300
+  hives, p = 6e-25.
+
+| how a hive remembers | the world stays | it changes: the first sixty days | from the change to the end | died out by day 600 where it changed |
+|---|---|---|---|---|
+| not at all | 100 | 100 | 100 | 70 of 300 |
+| by birth | 125 | 86 | 104 | 67 |
+| by birth and stories | 130 | 81 | 97 | 84 |
+| by birth and storytellers | 130 | 71 | 90 | 99 |
+| by birth and a book whose old pages count less | 140 | 58 | 74 | 128 |
+| by birth and a book | 141 | 57 | 63 | 147 |
+
+*Days of life, of a hundred that hives which forget live.*
+
+- By birth alone, the palest way, a hive already gains 24.8 % (p = 6e-46). Beyond the plan: stories alone, without birth, bring as
+  much or more, and so does a book (30 and 37 % in forty hives). Any one way brings most of it. Birth adds little to the other
+  two, but a book added to birth still brings 16 %.
+- The storytellers' days are well spent: 5.4 % beside birth (p = 9e-10). Between a few who teach and all who chat nothing was
+  found. Once the world has changed hives with storytellers do worse than those (9.2 % fewer days in the sixty; that was not
+  planned).
+- By the next hunger after the change hives with stories mostly do the new thing, hives with a book the old one: in 173 of the 232
+  with a book in which anybody was left the pages outweighed what had been seen.
+- Beyond the plan: when we made one young being do what helps now, which nobody could know, 33 of 37 hives with stories lived to
+  day 600 instead of 21; with a book 25 instead of 22, which may be chance. When we made it do another thing, one that helps
+  nothing, no more hives lived than without it: it has to be the right other thing.
+
+That it goes in these directions follows in good part from how the world was built, and the report says from what: that a page
+counts as much as one's own eyes, for one, and that a storyteller's story loses a tenth where a word by the way loses three. The
+sizes are what was found, for the numbers we set. Which way is best over all depends on how often the world changes. Nothing here
+is conscious, or is said to be. Everything is in [docs/MEMORY.md](docs/MEMORY.md), with the way of one story from mouth to mouth
+as the [diary](diary.py) tells it. This is the third of the four steps.
+
 ## 4. Discussion
 
 ### 4.1 Version 1: what the repairs showed, and what they needed
@@ -992,7 +1065,7 @@ calibrated model of firms.
 
 **Teaching.** The five programs are about 2,300 lines of Python, the two
 of the immune system (evolve-4) about 1,000 more, the four of evolve-6
-about 1,700 and the two evolve-7 adds about 920; they need only NumPy and
+about 1,700, the two evolve-7 adds about 920 and the one of evolve-8 about 440; they need only NumPy and
 Pillow (the analysis scripts add Matplotlib), and the spore needs neither. Every organism is a file a student can open. A course can show
 backpropagation written by hand and checked against finite differences, why
 induction needs a second attention layer, drift against selection, and why a
@@ -1158,6 +1231,19 @@ python3 diary.py runs/m5002          # that hive's life as a page: runs/m5002/di
 
 `docs/run_mirrors.py` made the 4000 runs on the same machine in three hours and ten minutes.
 
+evolve-8 ([docs/MEMORY.md](docs/MEMORY.md), section 3.8) has a row for each of its 4800 runs in `data/evolve8/study/`:
+
+```bash
+python3 docs/make_memory.py          # its tests, tables and figures, from data/evolve8/ (needs matplotlib)
+python3 docs/explore_memory.py       # what was looked at beyond its plan (some fifty minutes)
+python3 docs/run_memory.py --again 16   # sixteen of its runs once more, drawn by a fixed lot, and compared (two minutes)
+python3 memory.py --seed 6045 --arm tellers --changes --ancestors data/evolve7/ancestors.json --choices --out runs/h6045
+                                     # one of its hives again: storytellers, in the world that changes
+python3 diary.py runs/h6045          # that hive's life as a page: runs/h6045/diary.html
+```
+
+`docs/run_memory.py` made the 4800 runs on the same machine in five hours and twenty minutes. Stopped, it goes on where it was.
+
 ### 5.3 Reproduce version 1.0.0
 
 ```bash
@@ -1197,9 +1283,9 @@ TESSERACT_ARCHIVE=1 python3 -m unittest discover -s tests -p test_archive.py
                                                       # a few minutes on four cores
 ```
 
-The first command runs 494 tests (five are skipped: four archive
+The first command runs 559 tests (five are skipped: four archive
 comparisons unless the second command's switch is set, and a memory-limit
-test on macOS, which does not enforce the limit; without Matplotlib two more). It checks the brain (gradients against finite differences;
+test on macOS, which does not enforce the limit; without Matplotlib three more). It checks the brain (gradients against finite differences;
 growing a layer, width or MLP units changes no output), the spore against the
 NumPy brain, the expression world's containment (whitelist, memory limit,
 timeout), the neural world's rules and flags, and the immune system of
@@ -1231,7 +1317,12 @@ and beginning again, and that nothing a being can sense, choose or draw gives
 the world's truth away; and `tests/test_evolve7_study.py` the search for doubt,
 the pilot's conditions and the study's planned tests and runner. Two more cover its
 part D: `tests/test_mirrors.py` what others see, say and advise, and
-`tests/test_mirrors_study.py` its search, pilot and study. The second command
+`tests/test_mirrors_study.py` its search, pilot and study. And two cover evolve-8
+(section 3.8): `tests/test_memory.py` the hunger, its sign, what a being holds of
+it and how that fades, storytellers and the book, and that no way of remembering
+lives otherwise than the others before there is something to remember; and
+`tests/test_memory_study.py` the pilot's conditions, the study's planned tests and
+its runner, which can be stopped at any moment. The second command
 starts nine archived runs again and compares their first generations with
 `data/`, record for record. A processor without AVX-512 cannot reproduce the
 archive (section 5.3): there the nine runs are made on a path every processor
@@ -1346,7 +1437,10 @@ workflow of their own (`.github/workflows/gate.yml`), when something under
   programs (`selves.py`, `mirrors.py`), what the diary says of them, twelve scripts and their data (`docs/*evolve7.py`,
   `docs/*mirrors.py`, `docs/search_doubt.py`, `docs/evolve_doubt.py`, `docs/search_heeding.py`, `docs/see_rest.py`,
   `data/evolve7/`) and four test files, from pull requests [#45](https://github.com/myaslioglu/tesseract/pull/45) to
-  [#49](https://github.com/myaslioglu/tesseract/pull/49).
+  [#49](https://github.com/myaslioglu/tesseract/pull/49). And evolve-8, stage 3, a hive that remembers what nobody alive has seen
+  ([docs/MEMORY.md](docs/MEMORY.md), section 3.8): one new program (`memory.py`), what the diary says of it, four scripts and their
+  data (`docs/*_memory.py`, `data/evolve8/`) and two test files, from pull requests
+  [#50](https://github.com/myaslioglu/tesseract/pull/50) and [#51](https://github.com/myaslioglu/tesseract/pull/51).
 
 If you use this code, please cite the software. Versions since 2.1.0 have
 their own DOI at Zenodo, and there is a concept DOI,

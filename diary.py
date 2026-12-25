@@ -437,15 +437,17 @@ def otherwise(before, after):
     return before[1] != after[1] if before[0] == after[0] else before[1] and after[1]
 
 
-def fates(story, words, lesson):
-    """Of those who had done each thing, how many are alive, and who came through best; then the lesson."""
+def fates(story, words, lesson, after):
+    """Of those who had done each thing, how many are alive; who came through best, unless the lesson goes by many others and not by
+    them; then the lesson."""
     told = [words["who_did"][way] % (words["of_them" if alive else "none_of"] % {"alive": alive, "all": there})
             for way, (there, alive, _) in story.items() if there]
     if not told:
         return words["over_for_all"] % lesson
     well = {way: came for way, (there, _, came) in story.items() if there}
     best = [way for way in well if well[way] == max(well.values())]
-    return words["over"] % (", ".join(told), (words["best"] % words["those"][best[0]] if len(best) == 1 < len(well) else "") + lesson)
+    told_best = len(best) == 1 < len(well) and not (after and after[1] and after[0] != best[0])
+    return words["over"] % (", ".join(told), (words["best"] % words["those"][best[0]] if told_best else "") + lesson)
 
 
 def of_the_hunger(day, words, book, lang):
@@ -456,7 +458,7 @@ def of_the_hunger(day, words, book, lang):
         lesson = words["lesson"] % (words["when_red"] % saying(over["after"], words)) if over["after"] else words["no_lesson"]
         if otherwise(over["before"], over["after"]):
             lesson += ". " + words["otherwise"][over["how"]] % saying(over["before"], words)
-        yield fates(book[over["k"]]["story"], words, lesson)
+        yield fates(book[over["k"]]["story"], words, lesson, over["after"])
     if "plan" in me:
         way, held = me["plan"]["way"], me["plan"]["held"]
         said = words["knows"][me["plan"]["how"]] % saying(held, words) if held else words["ignorant"]
