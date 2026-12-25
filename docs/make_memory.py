@@ -168,8 +168,11 @@ def main():
         print("| %s | %+.0f (%+.0f to %+.0f) | %+.1f | %+.0f | %d, %d | %.2g | %.2g |" % (
             t["name"], t["mean"], *t["interval"], 100 * t["mean"] / refs[OF[t["of"]][1]], t["median"], t["better"], t["worse"], t["p"],
             t["p_holm"]))
-    for changes, number in ((False, "from_second"), (True, "third")):
-        print("\n**%s.**\n\n%s\n\n%s" % (WORLDS[changes], table(rows, changes, number), table_fared(rows, changes)))
+    for changes, number, days in ((False, "from_second", "from the second hunger to the end"), (True, "third", "in the sixty days"),
+                                  (True, "from_third", "from the third hunger to the end")):
+        print("\n**%s.** Days of life %s.\n\n%s" % (WORLDS[changes], days, table(rows, changes, number)))
+        if number != "from_third":                                 # the same hungers
+            print("\n" + table_fared(rows, changes))
     print("\n" + told(rows))
     (study / "results.json").write_text(json.dumps({"tests": tests, "a hundred per cent": refs}, indent=1) + "\n", encoding="utf-8")
     figures(rows, tests, HERE / "img")

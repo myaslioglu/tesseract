@@ -6,6 +6,7 @@ Three hundred fresh hives, the first hundred and fifty seeds from 6001 up of eac
 that stays as it is and in one that changes before the third great hunger. No number of the world is a flag here.
 
 Usage: python3 docs/run_memory.py             # some five hours on an eight-core machine; stopped, it goes on where it was
+       python3 docs/run_memory.py --most 1500 # so many this time, and the others another time
        python3 docs/run_memory.py --again 16  # make so many runs again, drawn by a fixed lot, and compare them
 A row for each run goes to data/evolve8/study/runs.jsonl, and beside it made.json says what made them, programs, founders, days
 and NumPy: with anything else it does not go on. `python3 memory.py --choices` makes the days of any one again.
@@ -88,7 +89,7 @@ def again(rows, n, born, jobs=1, days=pilot.DAYS, numbers=None):
     return sum(plain(a) == plain(b) for a, b in zip(some, made)), n
 
 
-def run(wanted, out, born, jobs, days=pilot.DAYS, numbers=None):
+def run(wanted, out, born, jobs, days=pilot.DAYS, numbers=None, most=None):
     out.parent.mkdir(parents=True, exist_ok=True)
     made, rows = out.parent / "made.json", rows_of(out)
     now = {"code": code_version(PROGRAMS), "founders": hashlib.sha256(json.dumps(born, sort_keys=True).encode()).hexdigest()[:16],
@@ -102,7 +103,7 @@ def run(wanted, out, born, jobs, days=pilot.DAYS, numbers=None):
     else:
         write(made, json.dumps(now, indent=1) + "\n")
     have = {((r["arm"], r["changes"]), r["seed"]) for r in rows}
-    left = [(which, seed, numbers or {}, born, days) for which, seed in wanted if (which, seed) not in have]
+    left = [(which, seed, numbers or {}, born, days) for which, seed in wanted if (which, seed) not in have][:most]
     with open(out, "a", encoding="utf-8") as fh:
         if jobs == 1:
             for job in left:
@@ -120,13 +121,15 @@ def main():
     p = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.splitlines()[0])
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     p.add_argument("--out", type=Path, default=HERE.parent / "data" / "evolve8" / "study" / "runs.jsonl")
+    p.add_argument("--most", type=int, metavar="N", help="make no more than N this time")
     p.add_argument("--again", type=int, metavar="N", help="make N of the runs that are there once more, and compare")
     opt = p.parse_args()
     born = json.loads((HERE.parent / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
     if opt.again:
         print("%d of %d are the same" % again(rows_of(opt.out), opt.again, born, opt.jobs))
     else:
-        run(todo(), opt.out, born, opt.jobs)
+        run(todo(), opt.out, born, opt.jobs, most=opt.most)
+        print("%d of %d runs are there" % (len(rows_of(opt.out)), len(todo())))
     return 0
 
 

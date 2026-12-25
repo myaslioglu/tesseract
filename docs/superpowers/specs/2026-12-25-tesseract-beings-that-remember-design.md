@@ -98,8 +98,8 @@ Main tests, corrected over the three:
 Second: *tellers* against *descent* and against *told*, where the world stays: are the elders' days well spent, and do a few who
 teach do as well as many who chat? *Descent* against *forgets*; *weighed* against *written*, where the world stays and, from the third hunger to the end, where
 it changes; *written* against *forgets* where it changes: is no memory better than one that is out of date? *Both* against *written*;
-*knowing* against *written*; *written* against *told* from the third hunger to the end, where it changes: what does a book cost in the
-long run?
+*knowing* against *written*; *written* against *told* from the third hunger to the end, where it changes: what does a book cost over
+the first two hungers after the change?
 
 Told without a test, hunger by hunger: how many knew what helps, how many were ready, how many came through; how often a hive drew
 the wrong lesson; by how many mouths a story had come; how many hives died out.

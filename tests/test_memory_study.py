@@ -208,7 +208,9 @@ class Study(unittest.TestCase):
         quick = {"founder_blocks": 1, "first_from": 10, "first_to": 11, "again_from": 14, "again_to": 15, "lasts": 3, "red_evenings": 5}
         with tempfile.TemporaryDirectory() as folder:
             out, made = Path(folder) / "runs.jsonl", Path(folder) / "made.json"
-            again = lambda: run.run(some, out, born, jobs=1, days=15, numbers=quick)
+            again = lambda most=None: run.run(some, out, born, jobs=1, days=15, numbers=quick, most=most)
+            again(1)
+            self.assertEqual(len(run.rows_of(out)), 1)
             again()
             lines = out.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 4)

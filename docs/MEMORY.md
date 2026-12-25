@@ -125,6 +125,10 @@ right against its own, and every number of the pilot. But it advised against beg
 - With two hundred hives the first main test would have found a difference like the pilot's in seven to nine cases of ten. There
   are three hundred now.
 
+Then it looked once more, at the changes. It found the programs mended, and in the text a rule for reading the tests that could be
+read in two ways, and a sentence of ours that was not true: that readers go on believing the pages even if most of the hive had
+done what helps now. We had tried that on pages we made up. In hives it is otherwise, as it now says below.
+
 ## Round 1 again, with the programs as they now are (`data/evolve8/round-1-again.json`)
 
 "Knew what helps" counts the beings of all hives on the first red evening; in brackets, by how many mouths the story had come to
@@ -212,31 +216,34 @@ From the third hunger to the end:
 | 7 hives of 10 draw the right lesson from the first hunger | holds | 88 % |
 | a run takes less than ten minutes | holds | the longest 70 s |
 
-**All five hold.** Of what the first form had shown only *knowing* and *tellers* changed: a storyteller whose story has faded to nothing
-no longer tells it. World, arms and numbers are frozen from here on.
+**All five hold.** Of what the first form had shown only *knowing* and *tellers* changed: a storyteller whose story has faded to
+nothing no longer tells it. World, arms and numbers are frozen from here on.
 
 ## What is so by construction
 
 - Nobody who saw the last hunger is ever alive at the next: from the end of one to the red evenings of the next at least 90 days
   pass, and nobody lives longer than 80.
 - Until the evenings turn red for the second time *descent* and *told* are the same beings; hearing costs nothing, and only a story
-  that is less pale than one's own is kept. So *told* never holds less than *descent*. Test 1 asks what that is worth in days, not
-  whether stories keep something. In the same way a book in which nothing fades keeps more than stories that do; test 2 asks what
-  that is worth.
+  that is less pale than one's own is kept. So at the second hunger *told* never holds less than *descent*. Test 1 asks what that
+  is worth in days, not whether stories keep something. In the same way a book in which nothing fades keeps more than stories that
+  do; test 2 asks what that is worth.
 - **A page counts as much as one's own eyes.** From what it reads a being draws its lesson as from what it sees: every being on every
   page counts one, some fifteen to twenty for a hunger. All that it was told or born with counts, for each of the three things, as
-  one. So who has read of two hungers and then sees a third in which something else helps goes on believing the pages, even if most of the hive had
-  by chance done what helps now; who had only heard of the two believes its eyes at once. Whether these beings trust their
-  tradition or their eyes was put in with that. What it costs is what the study asks.
+  one. So who has only heard of two hungers and then sees a third in which something else helps believes its eyes at once, and who
+  has read of them mostly goes on believing the pages. Not by their weight alone: where all follow the pages hardly anybody does
+  what helps now, and nobody is left to show it. In 24 hives left to themselves 3 to 7 % did, and the new way was the one most
+  believed in afterwards in three; in 27 where we had some 30 % do it, in twenty (tuning hives 2031-2046 and hives of the reader).
+  Whether these beings trust their tradition or their eyes was put in to that extent. What it costs is what the study asks.
 - Where what helps has changed, who believes in the old is worse off than who believes in nothing, and worse the more strongly it
   believes, as readers do. The directions of tests 3 and 10 are what one would expect; their sizes are open.
 - Stories beside a book hardly change what a being believes, for the same reason: in 12 of the pilot's 16 hives *both* and *written*
   lived the same days. Test 7 can hardly find anything.
 - *Weighed* reads the same pages, and old ones count less: before a new hunger that of the last one some two fifths, that of the one
-  before an eighth. Where the world stays all pages say the same, so test 8 can hardly find much; after the change the direction of test 11 is
-  what one would expect.
-- *Knowing* is told what the others have to keep, and more than a book can hold only when the world has changed or the hive had drawn
-  the wrong lesson.
+  before an eighth. Where the world stays all pages say the same, so test 8 can hardly find much; after the change the direction
+  of test 11 is what one would expect.
+- *Knowing* is told what the others have to keep. It is told more than a book can hold when the world has changed or the hive had
+  drawn the wrong lesson; and it is a little surer of it than a reader, and is told in the ten days in which a being that has begun
+  again reads nothing.
 - Writing, reading and hearing cost nothing. A storyteller pays with days of its own, and that its story loses a tenth and not three
   was set by hand: how *tellers* does against *told* depends on both.
 
@@ -297,21 +304,28 @@ to day 600. A hive that has died out lives no days.
 9. *knowing* against *written*, where it stays: how much does a book lack?
 10. *written* against *forgets*, where it changes, in the sixty days: is a memory that is out of date worse than none?
 11. *weighed* against *written*, from the change to the end: does it help to trust old pages less?
-12. *written* against *told*, from the change to the end: what does a book cost in the long run?
+12. *written* against *told*, from the change to the end: what does a book cost over the first two hungers after the change?
 
 Tests are of hives in pairs, exact, two-sided (Wilcoxon's signed ranks), corrected by Holm's method within each of the two
 families. With each stands the mean difference, where it lies 95 times in 100 when the hives are drawn again, its median, and in
 how many hives the arm did better and worse. Per cents are of what hives that forget live over the same time in the same world.
 
-**How it is read.** The test asks whether hives mostly do better, the mean how many days there are more; a few hives that die out can
-pull the two apart. Where they point to different sides, or one of them to none, we tell both and call neither the result. Where a
-test finds nothing we say that nothing was found and which differences the interval leaves possible, and not that the two are
-alike.
+**How it is read.** A difference counts as found when its corrected p is below 0.05. The mean points to a side when its interval
+leaves out zero. The test asks whether hives mostly do better, the mean how many days there are more, and a few hives that die out
+can pull the two apart. So where a difference is found and the interval holds zero we say that hives mostly do better, or worse, and
+that it stays open how many days that is worth; where the interval leaves out zero on the other side we tell both and call neither
+the result. Where a test finds nothing we say that nothing was found and which differences the interval leaves possible, and not
+that the two are alike.
 
-**Told without a test,** hunger by hunger and in both worlds: how many knew what helps, by how many mouths, how many were ready, how
-many came through, how many starved; how often a hive drew the wrong lesson, and in how many nobody was left to draw one; how many
-hives died out; how many days the storytellers gave; and for the third main test the days for each being that saw the third
-hunger begin, since hives do not all meet it with the same number. Whatever else is looked at afterwards is called exploratory.
+**What it does not ask.** Which way of remembering is best over all depends on how often the world changes; here it never does or
+does once. And what becomes of a hive with a book after day 600 is not asked. The reader followed twelve of its own to day 900:
+six were left, and before their sixth hunger three quarters of the beings had made themselves ready again.
+
+**Told without a test,** hunger by hunger and in both worlds: how many knew what helps, by how many mouths, how many were ready,
+how many came through, how many starved; the days from the change to the end, arm by arm; how often a hive drew the wrong lesson,
+and in how many nobody was left to draw one; how many hives died out; how many days the storytellers gave; and for the third main
+test the days for each being that saw the third hunger begin, since hives do not all meet it with the same number. Whatever else
+is looked at afterwards is called exploratory.
 
 **Runs made again.** Sixteen runs, drawn by a lot that is fixed in the program (`docs/run_memory.py --again 16`), are made once more
 after the study and must be the same.
