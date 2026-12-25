@@ -272,9 +272,12 @@ class Memory(Selves):
         self.book.append((self.today, story))
         right = WAYS.index(self.helps(k))
         lesson = np.mean([b.lore.value() for b in self.alive], axis=0) if self.alive else np.zeros(3)
-        self.hungers[-1].update(
-            through=sum(b.died is None for b in self.there), starved=sum(came == 0.0 for _, came in story),
-            lesson=bool(self.alive) and int(np.argmax(lesson)) == right)
+        self.hungers[-1].update(through=sum(b.died is None for b in self.there), died=self.died_of(),
+                                lesson=bool(self.alive) and int(np.argmax(lesson)) == right)
+
+    def died_of(self):
+        """What those died of who were there when the hunger began."""
+        return {cause: sum(b.died is not None and b.cause == cause for b in self.there) for cause in ("starved", "old age", "killed")}
 
     # -- from mouth to mouth
     def listen(self, b, who, lost=None):
@@ -354,13 +357,12 @@ PROGRAMS = ("memory.py", "selves.py", "beings.py", "mind.py", "crafts.py", "pill
 
 
 def told_of(story):
-    """A story as people would tell it: of those who had mostly done one thing, how many there were and how many live."""
-    told = {way: [0, 0] for way in (*WAYS, "nothing")}
+    """A story as people would tell it: of those who had mostly done one thing, how many there were, how many live, and how
+    well they came through, 0 for the dead."""
+    told = {way: [] for way in (*WAYS, "nothing")}
     for did, came in story:
-        way = WAYS[int(np.argmax(did))] if did.max() >= 0.5 else "nothing"
-        told[way][0] += 1
-        told[way][1] += came > 0
-    return told
+        told[WAYS[int(np.argmax(did))] if did.max() >= 0.5 else "nothing"].append(came)
+    return {way: [len(all_), sum(came > 0 for came in all_), rounded(np.mean(all_)) if all_ else None] for way, all_ in told.items()}
 
 
 def measure(w):
@@ -368,7 +370,7 @@ def measure(w):
     m, starts = selves.measure(w), [s for s in w.starts if s <= w.asked]
     for h in w.hungers:
         if "there" in h and "through" not in h and not w.alive:    # it died out before the hunger was over
-            h.update(through=0, starved=sum(b.cause == "starved" for b in w.there), lesson=False)
+            h.update(through=0, died=w.died_of(), lesson=False)
     alive = {r["day"]: r["alive"] for r in w.records}
     since = [sum(n for day, n in alive.items() if day >= s) for s in starts]
     return {**m, "arm": w.name, "changes": w.changes, "starts": starts, "hungers": w.hungers,

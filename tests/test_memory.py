@@ -182,7 +182,9 @@ class Held(unittest.TestCase):
         self.assertEqual(len(story), sum(b.died is None or b.cause == "starved" for b in there))
         self.assertLess(len(story), len(there))
         self.assertEqual(sum(came == 0.0 for _, came in story), starved)
-        self.assertEqual(w.hungers[0]["starved"], starved)
+        fates = {cause: sum(b.died is not None and b.cause == cause for b in there) for cause in ("starved", "old age", "killed")}
+        self.assertEqual(w.hungers[0]["died"], fates)
+        self.assertGreaterEqual(fates["old age"], 1)
         self.assertTrue(all(b.lore.links == 0 and b.lore.how == "lived" and b.lore.strength() > 0.05 for b in w.alive))
         self.assertEqual(len({tuple(np.round(b.lore.value(), 9)) for b in w.alive if b.generation == 1}), 1)
         self.assertEqual(w.hungers[0]["there"], len(there))
@@ -378,12 +380,14 @@ class Books(unittest.TestCase):
         first = memory.measure(w)["hungers"][0]
         self.assertGreater(first["there"], 0)
         self.assertEqual((first["through"], first["lesson"]), (0, False))
-        self.assertEqual(first["starved"], sum(b.cause == "starved" for b in w.there))
+        self.assertEqual(first["died"]["starved"], sum(b.cause == "starved" for b in w.there))
+        self.assertEqual(sum(first["died"].values()), first["there"])
 
     def test_a_story_as_it_is_told(self):
         did = ((1, 0, 0), (0.75, 0.25, 0), (0, 0.5, 0), (0, 1, 0), (0.25, 0, 0.25))
         story = [(np.array(x), came) for x, came in zip(did, (0.9, 0.05, 0.0, 0.3, 0.0))]
-        self.assertEqual(memory.told_of(story), {"store": [2, 2], "study": [2, 1], "guard": [0, 0], "nothing": [1, 0]})
+        self.assertEqual(memory.told_of(story), {
+            "store": [2, 2, 0.475], "study": [2, 1, 0.15], "guard": [0, 0, None], "nothing": [1, 0, 0.0]})
 
     def test_what_is_kept_for_the_diary(self):
         """What a being heard or drew in the evening stands in its record of the next day; the rest, in that of the day."""
@@ -423,7 +427,7 @@ class Books(unittest.TestCase):
             self.assertEqual((config["starts"], config["helps"]), ([12, 42], [w.helps(0)] * 2))
             book = json.loads((Path(folder) / "book.json").read_text(encoding="utf-8"))
             self.assertEqual([(h["start"], h.get("day"), "story" in h) for h in book], [(12, 17, True), (42, None, False)])
-            self.assertEqual(sum(there for there, _ in book[0]["story"].values()), book[0]["through"] + book[0]["starved"])
+            self.assertEqual(sum(there for there, _, _ in book[0]["story"].values()), book[0]["through"] + book[0]["died"]["starved"])
 
     def test_a_run_from_the_command_line(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""diary.py — the life of a colony of evolve-6 or evolve-7 as one page: what each being did, day by day, and why.
+"""diary.py — the life of a colony of evolve-6, 7 or 8 as one page: what each being did, day by day, and why.
 
 Usage: python3 beings.py --seed 7 --ancestors data/evolve6/ancestors.json --out runs/s7 --choices
        python3 diary.py runs/s7              # writes runs/s7/diary.html
@@ -8,7 +8,8 @@ Usage: python3 beings.py --seed 7 --ancestors data/evolve6/ancestors.json --out 
 
 The page is one file, in Turkish and in English, that needs nothing from anywhere else. Every reason in it is the
 one the being recorded when it chose (mind.Reason); nothing is worked out afterwards. In a run of evolve-7 (selves.py) it
-also tells what the world did to a being and hid from it; those lines stand in brackets, for the reader alone.
+also tells what the world did to a being and hid from it; those lines stand in brackets, for the reader alone. In a run of
+evolve-8 (memory.py) it tells what a being knows of the great hunger and from whom, and how the hive came through each.
 """
 import argparse
 import gzip
@@ -18,10 +19,12 @@ import sys
 from pathlib import Path
 
 from beings import LEARNS
+from memory import WORKS as ALL_WORKS
 from mind import CHOICES, DRIVES
 from selves import FALSELY, WORKS
 
 GROUPS = {"feed": "food", "guard": "watch", "repair": "watch", "study": "growth", "breed": "growth", "help": "growth", "rest": "rest"}
+MORE_GROUPS = {"look": "watch", "store": "food", "tell": "growth"}
 
 ALARMED = 0.3                        # an alarm this strong counts as one
 WINDOWS = 8                          # parts of a run in which the page shows what beings do while the alarm stands
@@ -240,10 +243,111 @@ COMPANY = {
 }
 
 
-def words_of(lang, selves=False, company=False):
+# and what a run of evolve-8 has to say besides that of evolve-7: the great hunger, and what is known of it
+MEMORY = {
+    "en": {
+        "choice": {"store": "I store food", "tell": "I gather the young and tell"},
+        "doing": {"store": "storing food", "tell": "telling the young"},
+        "noun": {"store": "storing food", "tell": "telling"},
+        "drive": {"unease": "the evenings are red", "legacy": "what I know should not die with me"},
+        "groups": {"food": "feed, store food", "growth": "study, help, breed, tell"},
+        "arm": {"forgets": "nobody speaks of the great hunger, and children are born knowing nothing of it",
+                "descent": "of the great hunger they know what their parents hand on by birth",
+                "told": "what they know of the great hunger goes from mouth to mouth",
+                "tellers": "some of the old are storytellers, and give days of their own to tell the young of the great hunger",
+                "written": "what they know of the great hunger they write in a book",
+                "both": "they tell each other of the great hunger, and write it in a book",
+                "weighed": "they write of the great hunger in a book, and newer pages count for more",
+                "knowing": "the world tells them what helps in the great hunger"},
+        "do": {"store": "store food", "study": "study", "guard": "stand guard"},
+        "useless": "%s does not help", "when_red": "when the evenings turn red, %s", "try": {"store": "I will try storing food",
+                "study": "I will try studying", "guard": "I will try standing guard"}, "all_the_same": "%s all the same",
+        "red": "the evenings turn red: something is coming. %s", "ignorant": "I do not know what helps",
+        "knows": {"lived": "I have lived through this. I remember: %s", "line": "I have never lived this. My line knows: %s",
+                  "told": "I have never lived this. I was told: %s", "read": "I have never lived this. The book says: %s",
+                  "world": "The world tells me: %s"},
+        "otherwise": {"lived": "I remembered it otherwise: %s", "line": "My line knew it otherwise: %s",
+                      "told": "I had been told otherwise: %s", "read": "The book had it otherwise: %s",
+                      "world": "The world told it otherwise: %s"},
+        "over": "the great hunger is over. Alive: %s. %s", "best": "Those who %s came through best. ", "who_did": {"store": "%s who stored food", "study": "%s who studied",
+                "guard": "%s who stood guard", "nothing": "%s who did little"},
+        "of_them": "%(alive)d of %(all)d", "none_of": "none of %(all)d",
+        "those": {"store": "stored food", "study": "studied", "guard": "stood guard", "nothing": "did little"},
+        "lesson": "What I take from it: %s", "no_lesson": "I do not know what helped",
+        "come": "the great hunger has come: there is hardly anything to eat",
+        "ready": ("(what helps here is %s; it did nothing of it)", "(what helps here is %s; it did a little of it)",
+                  "(what helps here is %s; it is ready)"),
+        "listens": ("nobody listens", "%s listens", "%s listen"), "and": " and ", "others": "%d more",
+        "gets_through": " What gets one through a great hunger here is %s", "and_then": ", and from the third on %s",
+        "hungers": "The great hungers", "lean": "great hunger", "red_evenings": "red evenings",
+        "span": "Days %d to %d", "since": "From day %d",
+        "sign": "%d were alive when the evenings turned red. ",
+        "saw": ("None of them had ever lived through one. ", "Nobody who lived through the last one was alive any more. ",
+                "%d of them had lived through the last one. "),
+        "knew": ("Nobody knew what helps.", "%d of them knew what helps.", "All of them knew what helps."),
+        "went": "Of %d who saw it begin %d were alive at its end", "went_so": "; %s", "of_what": {
+            "starved": "%d starved", "killed": "%d died in storms", "old age": "%d died of old age"},
+        "unfinished": "The page ends before it is over.", "nobody_left": "Nobody lived to its end.",
+        "deeds": {"store": "stored food", "study": "studied", "guard": "stood guard", "nothing": "did little"}, "helps_here": "this helps here",
+        "changed": "The world had changed: what helped before no longer did. ",
+        "bars": "The bars: what they did in the red evenings, and in green who was alive at the end. Who died of old age or in a storm is "
+                "not counted.",
+    },
+    "tr": {
+        "choice": {"store": "yiyecek saklıyorum", "tell": "gençleri toplayıp anlatıyorum"},
+        "doing": {"store": "yiyecek saklıyor", "tell": "gençlere anlatıyor"},
+        "noun": {"store": "yiyecek saklamak", "tell": "anlatmak"},
+        "drive": {"unease": "akşamlar kızıl", "legacy": "bildiğim benimle ölmesin"},
+        "groups": {"food": "beslenme, yiyecek saklama", "growth": "çalışma, yardım, üreme, anlatma"},
+        "arm": {"forgets": "büyük kıtlığı kimse anlatmaz, çocuklar ondan habersiz doğar",
+                "descent": "büyük kıtlık hakkında bildikleri, ebeveynlerinden doğuştan geçer",
+                "told": "büyük kıtlık hakkında bildikleri ağızdan ağıza geçer",
+                "tellers": "yaşlıların bazısı hikâye anlatıcısıdır, günlerini verip gençlere büyük kıtlığı anlatır",
+                "written": "büyük kıtlık hakkında bildiklerini bir kitaba yazarlar",
+                "both": "büyük kıtlığı birbirlerine anlatır, bir kitaba da yazarlar",
+                "weighed": "büyük kıtlığı bir kitaba yazarlar, yeni sayfalar daha çok sayılır",
+                "knowing": "büyük kıtlıkta neyin işe yaradığını dünya söyler"},
+        "do": {"store": "yiyecek sakla", "study": "çalış", "guard": "nöbet tut"},
+        "useless": "%s işe yaramıyor", "when_red": "akşamlar kızarınca %s", "try": {"store": "Yiyecek saklamayı deneyeceğim",
+                "study": "Çalışmayı deneyeceğim", "guard": "Nöbet tutmayı deneyeceğim"}, "all_the_same": "Ben yine de %s",
+        "red": "akşamlar kızardı: bir şey geliyor. %s", "ignorant": "Neyin işe yaradığını bilmiyorum",
+        "knows": {"lived": "Bunu yaşadım. Hatırladığım: %s", "line": "Bunu hiç yaşamadım. Soyumdan bildiğim: %s",
+                  "told": "Bunu hiç yaşamadım. Bana anlatılan: %s", "read": "Bunu hiç yaşamadım. Kitapta yazan: %s",
+                  "world": "Dünya söylüyor: %s"},
+        "otherwise": {"lived": "Hatırladığım başkaydı: %s", "line": "Soyumdan bildiğim başkaydı: %s",
+                      "told": "Bana anlatılan başkaydı: %s", "read": "Kitapta yazan başkaydı: %s",
+                      "world": "Dünyanın söylediği başkaydı: %s"},
+        "over": "büyük kıtlık bitti. Sağ kalan: %s. %s", "best": "En iyi atlatanlar: %s. ", "who_did": {"store": "yiyecek saklayanlardan %s",
+                "study": "çalışanlardan %s", "guard": "nöbet tutanlardan %s", "nothing": "pek bir şey yapmayanlardan %s"},
+        "of_them": "%(alive)d/%(all)d", "none_of": "0/%(all)d",
+        "those": {"store": "yiyecek saklayanlar", "study": "çalışanlar", "guard": "nöbet tutanlar", "nothing": "pek bir şey yapmayanlar"},
+        "lesson": "Aklımda kalan: %s", "no_lesson": "Neyin işe yaradığını anlayamadım",
+        "come": "büyük kıtlık geldi: yiyecek yok denecek kadar az",
+        "ready": ("(burada işe yarayan %s; o hiç yapmadı)", "(burada işe yarayan %s; o biraz yaptı)", "(burada işe yarayan %s; o hazır)"),
+        "listens": ("kimse dinlemiyor", "%s dinliyor", "%s dinliyor"), "and": " ve ", "others": "%d birey daha",
+        "gets_through": " Burada büyük kıtlığı atlatmaya yarayan: %s", "and_then": "; üçüncüsünden sonra: %s",
+        "hungers": "Büyük kıtlıklar", "lean": "büyük kıtlık", "red_evenings": "kızıl akşamlar",
+        "span": "%d–%d. günler", "since": "%d. günden sonra",
+        "sign": "Akşamlar kızardığında %d birey yaşıyordu. ",
+        "saw": ("Hiçbiri daha önce bir kıtlık yaşamamıştı. ", "Bir öncekini yaşayanlardan kimse sağ değildi. ",
+                "%d tanesi bir öncekini yaşamıştı. "),
+        "knew": ("Neyin işe yaradığını kimse bilmiyordu.", "%d tanesi neyin işe yaradığını biliyordu.",
+                 "Hepsi neyin işe yaradığını biliyordu."),
+        "went": "Başladığını gören %d bireyin %d tanesi sonunda sağdı", "went_so": "; %s öldü", "of_what": {
+            "starved": "%d tanesi açlıktan", "killed": "%d tanesi fırtınada", "old age": "%d tanesi yaşlılıktan"},
+        "unfinished": "Sayfa bittiğinde henüz bitmemişti.", "nobody_left": "Sonunu gören olmadı.",
+        "deeds": {"store": "yiyecek sakladı", "study": "çalıştı", "guard": "nöbet tuttu", "nothing": "pek bir şey yapmadı"},
+        "helps_here": "burada işe yarayan bu",
+        "changed": "Dünya değişmişti: önce işe yarayan artık yaramıyordu. ",
+        "bars": "Çubuklar: kızıl akşamlarda ne yaptıkları; yeşil, sonunda sağ olanlar. Yaşlılıktan ya da fırtınada ölenler sayılmadı.",
+    },
+}
+
+
+def words_of(lang, selves=False, company=False, memory=False):
     """The words of a language; for a run of evolve-7 with what it has to say besides, and more where beings speak."""
     words = WORDS[lang]
-    for more in (SELVES,) * selves + (COMPANY,) * company:
+    for more in (SELVES,) * selves + (COMPANY,) * company + (MEMORY,) * memory:
         words = {**words, **{k: {**words.get(k, {}), **v} if isinstance(v, dict) else v for k, v in more[lang].items()}}
     return words
 
@@ -300,13 +404,77 @@ def of_itself(day, words):
 
 
 def from_others(day, before, words, names):
-    """evolve-7 in company: what the others said to a being since yesterday, once while they go on saying it, and their advice."""
+    """What the others said to a being since yesterday: how it looks to them, once while they go on saying it, their advice,
+    and what they know of the great hunger."""
     for who, what in day["me"].get("said", ()):
         if [who, what] not in before:
             yield words["said"]["%s %s" % (who, what)]
     if "advice" in day["me"]:
         adviser, work = day["me"]["advice"]
         yield words["advice"] % (names.get(adviser, "?"), words["noun"][work])
+    if "heard" in day["me"]:
+        teller, says = day["me"]["heard"]
+        yield "%s: %s" % (names.get(teller, "?"), words["when_red"] % saying(says, words))
+
+
+def capital(text, lang):
+    """The first letter made large; in Turkish i becomes İ."""
+    return ("İ" if lang == "tr" and text[0] == "i" else text[0].upper()) + text[1:]
+
+
+def saying(says, words):
+    """[a way, whether it helps] as one says it."""
+    way, helps = says
+    return words["do"][way] if helps else words["useless"] % words["noun"][way]
+
+
+def otherwise(before, after):
+    """Whether what a being knew before does not go with what it has seen."""
+    if not before or not after:
+        return False
+    return before[1] != after[1] if before[0] == after[0] else before[1] and after[1]
+
+
+def fates(story, words, lesson):
+    """Of those who had done each thing, how many are alive, and who came through best; then the lesson."""
+    told = [words["who_did"][way] % (words["of_them" if alive else "none_of"] % {"alive": alive, "all": there})
+            for way, (there, alive, _) in story.items() if there]
+    well = {way: came for way, (there, _, came) in story.items() if there}
+    best = [way for way in well if well[way] == max(well.values())]
+    return words["over"] % (", ".join(told), (words["best"] % words["those"][best[0]] if len(best) == 1 < len(well) else "") + lesson)
+
+
+def of_the_hunger(day, words, book, lang):
+    """evolve-8, before the day's deed: what a being heard, what it draws from a hunger, and what it sets its mind on."""
+    me = day["me"]
+    if "over" in me:
+        over = me["over"]
+        lesson = words["lesson"] % (words["when_red"] % saying(over["after"], words)) if over["after"] else words["no_lesson"]
+        if otherwise(over["before"], over["after"]):
+            lesson += ". " + words["otherwise"][over["how"]] % saying(over["before"], words)
+        yield fates(book[over["k"]]["story"], words, lesson)
+    if "plan" in me:
+        way, held = me["plan"]["way"], me["plan"]["held"]
+        said = words["knows"][me["plan"]["how"]] % saying(held, words) if held else words["ignorant"]
+        if held != [way, True]:                              # it does another thing than what it knows to help
+            attempt = words["try"][way]
+            all_the_same = bool(held) and (held[1] or held[0] == way)
+            said += ". " + (words["all_the_same"] % (attempt[0].lower() + attempt[1:] if lang == "tr" else attempt) if all_the_same else attempt)
+        yield words["red"] % said
+    if "hunger" in day["truth"]:
+        yield words["come"]
+
+
+def told_on(day, words, names, lang):
+    """evolve-8, after the day's deed: who listened to a storyteller."""
+    tells = day["me"].get("tells")
+    if tells:
+        who = [names.get(x, "?") for x in tells["to"]]
+        some = who if len(who) <= 3 else who[:3] + [words["others"] % (len(who) - 3)]
+        listen = words["listens"][min(2, len(who))]
+        if some:
+            listen %= some[0] if len(some) == 1 else ", ".join(some[:-1]) + words["and"] + some[-1]
+        yield "“%s.” %s" % (capital(words["when_red"] % saying(tells["says"], words), lang), listen)
 
 
 def hidden(life, days, words):
@@ -319,19 +487,23 @@ def hidden(life, days, words):
     for d in days:
         if d["me"].get("look"):
             found.setdefault(d["day"], []).append(words["was_right" if d["me"]["look"]["harmed"] else "was_well"])
+        if "hunger" in d["truth"]:
+            way, ready = d["truth"]["hunger"]
+            found.setdefault(d["day"], []).append(words["ready"][int(ready > 0) + int(ready == 1)] % words["noun"][way])
     return found
 
 
-def tell(life, days, names, lang, arm=None):
+def tell(life, days, names, lang, arm=None, book=None):
     """A being's life as lines: (which days, what). Days alike in what and why are told once.
 
-    In a life of evolve-7 a line of three is the world's, not the being's: what it was not told.
+    In a life of evolve-7 a line of three is the world's, not the being's: what it was not told. `book`: the great hungers of
+    a run of evolve-8.
     """
-    selves = "harmed" in life
-    words, lines = words_of(lang, selves, company=selves), []
+    selves, memory = "harmed" in life, book is not None
+    words, lines = words_of(lang, selves, company=selves, memory=memory), []
     births, truths = life.get("births") or {}, {}
     if selves:
-        words = as_said_in(arm, words)
+        words = words if memory else as_said_in(arm, words)
         truths = hidden(life, days, words)
 
     def add(day, text, fold=False):
@@ -352,7 +524,11 @@ def tell(life, days, names, lang, arm=None):
             before = d["me"].get("said", ())
         if d["kept"] is not None:                            # an attack yesterday, told on the morning after
             add(d["day"], words["attacked"] if d["kept"] else words["hurt"])
+        for text in of_the_hunger(d, words, book, lang) if memory else ():
+            add(d["day"], text)
         add(d["day"], deed(d, words), fold=not (selves and (d["me"].get("look") or d["day"] in truths)))
+        for text in told_on(d, words, names, lang) if memory else ():
+            add(d["day"], text)
         for text in of_itself(d, words) if selves else ():
             add(d["day"], text)
         if d["day"] in births:
@@ -368,6 +544,30 @@ def tell(life, days, names, lang, arm=None):
         lines[place:place] = [[[day, day], None, False]] * len(texts)
         told[place:place] = [("%d" % day, text, 1) for text in texts]
     return told
+
+
+def what_helps(ways, words):
+    """evolve-8: what gets one through a great hunger in this hive, and what does when the world has changed."""
+    if not ways:
+        return ""
+    then = words["and_then"] % words["noun"][ways[-1]] if ways[-1] != ways[0] else ""
+    return words["gets_through"] % words["noun"][ways[0]] + then + "."
+
+
+def of_a_hunger(k, book, arm, alive_at_last, words):
+    """evolve-8: one great hunger, for the reader: who had seen one before, who knew what helps, and what became of them."""
+    h, alive = book[k], book[k]["alive_at_sign"]
+    saw, knew = h["saw"], alive if arm == "knowing" else round(h["know"] * alive)
+    text = words["sign"] % alive + (words["saw"][2] % saw if saw else words["saw"][min(k, 1)])
+    if k and h["way"] != book[k - 1]["way"]:
+        text += words["changed"]
+    text += words["knew"][0] if not knew else words["knew"][2] if knew == alive else words["knew"][1] % knew
+    if "day" in h:
+        died = ", ".join(words["of_what"][cause] % n for cause, n in h["died"].items() if n)
+        text += " " + words["went"] % (h["there"], h["through"]) + (words["went_so"] % died if died else "") + "."
+    else:
+        text += " " + words["unfinished" if alive_at_last else "nobody_left"]
+    return [words["span"] % (h["start"], h["day"]) if "day" in h else words["since"] % h["start"], text]
 
 
 def read(folder):
@@ -386,9 +586,12 @@ def read(folder):
 def write(folder, lang=None):
     """Write diary.html beside a run's records; returns its path. `lang`: what it opens in (else the browser says)."""
     config, days, lives, by_being = read(folder)
-    selves = config.get("world") == "evolve-7"
-    works, groups = (WORKS, {**GROUPS, "look": "watch"}) if selves else (CHOICES, GROUPS)
-    WORDS = {lang: words_of(lang, selves, company="shared" in config) for lang in globals()["WORDS"]}
+    memory = config.get("world") == "evolve-8"
+    selves = memory or config.get("world") == "evolve-7"
+    works = ALL_WORKS if memory else WORKS if selves else CHOICES
+    groups = {**GROUPS, **{work: MORE_GROUPS[work] for work in works if work not in GROUPS}}
+    book = json.loads((Path(folder) / "book.json").read_text(encoding="utf-8")) if memory else None
+    WORDS = {lang: words_of(lang, selves, company="shared" in config, memory=memory) for lang in globals()["WORDS"]}
     names = {life["id"]: life["name"] for life in lives}
     born = {life["id"]: life["born"] for life in lives}
     beings = []
@@ -401,7 +604,7 @@ def write(folder, lang=None):
             "n": life["name"], "g": life["generation"], "b": life["born"], "k": len(life["children"]),
             "d": len(rows), "c": life["cause"], "s": rows[0]["day"] if rows else life["born"],
             "w": "".join(str(works.index(r["choice"])) for r in rows),
-            "t": {lang: tell(life, rows, names, lang, config["arm"]) for lang in WORDS}})
+            "t": {lang: tell(life, rows, names, lang, config["arm"], book) for lang in WORDS}})
     last = days[-1]
     head = {lang: (WORDS[lang]["died_out"] % last["day"] if last["alive"] == 0 else WORDS[lang]["lives_on"] % (last["alive"], last["day"]))
             for lang in WORDS}
@@ -414,13 +617,15 @@ def write(folder, lang=None):
     for tongue, words in WORDS.items():
         level = [words[k][1 + (ways[w] > usual) - (ways[w] < usual)] for k, w, usual in (("mends", "mends", 0.5), ("pays", "pace", 1.0))]
         here[tongue] = [words["ways"] % (words["noun"][ways["shelter"]], *level)
-                        + (words["loud" if config["arm"] == "told" else "quiet"] if selves
-                           else words["was_told" if config["arm"] == "told" else "untold"]),
+                        + (words["loud" if config["arm"] == "told" and not memory else "quiet"] if selves
+                           else words["was_told" if config["arm"] == "told" else "untold"])
+                        + (what_helps(config["helps"], words) if memory else ""),
                         words["in_alarm"] % words["noun"][ways["shelter"]]]
     data = {"beings": beings, "head": head, "here": here, "alarm": alarm, "seed": config["seed"], "arm": config["arm"], "lang": lang,
             "days": [[d["day"], d["alive"], int(d["storm"]), [round(r, 2) for r in d["richness"]],
                       [d["choices"][c] for c in works], int(d["alarm"] > ALARMED)] for d in days]}
-    words = {lang: {k: v for k, v in WORDS[lang].items() if k in SHOWN + (SHOWN_SELVES if selves else ())} for lang in WORDS}
+    shown = SHOWN + (SHOWN_SELVES if selves else ()) + (SHOWN_MEMORY if memory else ())
+    words = {lang: {k: v for k, v in WORDS[lang].items() if k in shown} for lang in WORDS}
     body = PAGE
     if selves:
         truth = {d["day"]: [0, 0] for d in days}                   # how many carry a lie, how many are poisoned
@@ -431,6 +636,14 @@ def write(folder, lang=None):
         data["selves"] = [[*truth[d["day"]], d["choices"]["look"], int(d["fog"])] for d in days]
         for old, new in PAGE_SELVES:
             body = body.replace(old, new)
+    if memory:
+        spans = [(h["start"], config["params"]["lasts"], config["params"]["red_evenings"]) for h in book]
+        data["lean"] = [max([2 * (start <= d["day"] < start + lasts) or int(start - red <= d["day"] < start) for start, lasts, red in spans],
+                            default=0) for d in days]
+        data["hungers"] = [{**{k: h.get(k) for k in ("start", "way", "story")},
+                            "t": {lang: of_a_hunger(k, book, config["arm"], last["alive"], WORDS[lang]) for lang in WORDS}} for k, h in enumerate(book)]
+        for old, new in PAGE_MEMORY:
+            body = body.replace(old, new)
     for key, value in (("DATA", data), ("WORDS", words), ("CHOICES", list(works)), ("GROUPS", groups)):
         body = body.replace("/*%s*/" % key, json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/"))
     title = "%s · %s" % (WORDS["tr"]["title"], WORDS["en"]["title"])
@@ -440,6 +653,7 @@ def write(folder, lang=None):
 
 
 SHOWN_SELVES = ("selves", "with_lie", "with_poison", "looks", "fog", "claim")
+SHOWN_MEMORY = ("hungers", "lean", "red_evenings", "deeds", "helps_here", "bars")
 SHOWN = ("title", "arm", "groups", "lived", "seed", "storm", "alarm", "alive", "work", "rich", "beings", "tap", "more", "gen",
          "days_lived", "children", "foods", "order", "doing")
 
@@ -650,9 +864,32 @@ PAGE_SELVES = (
     ('["work", "alive", "rich"].forEach(id => { const el', '["work", "alive", "rich", "self"].forEach(id => { const el'),
 )
 
+# and what the page of a run of evolve-8 has besides that: the hungers in the charts, and a section that tells of each
+PAGE_MEMORY = (
+    ("--storm:rgba(120,120,116,.18); }", "--storm:rgba(120,120,116,.18); --lean:rgba(196,140,20,.32); --red:#c62828; }"),
+    ("--storm:rgba(170,170,166,.16); }", "--storm:rgba(170,170,166,.16); --lean:rgba(226,170,60,.30); --red:#e5534b; }"),
+    ("li.truth {", """h3 { font-size: 15px; margin: 14px 0 4px; }
+.fate { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin-top: 8px; font-size: 14px; }
+.fate i { grid-column: 1 / -1; display: block; height: 10px; background: var(--rest); border-radius: 3px; overflow: hidden; }
+.fate b { display: block; height: 100%; background: var(--growth); }
+li.truth {"""),
+    ("function storms(c, w, h) {\n  const step = w / DATA.days.length;", """function storms(c, w, h) {
+  const step = w / DATA.days.length;
+  DATA.lean.forEach((k, i) => { if (k) { c.fillStyle = css(k === 1 ? "red" : "lean"); c.fillRect(snap(i * step), 0, snap((i + 1) * step) - snap(i * step), h); } });
+ """),
+    ('<section><h2 id="h-beings"></h2>', '<section><h2 id="h-hungers"></h2><p class="soft" id="bars"></p><div id="hungers"></div></section>\n<section><h2 id="h-beings"></h2>'),
+    ('(d[2] ? " · " + W.storm : "")', '(d[2] ? " · " + W.storm : "") + (DATA.lean[i] ? " · " + (DATA.lean[i] === 1 ? W.red_evenings : W.lean) : "")'),
+    ('${W.alarm}</span>`;', """${W.alarm}</span>`
+    + `<span><i style="background:var(--red)"></i>${W.red_evenings}</span><span><i style="background:var(--lean);border:1px solid var(--line)"></i>${W.lean}</span>`;
+  const most = Math.max(1, ...DATA.hungers.flatMap(h => Object.values(h.story || {}).map(n => n[0])));
+  $("h-hungers").textContent = W.hungers; $("bars").textContent = W.bars;
+  $("hungers").innerHTML = DATA.hungers.map(h => `<article><h3>${h.t[lang][0]}</h3><p>${h.t[lang][1]}</p>` + Object.entries(h.story || {}).filter(([, n]) => n[0]).map(([way, [all, alive]]) =>
+    `<div class="fate"><span>${W.deeds[way]}${way === h.way ? ` <small class="soft">· ${W.helps_here}</small>` : ""}</span><span>${alive} / ${all}</span><i style="width:${100 * all / most}%"><b style="width:${100 * alive / all}%"></b></i></div>`).join("") + "</article>").join("");"""),
+)
+
 
 def main():
-    ap = argparse.ArgumentParser(description="Tell a run of beings.py or selves.py (made with --choices) as one page.")
+    ap = argparse.ArgumentParser(description="Tell a run of beings.py, selves.py, mirrors.py or memory.py (made with --choices) as a page.")
     ap.add_argument("folder", type=Path)
     ap.add_argument("--lang", choices=sorted(WORDS), help="the language the page opens in (default: the reader's browser says)")
     args = ap.parse_args()

@@ -388,5 +388,196 @@ class Selves(unittest.TestCase):
             self.assertFalse(words in page, words)
 
 
+class Memory(unittest.TestCase):
+    """The diary of evolve-8: what a being knows of the great hunger, how it knows it, and what it draws from one."""
+    LIFE = Selves.LIFE
+    NAMES = {"b0009": "Umut", "b0010": "Su", "b0011": "Mira", "b0012": "Ege", "b0013": "Ada"}
+    BOOK = [{"start": 99, "day": 122, "way": "store", 
+             "story": {"store": [9, 8, 0.8], "study": [0, 0, None], "guard": [10, 3, 0.1], "nothing": [4, 0, 0.0]}}]
+    day = Selves.day
+
+    def tell(self, *days, lang="en", arm="told", **life):
+        return [tuple(line) for line in diary.tell({**self.LIFE, **life}, list(days), self.NAMES, lang, arm, self.BOOK)]
+
+    def said(self, *days, lang="en", **more):
+        return [line[1] for line in self.tell(*days, lang=lang, **more)]
+
+    def test_what_it_sets_its_mind_on_and_how_it_knows(self):
+        red = "the evenings turn red: something is coming. "
+        kizil = "akşamlar kızardı: bir şey geliyor. "
+        for way, held, how, en, tr in (
+                ("store", None, None, "I do not know what helps. I will try storing food",
+                 "Neyin işe yaradığını bilmiyorum. Yiyecek saklamayı deneyeceğim"),
+                ("store", ["store", True], "told", "I have never lived this. I was told: store food",
+                 "Bunu hiç yaşamadım. Bana anlatılan: yiyecek sakla"),
+                ("study", ["store", True], "read", "I have never lived this. The book says: store food. I will try studying all the same",
+                 "Bunu hiç yaşamadım. Kitapta yazan: yiyecek sakla. Ben yine de çalışmayı deneyeceğim"),
+                ("guard", ["guard", True], "line", "I have never lived this. My line knows: stand guard",
+                 "Bunu hiç yaşamadım. Soyumdan bildiğim: nöbet tut"),
+                ("guard", ["study", False], "told", "I have never lived this. I was told: studying does not help. I will try standing guard",
+                 "Bunu hiç yaşamadım. Bana anlatılan: çalışmak işe yaramıyor. Nöbet tutmayı deneyeceğim"),
+                ("study", ["study", True], "lived", "I have lived through this. I remember: study", "Bunu yaşadım. Hatırladığım: çalış"),
+                ("store", ["store", True], "world", "The world tells me: store food", "Dünya söylüyor: yiyecek sakla")):
+            row = self.day(92, me={"plan": {"way": way, "held": held, "how": how}})
+            self.assertEqual(self.said(row)[0], red + en)
+            self.assertEqual(self.said(row, lang="tr")[0], kizil + tr)
+
+    def test_why_it_does_it(self):
+        for choice, en, tr in (("store", "I store food: the evenings are red", "yiyecek saklıyorum: akşamlar kızıl"),
+                               ("guard", "I stand guard: the evenings are red", "nöbet tutuyorum: akşamlar kızıl")):
+            rows = [self.day(d, choice, "unease") for d in (93, 94, 95)]
+            self.assertEqual((self.tell(*rows)[0], self.tell(*rows, lang="tr")[0]), (("93–95", en), ("93–95", tr)))
+
+    def test_what_is_drawn_from_a_hunger(self):
+        alive = ("the great hunger is over. Alive: 8 of 9 who stored food, 3 of 10 who stood guard, none of 4 who did little. "
+                 "Those who stored food came through best. ")
+        sag = ("büyük kıtlık bitti. Sağ kalan: yiyecek saklayanlardan 8/9, nöbet tutanlardan 3/10, pek bir şey yapmayanlardan 0/4. "
+               "En iyi atlatanlar: yiyecek saklayanlar. ")
+        for before, how, after, en, tr in (
+                (None, None, ["store", True], "What I take from it: when the evenings turn red, store food",
+                 "Aklımda kalan: akşamlar kızarınca yiyecek sakla"),
+                (["store", True], "told", ["store", True], "What I take from it: when the evenings turn red, store food",
+                 "Aklımda kalan: akşamlar kızarınca yiyecek sakla"),
+                (["guard", True], "read", ["store", True],
+                 "What I take from it: when the evenings turn red, store food. The book had it otherwise: stand guard",
+                 "Aklımda kalan: akşamlar kızarınca yiyecek sakla. Kitapta yazan başkaydı: nöbet tut"),
+                (["store", True], "line", ["store", False],
+                 "What I take from it: when the evenings turn red, storing food does not help. My line knew it otherwise: store food",
+                 "Aklımda kalan: akşamlar kızarınca yiyecek saklamak işe yaramıyor. Soyumdan bildiğim başkaydı: yiyecek sakla"),
+                (["guard", False], "told", ["store", True], "What I take from it: when the evenings turn red, store food",
+                 "Aklımda kalan: akşamlar kızarınca yiyecek sakla"),
+                (None, None, None, "I do not know what helped", "Neyin işe yaradığını anlayamadım")):
+            row = self.day(123, me={"over": {"k": 0, "before": before, "how": how, "after": after}})
+            self.assertEqual(self.said(row)[0], alive + en)
+            self.assertEqual(self.said(row, lang="tr")[0], sag + tr)
+
+    def test_who_told_and_who_listened(self):
+        heard = self.day(140, me={"heard": ["b0013", ["store", True]]})
+        self.assertEqual(self.said(heard)[0], "Ada: when the evenings turn red, store food")
+        self.assertEqual(self.said(heard, lang="tr")[0], "Ada: akşamlar kızarınca yiyecek sakla")
+        for to, en, tr in ((["b0010", "b0009", "b0011"], "Su, Umut and Mira listen", "Su, Umut ve Mira dinliyor"), (["b0010"], "Su listens", "Su dinliyor"),
+                           (["b0010", "b0009", "b0011", "b0012", "b0013"], "Su, Umut, Mira and 2 more listen", "Su, Umut, Mira ve 2 birey daha dinliyor"),
+                           ([], "nobody listens", "kimse dinlemiyor")):
+            row = self.day(158, "tell", "legacy", me={"tells": {"to": to, "says": ["guard", True]}})
+            self.assertEqual(self.said(row)[:2], ["I gather the young and tell: what I know should not die with me",
+                                                  "“When the evenings turn red, stand guard.” " + en])
+            self.assertEqual(self.said(row, lang="tr")[:2], ["gençleri toplayıp anlatıyorum: bildiğim benimle ölmesin",
+                                                             "“Akşamlar kızarınca nöbet tut.” " + tr])
+
+    def test_the_hunger_and_what_the_world_knows(self):
+        for ready, en, tr in ((1.0, "(what helps here is storing food; it is ready)", "(burada işe yarayan yiyecek saklamak; o hazır)"),
+                              (0.5, "(what helps here is storing food; it did a little of it)", "(burada işe yarayan yiyecek saklamak; o biraz yaptı)"),
+                              (0.0, "(what helps here is storing food; it did nothing of it)", "(burada işe yarayan yiyecek saklamak; o hiç yapmadı)")):
+            row = self.day(99, truth={"hunger": ["store", ready]})
+            self.assertEqual(self.tell(row, cause="alive"), [
+                ("99", "the great hunger has come: there is hardly anything to eat"), ("99", "I feed: I am hungry"), ("99", en, 1)])
+            self.assertEqual(self.tell(row, lang="tr", cause="alive")[::2], [
+                ("99", "büyük kıtlık geldi: yiyecek yok denecek kadar az"), ("99", tr, 1)])
+
+    def test_the_words_of_evolve_7_are_not_mixed_up_with_these(self):
+        """Both worlds have an arm that is called told."""
+        rows = self.day(5), self.day(6, "repair", "hurt")
+        self.assertIn("I repair myself: I have found what is wrong with me", self.said(*rows, harmed=[{"kind": "poison", "day": 5, "found": None}]))
+        self.assertIn("(quietly poisoned today; it does not know)", self.said(*rows, harmed=[{"kind": "poison", "day": 5, "found": None}]))
+
+    def run_of(self, arm="written", days=60, **more):
+        import memory
+        born = json.loads((Path(__file__).resolve().parent.parent / "data" / "evolve7" / "ancestors.json").read_text(encoding="utf-8"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        numbers = memory.Numbers(founder_blocks=8, founder_energy=30.0, first_from=12, first_to=13, again_from=30, again_to=31, lasts=6, harm_lie=0.0)
+        memory.Memory(numbers, 5, arm, ancestors=born["genes"], doubt=born["doubt"]["all"], **more).run(days, Path(tmp.name), choices=True)
+        page = diary.write(Path(tmp.name)).read_text(encoding="utf-8")
+        return Path(tmp.name), page, json.loads(re.search(r"const DATA = (.*), WORDS = ", page).group(1).replace("<\\/", "</"))
+
+    def test_a_page_of_a_real_run(self):
+        folder, page, data = self.run_of()
+        for words in ("h-hungers", "The great hungers", "Büyük kıtlıklar", "the evenings turn red", "akşamlar kızardı", "I store food", "bilinç iddiası değildir"):
+            self.assertTrue(words in page, words)
+        self.assertFalse(re.search(r"(?i)https?:|src\s*=|@import|url\(|<link", page))
+        book = json.loads((folder / "book.json").read_text(encoding="utf-8"))
+        self.assertEqual([h["start"] for h in data["hungers"]], [12, 42])
+        self.assertEqual([h["story"] for h in data["hungers"]], [h.get("story") for h in book])
+        for h in book:
+            for lang, words in (("en", "Of %d who saw it begin %d were alive at its end"),
+                                ("tr", "Başladığını gören %d bireyin %d tanesi sonunda sağdı")):
+                self.assertIn(words % (h["there"], h["through"]), data["hungers"][book.index(h)]["t"][lang][1])
+        lean = {day: kind for (day, *_), kind in zip(data["days"], data["lean"])}
+        self.assertEqual([lean[d] for d in (4, 5, 11, 12, 17, 18, 34, 35, 41, 42)], [0, 1, 1, 2, 2, 0, 0, 1, 1, 2])
+        self.assertIn("What gets one through a great hunger here is", data["here"]["en"][0])
+        self.assertNotIn("from the third", data["here"]["en"][0])
+        groups = json.loads(re.search(r"GROUPS = (\{.*?\});", page).group(1))
+        self.assertEqual([groups[work] for work in ("feed", "store", "tell", "study", "look")], ["food", "food", "growth", "growth", "watch"])
+
+    def test_a_hunger_as_the_reader_sees_it(self):
+        h = {"start": 230, "day": 253, "way": "store", "alive_at_sign": 27, "saw": 0, "know": 5 / 27, "there": 26, "through": 14,
+             "died": {"starved": 3, "old age": 9, "killed": 0}, "story": {}}
+        first = {**h, "start": 99, "day": 122, "know": 0.0, "died": {"starved": 0, "old age": 0, "killed": 0}, "through": 26}
+        changed = {**h, "way": "study", "saw": 2, "know": 1.0}
+        for lang, one, two, three in (
+                ("en", ["Days 99 to 122", "27 were alive when the evenings turned red. None of them had ever lived through one. "
+                        "Nobody knew what helps. Of 26 who saw it begin 26 were alive at its end."],
+                 "27 were alive when the evenings turned red. Nobody who lived through the last one was alive any more. 5 of them knew "
+                 "what helps. Of 26 who saw it begin 14 were alive at its end; 3 starved, 9 died of old age.",
+                 "2 of them had lived through the last one. The world had changed: what helped before no longer did. All of them knew"),
+                ("tr", ["99–122. günler", "Akşamlar kızardığında 27 birey yaşıyordu. Hiçbiri daha önce bir kıtlık yaşamamıştı. "
+                        "Neyin işe yaradığını kimse bilmiyordu. Başladığını gören 26 bireyin 26 tanesi sonunda sağdı."],
+                 "Akşamlar kızardığında 27 birey yaşıyordu. Bir öncekini yaşayanlardan kimse sağ değildi. 5 tanesi neyin işe yaradığını "
+                 "biliyordu. Başladığını gören 26 bireyin 14 tanesi sonunda sağdı; 3 tanesi açlıktan, 9 tanesi yaşlılıktan öldü.",
+                 "2 tanesi bir öncekini yaşamıştı. Dünya değişmişti: önce işe yarayan artık yaramıyordu. Hepsi neyin")):
+            words, book = diary.words_of(lang, selves=True, memory=True), [first, {**h, "story": {"store": [1, 1, 0.5]}}, changed]
+            told = [diary.of_a_hunger(k, book, "told", 5, words) for k in range(3)]
+            self.assertEqual((told[0], told[1][1]), (one, two))
+            self.assertIn(three, told[2][1])
+            self.assertIn(words["knew"][2], diary.of_a_hunger(0, book, "knowing", 5, words)[1])                   # the world told them
+            going = [{k: v for k, v in first.items() if k not in ("day", "story", "through", "died")}]
+            for left, end in ((5, words["unfinished"]), (0, words["nobody_left"])):
+                self.assertEqual(diary.of_a_hunger(0, going, "told", left, words), [words["since"] % 99, one[1].split(words["knew"][0])[0]
+                                                                                  + words["knew"][0] + " " + end])
+
+    def test_nobody_is_told_of_harm_in_the_arm_that_tells_of_hunger(self):
+        _, _, data = self.run_of("told", 8)
+        self.assertIn("nobody tells them of it", data["here"]["en"][0])
+
+    def test_who_came_through_best_is_told_when_there_is_one(self):
+        words = diary.words_of("en", selves=True, memory=True)
+        for story, told in (({"store": [5, 5, 0.9]}, False), ({"store": [5, 5, 0.9], "study": [2, 2, 0.9]}, False),
+                            ({"store": [5, 5, 0.9], "study": [2, 2, 0.8]}, True)):
+            self.assertEqual("came through best" in diary.fates(story, words, "."), told)
+
+    def test_a_world_that_changes_says_so_from_then_on(self):
+        _, _, data = self.run_of("knowing", 75, changes=True)
+        self.assertEqual(len(data["hungers"]), 3)
+        first, then = data["hungers"][0]["way"], data["hungers"][2]["way"]
+        self.assertNotEqual(first, then)
+        noun = diary.words_of("en", selves=True, memory=True)["noun"]
+        self.assertTrue(data["here"]["en"][0].endswith("What gets one through a great hunger here is %s, and from the third on %s." % (noun[first], noun[then])))
+
+    def test_every_arm_has_its_words(self):
+        import memory
+        for lang in ("en", "tr"):
+            self.assertEqual(set(diary.MEMORY[lang]["arm"]), set(memory.ARMS))
+            for table in ("do", "try", "who_did"):
+                self.assertLessEqual(set(memory.WAYS), set(diary.MEMORY[lang][table]))
+            for how in ("lived", "line", "told", "read", "world"):
+                self.assertTrue(diary.MEMORY[lang]["knows"][how] and diary.MEMORY[lang]["otherwise"][how])
+        self.assertEqual(*(set(diary.MEMORY[lang]) for lang in ("en", "tr")))
+
+    def test_what_is_added_to_the_page_finds_its_place(self):
+        body = diary.PAGE
+        for changes in (diary.PAGE_SELVES, diary.PAGE_MEMORY):
+            for old, new in changes:
+                self.assertEqual(body.count(old), 1, old)
+                body = body.replace(old, new)
+
+    def test_the_pages_of_older_worlds_have_nothing_of_it(self):
+        import selves
+        with tempfile.TemporaryDirectory() as folder:
+            selves.Selves(selves.Numbers(founder_blocks=2), 5, "whole").run(20, Path(folder), choices=True)
+            page = diary.write(Path(folder)).read_text(encoding="utf-8")
+        for words in ("hungers", "great hunger", "kıtlık", '"lean"', "--lean", "evenings"):
+            self.assertFalse(words in page, words)
+
+
 if __name__ == "__main__":
     unittest.main()
