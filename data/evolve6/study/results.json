@@ -1,0 +1,161 @@
+{
+ "tests": [
+  {
+   "family": "main",
+   "name": "whole - instinct, where studying shelters",
+   "hives": 50,
+   "mean": 2470.56,
+   "sd": 1307.340565219862,
+   "median": 2227.5,
+   "interval": [
+    2120.056,
+    2833.961
+   ],
+   "better": 49,
+   "worse": 1,
+   "p": 5.329070518200751e-15,
+   "p_holm": 1.0658141036401503e-14
+  },
+  {
+   "family": "main",
+   "name": "whole - instinct, where guarding shelters",
+   "hives": 50,
+   "mean": 439.68,
+   "sd": 636.4201359068984,
+   "median": 447.5,
+   "interval": [
+    265.519,
+    615.4005
+   ],
+   "better": 38,
+   "worse": 11,
+   "p": 2.187304877665497e-05,
+   "p_holm": 2.187304877665497e-05
+  },
+  {
+   "family": "second",
+   "name": "whole - alone",
+   "hives": 100,
+   "mean": 822.63,
+   "sd": 1601.196185779099,
+   "median": 730.0,
+   "interval": [
+    492.9875,
+    1118.02075
+   ],
+   "better": 75,
+   "worse": 25,
+   "p": 5.856936482825172e-10,
+   "p_holm": 2.342774593130069e-09
+  },
+  {
+   "family": "second",
+   "name": "whole - deaf",
+   "hives": 100,
+   "mean": 1034.03,
+   "sd": 1347.315111320258,
+   "median": 1009.5,
+   "interval": [
+    756.0875,
+    1280.98025
+   ],
+   "better": 91,
+   "worse": 9,
+   "p": 1.6069492136186793e-19,
+   "p_holm": 9.641695281712076e-19
+  },
+  {
+   "family": "second",
+   "name": "knowing - instinct, where studying shelters",
+   "hives": 50,
+   "mean": 2568.92,
+   "sd": 1316.4098028272167,
+   "median": 2450.5,
+   "interval": [
+    2217.777,
+    2935.528999999999
+   ],
+   "better": 50,
+   "worse": 0,
+   "p": 1.7763568394002505e-15,
+   "p_holm": 8.881784197001252e-15
+  },
+  {
+   "family": "second",
+   "name": "whole - knowing, where studying shelters",
+   "hives": 50,
+   "mean": -98.36,
+   "sd": 752.09877119475,
+   "median": -133.5,
+   "interval": [
+    -306.0015,
+    105.16049999999996
+   ],
+   "better": 19,
+   "worse": 31,
+   "p": 0.326582193868429,
+   "p_holm": 0.653164387736858
+  },
+  {
+   "family": "second",
+   "name": "careless - instinct, where studying shelters",
+   "hives": 50,
+   "mean": 200.5,
+   "sd": 941.4864983262438,
+   "median": 231.0,
+   "interval": [
+    -54.561,
+    462.7279999999993
+   ],
+   "better": 28,
+   "worse": 22,
+   "p": 0.16220503162313804,
+   "p_holm": 0.4866150948694141
+  },
+  {
+   "family": "second",
+   "name": "whole - fixed",
+   "hives": 100,
+   "mean": 398.33,
+   "sd": 2061.6995198626837,
+   "median": -1.0,
+   "interval": [
+    37.3545,
+    835.6154999999995
+   ],
+   "better": 49,
+   "worse": 50,
+   "p": 0.45415408747371816,
+   "p_holm": 0.653164387736858
+  },
+  {
+   "family": "second",
+   "name": "told - fixed",
+   "hives": 100,
+   "mean": 1597.31,
+   "sd": 2175.037608847026,
+   "median": 1093.5,
+   "interval": [
+    1212.6295,
+    2056.5405
+   ],
+   "better": 92,
+   "worse": 8,
+   "p": 8.052061031771912e-26,
+   "p_holm": 5.636442722240338e-25
+  }
+ ],
+ "mixture": {
+  "hives": 100,
+  "mean": 1455.12,
+  "sd": 1444.97096038766,
+  "median": 1399.0,
+  "interval": [
+   1182.48825,
+   1745.0919999999996
+  ],
+  "better": 87,
+  "worse": 12,
+  "p": 4.727347483605562e-19
+ }
+}

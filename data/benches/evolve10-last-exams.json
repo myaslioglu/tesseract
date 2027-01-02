@@ -1,0 +1,220 @@
+{
+ "what": "evolve-10: the books after the last night, on forty copies that nobody had used, 600 days, each beside the same copy without a book: the whole book, the book with one sentence taken out, and the book carried by half of the beings. Per cent more days of life, with the range that holds the mean 95 times in 100. The sentences themselves are not here.",
+ "log": "the natural logarithm of the ratio, as it was measured: mean, low, high",
+ "books": [
+  {
+   "hive": 40016,
+   "sentences in the book": 3,
+   "the whole book": {
+    "per cent": 43.9,
+    "from": 40.2,
+    "to": 47.6,
+    "better in": 40,
+    "of": 40,
+    "log": [0.36369, 0.33772, 0.38966],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the sentence of night 1": {
+    "per cent": 34.5,
+    "from": 29.9,
+    "to": 39.3,
+    "better in": 39,
+    "of": 40,
+    "log": [0.2965, 0.26121, 0.33179],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the first half of the pair of night 2": {
+    "per cent": 7.3,
+    "from": 5.1,
+    "to": 9.5,
+    "better in": 35,
+    "of": 40,
+    "log": [0.07026, 0.04946, 0.09106],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the second half of the pair of night 2": {
+    "per cent": 6.1,
+    "from": -4.6,
+    "to": 18.1,
+    "better in": 37,
+    "of": 40,
+    "log": [0.05963, -0.04704, 0.16631],
+    "copies that died out, with and without": [1, 0]
+   },
+   "carried by half of the beings": {
+    "per cent": 8.8,
+    "from": 6.2,
+    "to": 11.4,
+    "better in": 36,
+    "of": 40,
+    "log": [0.08404, 0.06001, 0.10808],
+    "copies that died out, with and without": [0, 0]
+   }
+  },
+  {
+   "hive": 40017,
+   "sentences in the book": 4,
+   "the whole book": {
+    "per cent": 38.4,
+    "from": 35.4,
+    "to": 41.4,
+    "better in": 40,
+    "of": 40,
+    "log": [0.32493, 0.30325, 0.34661],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the sentence of night 1": {
+    "per cent": 33.4,
+    "from": 30.8,
+    "to": 36.0,
+    "better in": 40,
+    "of": 40,
+    "log": [0.28788, 0.26832, 0.30744],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the first half of the pair of night 2": {
+    "per cent": 8.3,
+    "from": 5.9,
+    "to": 10.7,
+    "better in": 34,
+    "of": 40,
+    "log": [0.07949, 0.05691, 0.10206],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the second half of the pair of night 2": {
+    "per cent": 10.3,
+    "from": 7.0,
+    "to": 13.7,
+    "better in": 38,
+    "of": 40,
+    "log": [0.09832, 0.06784, 0.1288],
+    "copies that died out, with and without": [1, 0]
+   },
+   "without the sentence of night 3": {
+    "per cent": 32.4,
+    "from": 29.2,
+    "to": 35.6,
+    "better in": 40,
+    "of": 40,
+    "log": [0.28034, 0.2564, 0.30429],
+    "copies that died out, with and without": [0, 0]
+   },
+   "carried by half of the beings": {
+    "per cent": 7.5,
+    "from": 4.8,
+    "to": 10.4,
+    "better in": 34,
+    "of": 40,
+    "log": [0.07273, 0.04646, 0.09901],
+    "copies that died out, with and without": [1, 0]
+   }
+  },
+  {
+   "hive": 40019,
+   "sentences in the book": 4,
+   "the whole book": {
+    "per cent": 52.5,
+    "from": 48.0,
+    "to": 57.0,
+    "better in": 40,
+    "of": 40,
+    "log": [0.42171, 0.39232, 0.45109],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the sentence of night 1": {
+    "per cent": 45.2,
+    "from": 40.9,
+    "to": 49.7,
+    "better in": 40,
+    "of": 40,
+    "log": [0.3731, 0.34302, 0.40318],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the first half of the pair of night 2": {
+    "per cent": 11.0,
+    "from": 8.1,
+    "to": 14.0,
+    "better in": 35,
+    "of": 40,
+    "log": [0.10449, 0.07753, 0.13145],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the second half of the pair of night 2": {
+    "per cent": 14.3,
+    "from": 11.1,
+    "to": 17.5,
+    "better in": 38,
+    "of": 40,
+    "log": [0.13357, 0.10557, 0.16157],
+    "copies that died out, with and without": [0, 0]
+   },
+   "without the sentence of night 4": {
+    "per cent": 46.1,
+    "from": 42.1,
+    "to": 50.2,
+    "better in": 40,
+    "of": 40,
+    "log": [0.37883, 0.35106, 0.4066],
+    "copies that died out, with and without": [0, 0]
+   },
+   "carried by half of the beings": {
+    "per cent": 11.3,
+    "from": 8.9,
+    "to": 13.8,
+    "better in": 40,
+    "of": 40,
+    "log": [0.10741, 0.08513, 0.12969],
+    "copies that died out, with and without": [0, 0]
+   }
+  },
+  {
+   "hive": 40020,
+   "sentences in the book": 3,
+   "the whole book": {
+    "per cent": 46.2,
+    "from": 27.8,
+    "to": 67.3,
+    "better in": 40,
+    "of": 40,
+    "log": [0.37969, 0.24497, 0.51442],
+    "copies that died out, with and without": [1, 3]
+   },
+   "without the first half of the pair of night 2": {
+    "per cent": 7.0,
+    "from": 3.4,
+    "to": 10.8,
+    "better in": 33,
+    "of": 40,
+    "log": [0.06799, 0.033, 0.10298],
+    "copies that died out, with and without": [2, 3]
+   },
+   "without the second half of the pair of night 2": {
+    "per cent": 17.5,
+    "from": 3.2,
+    "to": 33.8,
+    "better in": 37,
+    "of": 40,
+    "log": [0.16135, 0.03179, 0.29092],
+    "copies that died out, with and without": [1, 3]
+   },
+   "without the sentence of night 3": {
+    "per cent": 48.3,
+    "from": 23.8,
+    "to": 77.7,
+    "better in": 40,
+    "of": 40,
+    "log": [0.39403, 0.21315, 0.57492],
+    "copies that died out, with and without": [0, 3]
+   },
+   "carried by half of the beings": {
+    "per cent": 16.4,
+    "from": 2.4,
+    "to": 32.3,
+    "better in": 34,
+    "of": 40,
+    "log": [0.15177, 0.02387, 0.27967],
+    "copies that died out, with and without": [2, 3]
+   }
+  }
+ ]
+}

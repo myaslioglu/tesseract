@@ -1,0 +1,26 @@
+{
+ "what": "evolve-17, tried and not built: a small net that guesses from a riddle which commands its answer needs, judged on 48 riddles of the exam. `each command`: the area under the ROC curve, the mean over the commands, for three seeds; 1 is always right, 0.5 is by lot.",
+ "arms": [
+  {
+   "learned from": "53,608 riddles that the hive had made up itself",
+   "riddles": 53608,
+   "each command": [0.706, 0.729, 0.736],
+   "mean": 0.724,
+   "a command of the answer stood before one that is not in it": [0.765, 0.784, 0.775]
+  },
+  {
+   "learned from": "those, and 32,296 made out of its book",
+   "riddles": 85904,
+   "each command": [0.733, 0.713, 0.745],
+   "mean": 0.73,
+   "a command of the answer stood before one that is not in it": [0.799, 0.778, 0.797]
+  },
+  {
+   "learned from": "those out of its book alone",
+   "riddles": 32296,
+   "each command": [0.717, 0.709, 0.699],
+   "mean": 0.708,
+   "a command of the answer stood before one that is not in it": [0.782, 0.782, 0.774]
+  }
+ ]
+}

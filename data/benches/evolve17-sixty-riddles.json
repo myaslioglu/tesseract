@@ -1,0 +1,27 @@
+{
+ "what": "Sixty riddles by one more writer, each with the three to five examples that a person might write down, and the first hive, 40016, with its book of evolve-16. An answer is right when it is right on eighty fresh rows; every row that the hive asks about is answered by the true rule. Rows asked: for one riddle, the mean over those for which a night had found something. The riddles and the answers themselves are not here.",
+ "at once, by day": {"right": 46, "wrong": 7, "nothing": 7, "told as sure, right and wrong": [40, 2]},
+ "the seven that the day leaves open, up to seven nights": [
+  {"what is told": "whatever the night has found, as before evolve-17", "right": 2, "wrong": 4, "nothing": 1, "nights": 1},
+  {"what is told": "what stands in a look as by day", "right": 2, "wrong": 2, "nothing": 3, "rows asked, mean": 1.8, "most": 5},
+  {"what is told": "and on one row beside those of the look", "right": 2, "wrong": 2, "nothing": 3, "rows asked, mean": 2.5, "most": 6},
+  {"what is told": "and on two rows beside them", "right": 2, "wrong": 1, "nothing": 4, "rows asked, mean": 3.3, "most": 7},
+  {
+   "what is told": "what was right on one row, and on one more after each fall",
+   "right": 2,
+   "wrong": 1,
+   "nothing": 4,
+   "rows asked, mean": 2.7,
+   "most": 7
+  },
+  {"what is told": "the same with whole nights", "right": 2, "wrong": 5, "nothing": 0, "rows asked, mean": 5.9, "most": 8},
+  {"what is told": "as it is built, with whole nights", "right": 2, "wrong": 0, "nothing": 5, "rows asked, mean": 3.3, "most": 6}
+ ],
+ "all sixty, as if the day had found nothing, after one night": [
+  {"what is told": "whatever the night has found, as before evolve-17", "right": 28, "wrong": 31, "nothing": 1},
+  {"what is told": "what stands in a look as by day", "right": 47, "wrong": 8, "nothing": 5},
+  {"what is told": "and on one row beside those of the look", "right": 47, "wrong": 6, "nothing": 7},
+  {"what is told": "and on two rows beside them", "right": 47, "wrong": 6, "nothing": 7},
+  {"what is told": "as it is built", "right": 47, "wrong": 7, "nothing": 6}
+ ]
+}

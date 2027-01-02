@@ -1,0 +1,30 @@
+{
+ "gens": 15,
+ "K": 12,
+ "steps": 800,
+ "seed": 102,
+ "control": "floor",
+ "eras": [
+  3,
+  12,
+  15
+ ],
+ "momentum": 0.9,
+ "arch_mu": 0.3,
+ "max_layers": 6,
+ "rank": "score",
+ "questions": 128,
+ "founder_layers": 2,
+ "kin": 2,
+ "foreign": 0.1,
+ "net": false,
+ "code": {
+  "pill.py": "29be97d59a1d8a86b5d05b62e62ff17095c3a6e0",
+  "world_net.py": "0f1dbb75e7fc1689ac8ccbe9128c1a175595aaea",
+  "commit": "e0d79b2faf267120bcf993e9534955b9e717cfe4",
+  "committed": true
+ },
+ "python": "3.13.18",
+ "numpy": "2.5.3",
+ "started": "2026-11-14T01:37:02Z"
+}

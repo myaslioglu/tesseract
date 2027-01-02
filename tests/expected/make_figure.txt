@@ -1,0 +1,18 @@
+== evolve, seeds [7, 8, 9, 10, 11]
+  first generation at >= 0.95: [4, 4, 5, 5, 4] (mean 4.4)
+  generation 3: 0.82 +- 0.11
+  hunts per run: [11, 14, 14, 19, 5]
+  organisms with 3 layers per run: [7, 0, 0, 0, 4]
+  organisms with 1 layer per run:  [0, 1, 0, 0, 0]
+== drift, seeds [7, 8, 9, 10, 11]
+  first generation at >= 0.95: [4, 4, 6, 4, 5] (mean 4.6)
+  generation 3: 0.83 +- 0.10
+  hunts per run: [2, 8, 6, 15, 3]
+  organisms with 3 layers per run: [0, 0, 2, 0, 2]
+  organisms with 1 layer per run:  [0, 1, 2, 0, 1]
+== train, seeds [7, 8, 9, 10, 11]
+  first generation at >= 0.95: [4, 4, 4, 4, 4] (mean 4.0)
+  generation 3: 0.86 +- 0.02
+  hunts per run: [0, 0, 0, 0, 0]
+  organisms with 3 layers per run: [0, 0, 0, 0, 0]
+  organisms with 1 layer per run:  [0, 0, 0, 0, 0]

@@ -1,0 +1,77 @@
+cff-version: 1.2.0
+message: "If you refer to this work, please cite it as below."
+title: "Tesseract: self-replicating code organisms that evolve their own attention layers"
+type: software
+authors:
+  - family-names: "Yaşlıoğlu"
+    given-names: "Muhsin Murat"
+    orcid: "https://orcid.org/0000-0003-2464-5439"
+    affiliation: "Istanbul University, School of Business"
+    email: "murat@yaslioglu.com"
+version: "2.3.1"
+doi: "10.5281/zenodo.25896947"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25896947"
+    description: "Version 2.3.1, at Zenodo: the public package of the work, with the paper's fifth version"
+  - type: doi
+    value: "10.5281/zenodo.25890230"
+    description: "Version 2.3.0, its record at Zenodo (closed): evolve-7 to evolve-17"
+  - type: doi
+    value: "10.5281/zenodo.25576456"
+    description: "Version 2.2.0, its record at Zenodo (closed): evolve-6, beings that choose, and the paper's fourth version"
+  - type: doi
+    value: "10.5281/zenodo.25315281"
+    description: "Version 2.1.0, its record at Zenodo (closed): the three studies since 2.0.1 and the paper's third version"
+  - type: doi
+    value: "10.5281/zenodo.23831806"
+    description: "All versions (concept DOI); resolves to the newest"
+date-released: "2027-01-02"
+license-url: "https://github.com/myaslioglu/tesseract/blob/master/LICENSE"
+repository-code: "https://github.com/myaslioglu/tesseract"
+abstract: >-
+  An artificial-life system. In its first versions each organism is a file that
+  carries its own genome: an arithmetic expression, or a small transformer with
+  its weights, architecture and replay memory. Organisms earn energy on a
+  Mandelbrot-set habitat, reproduce with mutation, prey on foreign neighbours,
+  and grow new attention layers through a function-preserving morph, beside
+  control arms (random survival, a single brain trained alone). Version 2.0.0
+  adds a world that deepens: every few generations it asks for one more hop of
+  reasoning (k-hop induction). Version 2.1.0 adds three studies planned before
+  their runs: a single brain that adds a layer when it stalls, how much of
+  selection is the ranking, and an immune system that passes its countermeasure
+  sideways as well as to its children, against a growing attacker and a forger.
+  Version 2.2.0 adds beings that choose each day among seven works, from drives
+  that evolved and beliefs they learn from their days and from each other.
+  Version 2.3.0 adds beings to whom harm is done quietly and that can find it
+  out by doubt of their own or by what others say; hives that remember, by
+  birth, stories, storytellers or a book, a danger that nobody alive has seen;
+  and, as engineering with its conditions laid down beforehand and tried on
+  benches, beings that answer a person from their records, a language of
+  sentences that run with a scale apart from the search, a hive that is lived
+  again from a small record to the last digit, a hive that learns to write small
+  programs, and one that reads the machine it lives on.
+  Version 2.3.1 is the public package of all this. It holds the reports, the
+  measured rows and the analysis of every study, the paper in its fifth version, a
+  film, and the programs of versions 1 to 2.1 with the records of their runs. The
+  programs from evolve-6 on (version 2.2.0) are the core of Tesseract; they are
+  the author's and are not in it, and docs/CORE.md says what they are.
+keywords:
+  - artificial life
+  - self-replication
+  - neuroevolution
+  - transformers
+  - induction heads
+  - k-hop induction
+  - predation
+  - kin selection
+  - Mandelbrot set
+  - immune system
+  - horizontal transfer
+  - preregistration
+  - social learning
+  - decision making
+  - cultural transmission
+  - genetic programming
+  - program synthesis
+  - reproducibility

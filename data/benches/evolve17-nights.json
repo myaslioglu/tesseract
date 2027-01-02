@@ -1,0 +1,19 @@
+{
+ "what": "evolve-17: two of the hives in the form that is built, eight nights of 400 million programs each: after every night one exam of 117 riddles at some 140 million programs looked at, and the number of programs in the book. No program of a craft but the one for counting was found in them.",
+ "nights": [
+  {
+   "hive": 40016,
+   "exam": [71, 73, 73, 74, 75, 74, 72, 73],
+   "of": 117,
+   "programs in the book": [127, 131, 133, 133, 134, 136, 136, 137],
+   "programs looked at in the night": [473934536, 476782777, 430735191, 411131366, 422596256, 435514661, 408774026, 419220507]
+  },
+  {
+   "hive": 40017,
+   "exam": [69, 67, 68, 70, 68, 67, 69, 71],
+   "of": 117,
+   "programs in the book": [142, 146, 147, 148, 149, 149, 151, 151],
+   "programs looked at in the night": [470169672, 402434414, 434233529, 437730691, 436252384, 421446835, 435383914, 440402287]
+  }
+ ]
+}

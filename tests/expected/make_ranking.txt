@@ -1,0 +1,47 @@
+every new run has its three files and its arm's settings; all were made with committed code, pill.py 29be97d59a and world_net.py 0f1dbb75e7
+
+runs per arm: {'evolve': 40, 'exact': 40, 'exact128': 40, 'floor': 40, 'drift': 20}
+
+arm                                    recovered  last-3 accuracy        as survival saw it     a solver appeared  died out
+C, survival ranks points               13 of 40   0.470                  0.470                  19 of 40           0
+R, a reliable score ranked exactly     14 of 40   0.520                  0.519                  16 of 40           0
+X, 128 questions ranked exactly        13 of 40   0.462                  0.462                  16 of 40           1
+F, a lottery above the energy floor     6 of 40   0.326                  0.327                  10 of 40           2
+D, a lottery (evolve-3, reference)      0 of 20   0.278                  0.277                   6 of 20           0
+
+PRIMARY  last-3 accuracy at two hops, the reliable score against the points: 0.520 against 0.470, two-sided permutation p = 0.50446
+
+SECONDARY  two-sided permutation tests, Holm's correction over the 4:
+  1. last-3 accuracy, the lottery above the floor against the points            0.326 against 0.470, p = 0.03259, Holm 0.13036
+  2. generations to the first solver, the reliable score against the points     9.400 against 8.825, p = 0.50986, Holm 1.00000
+  3. last-3 accuracy, 128 questions ranked exactly against the points           0.462 against 0.470, p = 0.90730, Holm 1.00000
+  4. last-3 accuracy, the reliable score against 128 questions ranked exactly   0.520 against 0.462, p = 0.44283, Holm 1.00000
+
+DESCRIPTIVE (no test; Fisher's p for orientation only)
+  counts of runs, against the points and against the lottery of evolve-3:
+    exact    recovered          14 of 40 | evolve 13 of 40, p = 1.000 | drift 0 of 20, p = 0.002
+    exact    a solver appeared  16 of 40 | evolve 19 of 40, p = 0.652 | drift 6 of 20, p = 0.573
+    exact128 recovered          13 of 40 | evolve 13 of 40, p = 1.000 | drift 0 of 20, p = 0.003
+    exact128 a solver appeared  16 of 40 | evolve 19 of 40, p = 0.652 | drift 6 of 20, p = 0.573
+    floor    recovered           6 of 40 | evolve 13 of 40, p = 0.114 | drift 0 of 20, p = 0.165
+    floor    a solver appeared  10 of 40 | evolve 19 of 40, p = 0.062 | drift 6 of 20, p = 0.760
+  generations (median, range; runs): from the step to recovery | to the first solver | from the first solver to recovery:
+    evolve   9.0 (4 to 11; 13) | 5.0 (1 to 10; 19) | 3.0 (1 to 5; 13) | a solver appeared and the run did not recover: 6
+    exact    7.0 (3 to 11; 14) | 5.5 (2 to 10; 16) | 2.0 (0 to 5; 14) | a solver appeared and the run did not recover: 2
+    exact128 8.0 (5 to 11; 13) | 6.0 (3 to 11; 16) | 2.0 (0 to 4; 13) | a solver appeared and the run did not recover: 3
+    floor    8.0 (5 to 10; 6) | 6.0 (3 to 11; 10) | 3.0 (2 to 5; 6) | a solver appeared and the run did not recover: 4
+    drift    none | 8.0 (4 to 11; 6) | none | a solver appeared and the run did not recover: 6
+  the accuracy survival saw, among the brains of a two-hop generation without a solver (seen or unseen accuracy of 0.95):
+    evolve    368 generations,  4135 brains | reliability (its covariance with the unseen accuracy over its variance) 0.48 | r with the unseen accuracy 0.48 | the top by it that are the top by the unseen: 0.54 (by chance 0.47) | pairs tied on what survival ranked: 27.6%
+    exact     371 generations,  4333 brains | reliability (its covariance with the unseen accuracy over its variance) 0.93 | r with the unseen accuracy 0.77 | the top by it that are the top by the unseen: 0.54 (by chance 0.44) | pairs tied on what survival ranked: 1.9%
+    exact128  399 generations,  4579 brains | reliability (its covariance with the unseen accuracy over its variance) 0.44 | r with the unseen accuracy 0.44 | the top by it that are the top by the unseen: 0.54 (by chance 0.45) | pairs tied on what survival ranked: 5.0%
+    floor     416 generations,  4743 brains | reliability (its covariance with the unseen accuracy over its variance) 0.37 | r with the unseen accuracy 0.38 | the top by it that are the top by the unseen: 0.52 (by chance 0.44) | pairs tied on what survival ranked: nothing is ranked
+    drift     220 generations,  2617 brains | reliability (its covariance with the unseen accuracy over its variance) 0.35 | r with the unseen accuracy 0.34 | the top by it that are the top by the unseen: 0.47 (by chance 0.43) | pairs tied on what survival ranked: nothing is ranked
+  the two-hop era: brains below the energy floor | of those that did not survive, below the floor and above it | brain lives a run | layers at generation 14 (mean of runs alive)
+    evolve   24.1% |  1302 and  1654 |   168 | 2.85
+    exact    23.6% |  1318 and  1881 |   172 | 2.86
+    exact128 23.0% |  1272 and  1875 |   171 | 2.78
+    floor    31.4% |  1672 and  1365 |   167 | 2.58
+    drift    67.6% |  1090 and   544 |   176 | 2.36
+  the points, archived, seeds 7 to 26: recovered  6 of 20, last-3 accuracy 0.442
+  the points, new, seeds 27 to 46:     recovered  7 of 20, last-3 accuracy 0.498

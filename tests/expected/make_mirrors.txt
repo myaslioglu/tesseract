@@ -1,0 +1,51 @@
+| | mean difference (95 of 100) | per cent | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|---|
+| company - whole | +15 (-109 to +140) | +0.1 | +10 | 101, 99 | 0.89 | 0.89 |
+| company-alone - whole | -231 (-359 to -106) | -2.2 | -146 | 77, 123 | 0.00033 | 0.00099 |
+| company - whole, all share a lie | -73 (-121 to -31) | -4.2 | -44 | 45, 55 | 0.0087 | 0.017 |
+| mirrored - whole | -152 (-315 to -2) | -1.5 | -131 | 88, 112 | 0.046 | 0.091 |
+| advised - whole | +16 (-98 to +132) | +0.2 | +60 | 107, 92 | 0.74 | 0.74 |
+| mirrored-alone - blind | +741 (+603 to +886) | +7.2 | +626 | 150, 49 | 1.5e-21 | 1.2e-20 |
+| advised-alone - blind | +305 (+161 to +448) | +2.9 | +256 | 123, 76 | 3.8e-05 | 0.00015 |
+| compared-alone - remembered-alone | +633 (+475 to +805) | +6.1 | +515 | 147, 53 | 6e-16 | 4.2e-15 |
+| company - astray | +200 (+64 to +348) | +1.9 | +176 | 118, 82 | 0.0029 | 0.0087 |
+| company - told | -1202 (-1318 to -1091) | -11.6 | -1090 | 7, 193 | 1.3e-52 | 1.2e-51 |
+| mirrored - whole, all share a lie | -114 (-144 to -87) | -6.6 | -106 | 14, 86 | 1.9e-15 | 1.2e-14 |
+| advised - whole, all share a lie | +54 (+24 to +79) | +3.1 | +80 | 80, 19 | 8.5e-10 | 4.3e-09 |
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks by others' words | of these at the harmed | poison found | lies found | began again (rightly) | born with a lie: found themselves out, were taught | false advice | days with a lie |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8862 | 86 % | 2 | 1.07 % | 0 % |  | 48 % | 100 % | 2301 (1440) | 1440 of 1594, 0 |  | 5.4 % |
+| mirrored | 8710 | 84 % | 4 | 2.03 % | 39 % | 20 % | 76 % | 100 % | 19833 (1457) | 1457 of 1609, 0 |  | 5.1 % |
+| advised | 8878 | 86 % | 2 | 1.06 % | 0 % |  | 49 % | 100 % | 1908 (921) | 871 of 1662, 539 | 5 % | 5.5 % |
+| company | 8877 | 86 % | 1 | 1.94 % | 36 % | 21 % | 75 % | 100 % | 17443 (1039) | 997 of 1645, 442 | 5 % | 5.2 % |
+| astray | 8677 | 84 % | 1 | 2.05 % | 46 % | 16 % | 64 % | 100 % | 23678 (1292) | 1279 of 1589, 128 | 5 % | 5.3 % |
+| remembered-alone | 8022 | 78 % | 4 | 0.36 % | 100 % | 49 % | 12 % | 24 % | 5538 (0) | 0 of 1780, 0 |  | 13.8 % |
+| compared-alone | 8655 | 84 % | 0 | 1.32 % | 100 % | 51 % | 27 % | 93 % | 22504 (1472) | 1472 of 1678, 0 |  | 7.6 % |
+| mirrored-alone | 8544 | 83 % | 3 | 1.67 % | 100 % | 42 % | 30 % | 94 % | 32537 (1473) | 1473 of 1693, 0 |  | 7.5 % |
+| advised-alone | 8108 | 78 % | 2 | 0.00 % | 0 % |  | 0 % | 0 % |  | 0 of 2325, 1129 | 16 % | 15.4 % |
+| company-alone | 8631 | 83 % | 1 | 1.66 % | 100 % | 43 % | 31 % | 94 % | 32252 (842) | 796 of 1763, 621 | 8 % | 7.6 % |
+| blind | 7803 | 75 % | 4 | 0.00 % |  |  | 0 % | 0 % |  | 0 of 1832, 6 |  | 15.6 % |
+| told | 10080 | 97 % | 0 | 0.00 % |  |  | 100 % | 100 % |  |  |  | 0.0 % |
+| blind, no harm | 10343 | 100 % | 0 | 0.00 % |  |  |  |  |  |  |  | 0.0 % |
+| advised-alone, no harm | 10386 | 100 % | 0 | 0.00 % | 0 % |  |  |  |  |  | 0 % | 0.0 % |
+
+| arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a lie on day 20 | 50 | 100 | 400 | began again (rightly) | days looking |
+|---|---|---|---|---|---|---|---|---|---|
+| whole | 1728 | 16212 | 98 of 100 | 10 % | 4 % | 5 % | 5 % | 2223 (1812) | 1.13 % |
+| mirrored | 1614 | 15791 | 97 of 100 | 4 % | 4 % | 5 % | 4 % | 11406 (1906) | 2.20 % |
+| advised | 1781 | 16460 | 100 of 100 | 5 % | 4 % | 5 % | 5 % | 1971 (1467) | 1.13 % |
+| company | 1654 | 16106 | 99 of 100 | 5 % | 4 % | 5 % | 5 % | 10688 (1502) | 2.12 % |
+| company-alone | 480 | 528 | 0 of 100 | 100 % | 100 % | 100 % |  |  | 0.09 % |
+| blind | 515 | 623 | 1 of 100 | 100 % | 100 % | 100 % | 100 % |  | 0.00 % |
+
+| founders who hold the lie | arm | days of life, 1-60 | 1-400 | hives alive on day 400 | in hives still alive, who hold a lie on day 50 |
+|---|---|---|---|---|---|
+| 25 % | whole | 2211 | 17009 | 100 of 100 | 4 % |
+| 25 % | company-alone | 2160 | 16268 | 95 of 100 | 7 % |
+| 50 % | whole | 2083 | 16849 | 98 of 100 | 4 % |
+| 50 % | company-alone | 1922 | 16096 | 97 of 100 | 7 % |
+| 75 % | whole | 1895 | 16331 | 99 of 100 | 4 % |
+| 75 % | company-alone | 1389 | 13858 | 91 of 100 | 7 % |
+| 100 % | whole | 1728 | 16212 | 98 of 100 | 4 % |
+| 100 % | company-alone | 480 | 528 | 0 of 100 | 100 % |

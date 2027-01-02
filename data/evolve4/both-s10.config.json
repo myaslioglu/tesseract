@@ -1,0 +1,62 @@
+{
+ "gens": 30,
+ "K": 12,
+ "steps": 800,
+ "seed": 10,
+ "control": null,
+ "eras": [
+  30
+ ],
+ "momentum": 0.9,
+ "arch_mu": 0.3,
+ "max_layers": 6,
+ "rank": "score",
+ "questions": 128,
+ "founder_layers": 2,
+ "kin": 2,
+ "foreign": 0.1,
+ "net": false,
+ "immune": {
+  "arm": "both",
+  "attack_rate": 0.9,
+  "rounds": 3,
+  "b0": 8.0,
+  "double_every": 3.0,
+  "quantum_gen": 15,
+  "quantum_ramp": 15,
+  "forge_rate": 0.9,
+  "breach_loss": 0.4,
+  "breach_poison": 2,
+  "upkeep": 0.0494792,
+  "offer_cost": 1,
+  "bits_mu": 0.5,
+  "scheme_mu": 0.2,
+  "gens": 30,
+  "K": 12,
+  "founder": {
+   "scheme": "classical",
+   "bits": 12,
+   "tag": "13f65b82496a0947"
+  },
+  "fixed_cassette": {
+   "scheme": "hash",
+   "bits": 44,
+   "tag": "87002a9468312b50"
+  },
+  "root_public": "11e47cf5480a07e26102548ed9a747a994540a71cbc932ba3be407181c4ad2d0e5aa8ae8b6c21abb2af0e066b2ebeb01",
+  "notary_height": 9,
+  "org_height": 4,
+  "seal": "hmac-sha256"
+ },
+ "code": {
+  "pill.py": "29be97d59a1d8a86b5d05b62e62ff17095c3a6e0",
+  "world_net.py": "336ee1f0a4123afa1efa3411f127b081c7b25782",
+  "immune.py": "05415aec46c5fdd19bbee947369b38da0ee07c85",
+  "immune_world.py": "26b2feb4d6a9feee861f163113382bceb8604e3f",
+  "commit": "cbad1fa1f1fd379fa76938981e98b77db7b4024e",
+  "committed": true
+ },
+ "python": "3.15.2",
+ "numpy": "2.5.4",
+ "started": "2026-12-16T12:00:40Z"
+}

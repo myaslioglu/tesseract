@@ -1,0 +1,35 @@
+name: pages
+
+# The film's page, https://myaslioglu.github.io/tesseract/ : docs/site and what it shows from docs/media, nothing else.
+on:
+  push:
+    branches: [master]
+    paths: ["docs/site/**", "docs/media/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Put the page together
+        run: |
+          mkdir -p _site/media
+          cp docs/site/* _site/
+          cp docs/media/*.mp4 docs/media/*.jpg docs/media/*.pdf _site/media/
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+      - id: deployment
+        uses: actions/deploy-pages@v5

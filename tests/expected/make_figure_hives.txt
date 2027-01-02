@@ -1,0 +1,26 @@
+evolve-8, written world stays: ready at the four hungers 34 92 92 93
+evolve-8, written it changes : ready at the four hungers 34 92 3 23
+evolve-8, weighed world stays: ready at the four hungers 34 90 91 89
+evolve-8, weighed it changes : ready at the four hungers 34 90 4 58
+evolve-8, told    world stays: ready at the four hungers 34 79 70 72
+evolve-8, told    it changes : ready at the four hungers 34 79 14 74
+evolve-8, descent world stays: ready at the four hungers 34 67 61 62
+evolve-8, descent it changes : ready at the four hungers 34 67 19 64
+evolve-8, forgets world stays: ready at the four hungers 34 32 33 33
+evolve-8, forgets it changes : ready at the four hungers 34 32 33 32
+evolve-10, hive 40016, night 1: +6.6 % (+3.4 to +9.9), proven
+evolve-10, hive 40016, night 2: +33.1 % (+29.3 to +37.0), proven
+evolve-10, hive 40016, night 3: +0.3 % (-3.7 to +4.6), not proven (long)
+evolve-10, hive 40016, night 4: -0.9 % (-6.7 to +5.2), not proven (long)
+evolve-10, hive 40017, night 1: +2.7 % (+0.7 to +4.6), proven
+evolve-10, hive 40017, night 2: +31.2 % (+26.3 to +36.4), proven
+evolve-10, hive 40017, night 3: +6.3 % (+4.3 to +8.3), proven
+evolve-10, hive 40017, night 4: +13.2 % (+11.0 to +15.5), not proven (younger)
+evolve-10, hive 40019, night 1: +15.9 % (+2.7 to +30.6), proven
+evolve-10, hive 40019, night 2: +35.4 % (+32.1 to +38.8), proven
+evolve-10, hive 40019, night 3: +0.5 % (-1.5 to +2.5), not proven (long)
+evolve-10, hive 40019, night 4: +4.4 % (+1.3 to +7.5), proven
+evolve-10, hive 40020, night 1: +1.1 % (-7.5 to +10.5), not proven (long)
+evolve-10, hive 40020, night 2: +38.9 % (+23.8 to +55.9), proven
+evolve-10, hive 40020, night 3: +4.8 % (+2.6 to +7.2), proven
+evolve-10, hive 40020, night 4: +13.5 % (+6.9 to +20.5), not proven (younger)

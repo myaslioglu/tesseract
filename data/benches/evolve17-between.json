@@ -1,0 +1,209 @@
+{
+ "what": "evolve-17, tried and not built: twelve exams at equal effort, and the same with one small search for each riddle still open that begins with the riddle's own three nearest programs, in six ways. How many riddles were solved; and how many of the small searches, over the six ways, found something that is right on all that is shown and wrong on some of what is not.",
+ "exams": [
+  {
+   "hive": 40016,
+   "has the book": true,
+   "lot": 1,
+   "of": 117,
+   "as always": 71,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 71,
+    "after the hunt, which ends so much earlier, 300,000 programs": 71,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 71,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 71,
+    "before the hunt, which ends so much earlier, 100,000 programs": 71,
+    "before the hunt, which ends so much earlier, 300,000 programs": 71
+   },
+   "searches": 290,
+   "fit what was shown, wrong on the rest": 59
+  },
+  {
+   "hive": 40016,
+   "has the book": true,
+   "lot": 2,
+   "of": 117,
+   "as always": 71,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 71,
+    "after the hunt, which ends so much earlier, 300,000 programs": 71,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 71,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 71,
+    "before the hunt, which ends so much earlier, 100,000 programs": 71,
+    "before the hunt, which ends so much earlier, 300,000 programs": 71
+   },
+   "searches": 290,
+   "fit what was shown, wrong on the rest": 54
+  },
+  {
+   "hive": 40016,
+   "has the book": false,
+   "lot": 1,
+   "of": 117,
+   "as always": 61,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 61,
+    "after the hunt, which ends so much earlier, 300,000 programs": 61,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 61,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 61,
+    "before the hunt, which ends so much earlier, 100,000 programs": 61,
+    "before the hunt, which ends so much earlier, 300,000 programs": 61
+   },
+   "searches": 348,
+   "fit what was shown, wrong on the rest": 39
+  },
+  {
+   "hive": 40016,
+   "has the book": false,
+   "lot": 2,
+   "of": 117,
+   "as always": 62,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 62,
+    "after the hunt, which ends so much earlier, 300,000 programs": 62,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 62,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 62,
+    "before the hunt, which ends so much earlier, 100,000 programs": 62,
+    "before the hunt, which ends so much earlier, 300,000 programs": 62
+   },
+   "searches": 344,
+   "fit what was shown, wrong on the rest": 37
+  },
+  {
+   "hive": 40017,
+   "has the book": true,
+   "lot": 1,
+   "of": 117,
+   "as always": 66,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 66,
+    "after the hunt, which ends so much earlier, 300,000 programs": 66,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 66,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 66,
+    "before the hunt, which ends so much earlier, 100,000 programs": 66,
+    "before the hunt, which ends so much earlier, 300,000 programs": 66
+   },
+   "searches": 312,
+   "fit what was shown, wrong on the rest": 43
+  },
+  {
+   "hive": 40017,
+   "has the book": true,
+   "lot": 2,
+   "of": 117,
+   "as always": 67,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 67,
+    "after the hunt, which ends so much earlier, 300,000 programs": 67,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 67,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 67,
+    "before the hunt, which ends so much earlier, 100,000 programs": 67,
+    "before the hunt, which ends so much earlier, 300,000 programs": 67
+   },
+   "searches": 308,
+   "fit what was shown, wrong on the rest": 52
+  },
+  {
+   "hive": 40017,
+   "has the book": false,
+   "lot": 1,
+   "of": 117,
+   "as always": 53,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 53,
+    "after the hunt, which ends so much earlier, 300,000 programs": 53,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 52,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 52,
+    "before the hunt, which ends so much earlier, 100,000 programs": 53,
+    "before the hunt, which ends so much earlier, 300,000 programs": 53
+   },
+   "searches": 400,
+   "fit what was shown, wrong on the rest": 50
+  },
+  {
+   "hive": 40017,
+   "has the book": false,
+   "lot": 2,
+   "of": 117,
+   "as always": 52,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 52,
+    "after the hunt, which ends so much earlier, 300,000 programs": 52,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 52,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 52,
+    "before the hunt, which ends so much earlier, 100,000 programs": 52,
+    "before the hunt, which ends so much earlier, 300,000 programs": 52
+   },
+   "searches": 402,
+   "fit what was shown, wrong on the rest": 47
+  },
+  {
+   "hive": 40019,
+   "has the book": true,
+   "lot": 1,
+   "of": 91,
+   "as always": 42,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 42,
+    "after the hunt, which ends so much earlier, 300,000 programs": 42,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 42,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 42,
+    "before the hunt, which ends so much earlier, 100,000 programs": 42,
+    "before the hunt, which ends so much earlier, 300,000 programs": 42
+   },
+   "searches": 310,
+   "fit what was shown, wrong on the rest": 8
+  },
+  {
+   "hive": 40019,
+   "has the book": true,
+   "lot": 2,
+   "of": 91,
+   "as always": 43,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 43,
+    "after the hunt, which ends so much earlier, 300,000 programs": 43,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 43,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 43,
+    "before the hunt, which ends so much earlier, 100,000 programs": 43,
+    "before the hunt, which ends so much earlier, 300,000 programs": 43
+   },
+   "searches": 306,
+   "fit what was shown, wrong on the rest": 12
+  },
+  {
+   "hive": 40019,
+   "has the book": false,
+   "lot": 1,
+   "of": 91,
+   "as always": 37,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 37,
+    "after the hunt, which ends so much earlier, 300,000 programs": 37,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 37,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 37,
+    "before the hunt, which ends so much earlier, 100,000 programs": 37,
+    "before the hunt, which ends so much earlier, 300,000 programs": 37
+   },
+   "searches": 340,
+   "fit what was shown, wrong on the rest": 4
+  },
+  {
+   "hive": 40019,
+   "has the book": false,
+   "lot": 2,
+   "of": 91,
+   "as always": 37,
+   "with the search between": {
+    "after the hunt, which ends so much earlier, 100,000 programs": 37,
+    "after the hunt, which ends so much earlier, 300,000 programs": 36,
+    "after the hunt, both never more than the hunt alone, 100,000 programs": 36,
+    "after the hunt, both never more than the hunt alone, 300,000 programs": 36,
+    "before the hunt, which ends so much earlier, 100,000 programs": 37,
+    "before the hunt, which ends so much earlier, 300,000 programs": 36
+   },
+   "searches": 344,
+   "fit what was shown, wrong on the rest": 4
+  }
+ ]
+}

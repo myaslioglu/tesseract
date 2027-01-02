@@ -1,0 +1,109 @@
+{
+ "what": "evolve-10: how many beings of the hive carried each sentence of the book, evening by evening (three days of the hive lie between two of them). A sentence is named by the night that found it; the sentences themselves are not here.",
+ "evenings": [
+  {"hive": 40016, "evening": 0, "day": 40, "alive": 59, "words that fit into a head, mean": 11.8, "carried by": {}},
+  {"hive": 40016, "evening": 1, "day": 43, "alive": 61, "words that fit into a head, mean": 11.8, "carried by": {"night 1": 33}},
+  {
+   "hive": 40016,
+   "evening": 2,
+   "day": 46,
+   "alive": 62,
+   "words that fit into a head, mean": 11.7,
+   "carried by": {"night 1": 59, "night 2, first of the pair": 16, "night 2, second of the pair": 10}
+  },
+  {
+   "hive": 40016,
+   "evening": 3,
+   "day": 49,
+   "alive": 64,
+   "words that fit into a head, mean": 11.6,
+   "carried by": {"night 1": 61, "night 2, first of the pair": 47, "night 2, second of the pair": 36}
+  },
+  {
+   "hive": 40016,
+   "evening": 4,
+   "day": 52,
+   "alive": 65,
+   "words that fit into a head, mean": 11.6,
+   "carried by": {"night 1": 62, "night 2, first of the pair": 55, "night 2, second of the pair": 51}
+  },
+  {"hive": 40017, "evening": 0, "day": 40, "alive": 61, "words that fit into a head, mean": 11.7, "carried by": {}},
+  {"hive": 40017, "evening": 1, "day": 43, "alive": 70, "words that fit into a head, mean": 11.7, "carried by": {"night 1": 30}},
+  {
+   "hive": 40017,
+   "evening": 2,
+   "day": 46,
+   "alive": 73,
+   "words that fit into a head, mean": 12.0,
+   "carried by": {"night 1": 67, "night 2, first of the pair": 21, "night 2, second of the pair": 12}
+  },
+  {
+   "hive": 40017,
+   "evening": 3,
+   "day": 49,
+   "alive": 77,
+   "words that fit into a head, mean": 12.0,
+   "carried by": {"night 1": 76, "night 2, first of the pair": 54, "night 2, second of the pair": 43, "night 3": 15}
+  },
+  {
+   "hive": 40017,
+   "evening": 4,
+   "day": 52,
+   "alive": 72,
+   "words that fit into a head, mean": 11.9,
+   "carried by": {"night 1": 72, "night 2, first of the pair": 58, "night 2, second of the pair": 56, "night 3": 34}
+  },
+  {"hive": 40019, "evening": 0, "day": 40, "alive": 66, "words that fit into a head, mean": 12.3, "carried by": {}},
+  {"hive": 40019, "evening": 1, "day": 43, "alive": 66, "words that fit into a head, mean": 12.3, "carried by": {"night 1": 22}},
+  {
+   "hive": 40019,
+   "evening": 2,
+   "day": 46,
+   "alive": 69,
+   "words that fit into a head, mean": 12.4,
+   "carried by": {"night 1": 64, "night 2, first of the pair": 15, "night 2, second of the pair": 14}
+  },
+  {
+   "hive": 40019,
+   "evening": 3,
+   "day": 49,
+   "alive": 66,
+   "words that fit into a head, mean": 12.4,
+   "carried by": {"night 1": 66, "night 2, first of the pair": 43, "night 2, second of the pair": 54}
+  },
+  {
+   "hive": 40019,
+   "evening": 4,
+   "day": 52,
+   "alive": 57,
+   "words that fit into a head, mean": 12.4,
+   "carried by": {"night 1": 57, "night 2, first of the pair": 48, "night 2, second of the pair": 52, "night 4": 9}
+  },
+  {"hive": 40020, "evening": 0, "day": 40, "alive": 88, "words that fit into a head, mean": 13.8, "carried by": {}},
+  {"hive": 40020, "evening": 1, "day": 43, "alive": 89, "words that fit into a head, mean": 13.8, "carried by": {}},
+  {
+   "hive": 40020,
+   "evening": 2,
+   "day": 46,
+   "alive": 88,
+   "words that fit into a head, mean": 13.9,
+   "carried by": {"night 2, first of the pair": 11, "night 2, second of the pair": 17}
+  },
+  {
+   "hive": 40020,
+   "evening": 3,
+   "day": 49,
+   "alive": 90,
+   "words that fit into a head, mean": 14.0,
+   "carried by": {"night 2, first of the pair": 52, "night 2, second of the pair": 63, "night 3": 7}
+  },
+  {
+   "hive": 40020,
+   "evening": 4,
+   "day": 52,
+   "alive": 92,
+   "words that fit into a head, mean": 14.0,
+   "carried by": {"night 2, first of the pair": 84, "night 2, second of the pair": 87, "night 3": 41}
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+== evolve (5 seeds)
+  era 1 hop(s), gens 0-2: generations to 0.9 per seed [0 - 0 0 0]; end accuracy 0.93 +- 0.06; end layers 2.05; share with >= 2 layers 0.91
+  era 2 hop(s), gens 3-14: generations to 0.9 per seed [- 6 6 - -]; end accuracy 0.55 +- 0.41; end layers 2.93; share with >= 3 layers 0.75
+  era 3 hop(s), gens 15-29: generations to 0.9 per seed [- 6 - - -]; end accuracy 0.47 +- 0.34; end layers 3.42; share with >= 4 layers 0.45
+  hunts per run: [9, 20, 50, 14, 8]
+  deepest brain per run: [5, 5, 5, 4, 4]
+== drift (5 seeds)
+  era 1 hop(s), gens 0-2: generations to 0.9 per seed [0 - 0 0 0]; end accuracy 0.81 +- 0.17; end layers 1.83; share with >= 2 layers 0.77
+  era 2 hop(s), gens 3-14: generations to 0.9 per seed [- - - - -]; end accuracy 0.32 +- 0.24; end layers 2.61; share with >= 3 layers 0.46
+  era 3 hop(s), gens 15-29: generations to 0.9 per seed [- - - - -]; end accuracy 0.23 +- 0.09; end layers 3.69; share with >= 4 layers 0.44
+  hunts per run: [2, 1, 7, 1, 4]
+  deepest brain per run: [6, 5, 6, 4, 4]
+== train2 (5 seeds)
+  era 1 hop(s), gens 0-2: generations to 0.9 per seed [0 0 0 0 0]; end accuracy 1.00 +- 0.00; end layers 2.00; share with >= 2 layers 1.00
+  era 2 hop(s), gens 3-14: generations to 0.9 per seed [- - - - -]; end accuracy 0.18 +- 0.02; end layers 2.00; share with >= 3 layers 0.00
+  era 3 hop(s), gens 15-29: generations to 0.9 per seed [- - - - -]; end accuracy 0.19 +- 0.03; end layers 2.00; share with >= 4 layers 0.00
+== train4 (5 seeds)
+  era 1 hop(s), gens 0-2: generations to 0.9 per seed [0 0 0 0 1]; end accuracy 1.00 +- 0.00; end layers 4.00; share with >= 2 layers 1.00
+  era 2 hop(s), gens 3-14: generations to 0.9 per seed [3 4 3 3 5]; end accuracy 1.00 +- 0.00; end layers 4.00; share with >= 3 layers 1.00
+  era 3 hop(s), gens 15-29: generations to 0.9 per seed [- - - - 1]; end accuracy 0.70 +- 0.19; end layers 4.00; share with >= 4 layers 1.00
+
+evolve vs drift (exploratory: the settings were chosen after pilots)
+  2 hops: recovered 2/5 vs 0/5, one-sided Fisher p = 0.222; last-3 accuracy 0.54 vs 0.31, one-sided exact permutation p = 0.091 (252 splits)
+  3 hops: recovered 1/5 vs 0/5, one-sided Fisher p = 0.500; last-3 accuracy 0.47 vs 0.24, one-sided exact permutation p = 0.119 (252 splits)
+brain lives per run: evolve 334, drift 356, train2 30, train4 30
+one brain, 2 layers, after the first era: 0.10 to 0.30 in single generations, 0.17 to 0.23 averaged over seeds

@@ -1,0 +1,59 @@
+| | mean difference (95 of 100) | median | better, worse | p | p, corrected |
+|---|---|---|---|---|---|
+| whole - routine | +967 (+818 to +1122) | +794 | 171, 29 | 2.4e-32 | 7.2e-32 |
+| whole - clinging | +138 (+30 to +250) | +84 | 110, 90 | 0.045 | 0.045 |
+| sourceless - neither | +687 (+530 to +846) | +725 | 160, 40 | 1.6e-20 | 3.3e-20 |
+| whole - blind | +899 (+751 to +1051) | +762 | 167, 33 | 9.9e-29 | 5e-28 |
+| whole - sourceless | +50 (-99 to +214) | -27 | 99, 101 | 0.7 | 0.7 |
+| clinging - neither | +599 (+457 to +751) | +555 | 151, 49 | 4.7e-16 | 1.9e-15 |
+| whole - rule | -211 (-326 to -95) | -192 | 80, 120 | 4.4e-05 | 0.00013 |
+| whole - told | -1203 (-1316 to -1087) | -1181 | 11, 189 | 7.5e-47 | 4.5e-46 |
+| whole - blind, no harm | +121 (-3 to +275) | +38 | 104, 96 | 0.22 | 0.43 |
+| inward - whole, looks in fog less looks outside | +1.29 (+1.18 to +1.40) | +1.21 | 198, 2 | 1.7e-58 | 1.2e-57 |
+
+| arm | days of life, 201-400 | of blind, no harm | died out | days looking | looks of the unharmed | looks that found nothing | poison found | lies found, shed | began again (rightly) | days with a lie | looks in fog, outside |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| whole | 8755 | 87 % | 0 | 1.07 % | 13 % | 14 % | 48 % | 100 %, 0 % | 2294 (1462) | 5.5 % | 0.91 %, 1.08 % |
+| clinging | 8617 | 85 % | 1 | 1.25 % | 11 % | 26 % | 49 % | 100 %, 0 % | 0 (0) | 6.5 % | 1.10 %, 1.27 % |
+| sourceless | 8705 | 86 % | 2 | 1.16 % | 12 % | 66 % | 46 % | 0 %, 97 % | 23167 (22392) | 6.1 % | 1.01 %, 1.17 % |
+| neither | 8018 | 79 % | 4 | 2.62 % | 4 % | 81 % | 46 % | 0 %, 0 % | 0 (0) | 14.0 % | 2.49 %, 2.63 % |
+| inward | 8606 | 85 % | 3 | 1.14 % | 19 % | 14 % | 49 % | 100 %, 0 % | 2255 (1457) | 5.5 % | 2.11 %, 1.04 % |
+| rule | 8966 | 89 % | 0 | 2.25 % | 39 % | 38 % | 87 % | 100 %, 0 % | 24646 (1481) | 3.5 % | 2.38 %, 2.24 % |
+| told | 9958 | 99 % | 0 | 0.00 % |  |  | 100 % | 100 %, 0 % | 0 (0) | 0.0 % |  |
+| blind | 7856 | 78 % | 2 | 0.00 % |  |  | 0 % | 0 %, 0 % | 0 (0) | 15.7 % |  |
+| whole, no harm | 10229 | 101 % | 0 | 0.07 % | 100 % | 97 % |  |  | 675 (0) | 0.0 % | 0.04 %, 0.07 % |
+| blind, no harm | 10108 | 100 % | 1 | 0.00 % |  |  |  |  | 0 (0) | 0.0 % |  |
+| routine | 7788 | 77 % | 3 | 1.05 % | 73 % | 72 % | 23 % | 23 %, 0 % | 2083 (34) | 14.0 % | 1.04 %, 1.06 % |
+
+- whole less routine: +9.6 % (standard error 0.8), better in 171 of 200; where shelter is study +11.5 %; guard +7.7 %;
+- whole less clinging: +1.4 % (standard error 0.6), better in 110 of 200; where shelter is study +2.0 %; guard +0.7 %;
+- sourceless less neither: +6.8 % (standard error 0.8), better in 160 of 200; where shelter is study +6.7 %; guard +6.9 %;
+- whole less blind: +8.9 % (standard error 0.8), better in 167 of 200; where shelter is study +10.0 %; guard +7.8 %;
+- whole less sourceless: +0.5 % (standard error 0.8), better in 99 of 200; where shelter is study +1.1 %; guard -0.1 %;
+- clinging less neither: +5.9 % (standard error 0.7), better in 151 of 200; where shelter is study +5.8 %; guard +6.0 %;
+- whole less rule: -2.1 % (standard error 0.6), better in 80 of 200; where shelter is study -1.3 %; guard -2.8 %;
+- whole less told: -11.9 % (standard error 0.6), better in 11 of 200; where shelter is study -12.0 %; guard -11.8 %;
+- whole less inward: +1.5 % (standard error 0.9), better in 101 of 200; where shelter is study +1.6 %; guard +1.4 %;
+- whole, no harm less blind, no harm: +1.2 % (standard error 0.7), better in 104 of 200; where shelter is study +0.9 %; guard +1.5 %;
+- told less blind: +20.8 % (standard error 0.7), better in 198 of 200; where shelter is study +22.0 %; guard +19.6 %;
+- routine less blind: -0.7 % (standard error 0.8), better in 96 of 200; where shelter is study -1.5 %; guard +0.1 %;
+- neither less blind: +1.6 % (standard error 0.9), better in 117 of 200; where shelter is study +2.2 %; guard +1.0 %;
+
+| arm | poison found, of those with ten days to find it | after | lies found | after | looks that found an illness, and were right | born deceived | furthest from the first lie |
+|---|---|---|---|---|---|---|---|
+| whole | 48 % | 14 days | 100 % | 6 days | 13966, 76 % | 8.3 a hive | 1 generations |
+| clinging | 49 % | 14 days | 100 % | 6 days | 14176, 74 % | 8.2 a hive | 3 generations |
+| sourceless | 46 % | 14 days | 0 % |  | 13786, 77 % | 8.2 a hive | 1 generations |
+| neither | 46 % | 13 days | 0 % |  | 15713, 68 % | 8.7 a hive | 3 generations |
+| inward | 49 % | 13 days | 100 % | 6 days | 16151, 65 % | 8.3 a hive | 2 generations |
+| rule | 87 % | 11 days | 100 % | 3 days | 27558, 74 % | 7.7 a hive | 1 generations |
+| told | 100 % | 0 days | 100 % | 0 days |  | 0.0 a hive | 0 generations |
+| blind | 0 % |  | 0 % |  |  | 9.4 a hive | 4 generations |
+| routine | 23 % | 18 days | 23 % | 13 days | 6062, 73 % | 9.1 a hive | 5 generations |
+
+- whole less routine where studying shelters: +1158 days (+928 to +1408), better in 86 of 100
+- whole less routine where guarding shelters: +775 days (+602 to +957), better in 85 of 100
+- whole less clinging where studying shelters: +202 days (+36 to +377), better in 59 of 100
+- whole less clinging where guarding shelters: +74 days (-60 to +216), better in 51 of 100
+- sourceless less neither where studying shelters: +675 days (+463 to +882), better in 79 of 100
+- sourceless less neither where guarding shelters: +700 days (+463 to +941), better in 81 of 100

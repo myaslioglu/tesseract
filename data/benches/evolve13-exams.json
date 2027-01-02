@@ -1,0 +1,152 @@
+{
+ "what": "evolve-13, 15 and 16: the exam of each hive taken at equal effort, some 140 million programs looked at, twice with other random draws: by one that has learned nothing and by one that has the hive's book. In the first courses `thinks back` is evolve-15. In the form of evolve-16 that was given up every search draws the two new commands like the old ones; in the one that is built no search draws them, and thinking back looks a second time with them, but for the arm that says so. In the third hive, 40019, all riddles of the exam are by a writer from which it has learned nothing. Which riddles were solved is not here.",
+ "exams": [
+  {
+   "course": "evolve-13",
+   "hive": 40016,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing": [46, 48],
+    "has the hive's book": [67, 67],
+    "has the book and what was found in play": [67, 68],
+    "has learned nothing, thinks back": [53, 54],
+    "has the book, thinks back": [68, 69]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing": [140781650, 133885395],
+    "has the hive's book": [143318070, 140227266],
+    "has the book and what was found in play": [140067229, 137726679],
+    "has learned nothing, thinks back": [147238838, 145456996],
+    "has the book, thinks back": [145428839, 143487199]
+   }
+  },
+  {
+   "course": "evolve-13",
+   "hive": 40017,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing": [46, 43],
+    "has the hive's book": [61, 63],
+    "has the book and what was found in play": [61, 62],
+    "has learned nothing, thinks back": [48, 49],
+    "has the book, thinks back": [63, 63]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing": [136305669, 143104804],
+    "has the hive's book": [138186659, 136213048],
+    "has the book and what was found in play": [139023157, 142116230],
+    "has learned nothing, thinks back": [147242550, 146837047],
+    "has the book, thinks back": [144593754, 145794431]
+   }
+  },
+  {
+   "course": "evolve-13",
+   "hive": 40019,
+   "of": 91,
+   "solved, two lots": {
+    "has learned nothing": [28, 27],
+    "has the hive's book": [38, 41],
+    "has the book and what was found in play": [41, 40],
+    "has learned nothing, thinks back": [34, 35],
+    "has the book, thinks back": [43, 40]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing": [134253532, 133901378],
+    "has the hive's book": [138887915, 130246244],
+    "has the book and what was found in play": [133505976, 136337390],
+    "has learned nothing, thinks back": [145789765, 142848982],
+    "has the book, thinks back": [139035837, 148455316]
+   }
+  },
+  {
+   "course": "evolve-16, the form that was given up",
+   "hive": 40016,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [59, 62],
+    "has the book, thinks back": [73, 76],
+    "has the book and words of its own making, thinks back": [74, 75]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [144931342, 141619313],
+    "has the book, thinks back": [136879703, 133911758],
+    "has the book and words of its own making, thinks back": [138540891, 140755637]
+   }
+  },
+  {
+   "course": "evolve-16, the form that was given up",
+   "hive": 40017,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [51, 53],
+    "has the book, thinks back": [63, 67],
+    "has the book and words of its own making, thinks back": [69, 68]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [149047157, 142909701],
+    "has the book, thinks back": [144132547, 141634513],
+    "has the book and words of its own making, thinks back": [140908783, 142313974]
+   }
+  },
+  {
+   "course": "evolve-16, the form that was given up",
+   "hive": 40019,
+   "of": 91,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [34, 33],
+    "has the book, thinks back": [39, 38],
+    "has the book and words of its own making, thinks back": [39, 38]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [147256586, 148703502],
+    "has the book, thinks back": [145599283, 144450307],
+    "has the book and words of its own making, thinks back": [144004213, 143879707]
+   }
+  },
+  {
+   "course": "evolve-16, as it is built",
+   "hive": 40016,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [61, 62],
+    "has the book, thinks back": [71, 71],
+    "has the book, thinks back with the old commands only": [71, 71]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [143579956, 140618784],
+    "has the book, thinks back": [138463143, 141341533],
+    "has the book, thinks back with the old commands only": [137012207, 139183463]
+   }
+  },
+  {
+   "course": "evolve-16, as it is built",
+   "hive": 40017,
+   "of": 117,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [53, 52],
+    "has the book, thinks back": [66, 67],
+    "has the book, thinks back with the old commands only": [67, 67]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [142781791, 144014603],
+    "has the book, thinks back": [142981105, 144528288],
+    "has the book, thinks back with the old commands only": [143365544, 141771063]
+   }
+  },
+  {
+   "course": "evolve-16, as it is built",
+   "hive": 40019,
+   "of": 91,
+   "solved, two lots": {
+    "has learned nothing, thinks back": [37, 37],
+    "has the book, thinks back": [42, 43],
+    "has the book, thinks back with the old commands only": [43, 43]
+   },
+   "programs looked at, two lots": {
+    "has learned nothing, thinks back": [141032821, 144484216],
+    "has the book, thinks back": [143056280, 139895775],
+    "has the book, thinks back with the old commands only": [141582835, 139757079]
+   }
+  }
+ ]
+}

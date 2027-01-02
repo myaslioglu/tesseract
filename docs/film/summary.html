@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<title>Tesseract: küçük dijital varlıkların dünyası (dört sayfalık özet)</title>
+<!-- ?lang=tr (default) or ?lang=en. Four A4 pages, one under the other; made for paper: node render.mjs summary.html tr --pdf x.pdf -->
+<style>
+  @font-face { font-family: 'Baloo 2'; src: url(fonts/Baloo2-wght.ttf); font-weight: 400 800; }
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0; background: #8b959b; color: #0d2530; font-family: 'Baloo 2', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* one sheet of A4; everything stays 10 mm inside its edges */
+  .page { width: 210mm; height: 297mm; box-sizing: border-box; padding: 10mm; background: #fbf6ea; margin: 0 auto 14px; position: relative; overflow: hidden; break-after: page; break-inside: avoid; }
+  .page:last-child { break-after: auto; }
+  .bar { height: 6px; border-radius: 3px; background: linear-gradient(90deg, #149c9a, #86c2a0, #f6b83a); margin: 3px 46px 5px 0; }
+  .pn { position: absolute; right: 10mm; top: 10mm; font-size: 13px; line-height: 1; font-weight: 700; color: #33474f; }
+  h1 { font-size: 46px; line-height: .9; margin: 4px 0 0; font-weight: 800; }
+  .sub { font-size: 20px; font-weight: 600; margin: 2px 0 0; line-height: 1.15; }
+  h2 { font-size: 23px; line-height: 1.1; margin: 7px 0 3px; font-weight: 800; }
+  h2 small { font-size: 15px; font-weight: 600; margin-left: 8px; }
+  p, li { font-size: 15.4px; line-height: 1.22; margin: 0; font-weight: 500; }
+  b { font-weight: 800; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; }
+  .what { display: flex; gap: 14px; align-items: center; margin-top: 14px; }
+  .what ul { margin: 0; padding: 0; list-style: none; }
+  .what li { margin: 0 0 2px; padding-left: 16px; position: relative; font-size: 14.8px; line-height: 1.16; }
+  .what li::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 3px; background: #149c9a; border: 2px solid #0d2530; box-sizing: border-box; }
+  .note { background: #0d2530; color: #fff6df; border-radius: 10px; padding: 4px 11px; font-size: 14.6px; font-weight: 600; line-height: 1.2; margin-top: 4px; }
+  .p1 h2 { margin: 2px 0 1px; }
+  .storyhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .strip { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+  .cell { position: relative; }
+  .cell.wide { grid-column: 1 / 3; }
+  .cell svg { display: block; width: 100%; border-radius: 12px; border: 3px solid #0d2530; box-sizing: border-box; }
+  .cell .n { position: absolute; left: 8px; top: 8px; width: 28px; height: 28px; border-radius: 50%; background: #fff6df; border: 3px solid #0d2530; font-size: 18px; font-weight: 800; text-align: center; line-height: 29px; }
+  .cell p { font-size: 14.2px; line-height: 1.17; margin-top: 2px; }
+  .legend { display: flex; align-items: center; gap: 7px; font-size: 13.4px; font-weight: 600; white-space: nowrap; margin: 5px 0 6px; }
+  .legend i { display: block; width: 110px; height: 13px; border-radius: 7px; border: 2px solid #0d2530; background: linear-gradient(90deg, #149c9a, #86c2a0, #f6b83a); }
+  .steps { display: grid; grid-template-columns: 124px 1fr; gap: 5px 14px; align-items: center; }
+  .steps svg { width: 124px; display: block; background: #fff; border: 3px solid #0d2530; border-radius: 12px; box-sizing: border-box; }
+  .charts { display: grid; grid-template-columns: 1.12fr 1fr; gap: 14px; }
+  .chart { background: #fff; border: 3px solid #0d2530; border-radius: 14px; padding: 8px 11px 6px; display: flex; flex-direction: column; }
+  .chart h3 { font-size: 18px; line-height: 1.1; margin: 0 0 2px; font-weight: 800; }
+  .chart p { font-size: 13.6px; line-height: 1.16; }
+  .chart svg { display: block; width: 100%; margin-top: auto; }
+  .limits { background: #fff; border: 3px dashed #0d2530; border-radius: 14px; padding: 7px 12px; }
+  .limits ul { margin: 0; padding-left: 18px; }
+  .limits li { margin-bottom: 1px; }
+  .limits.not { border-style: solid; }
+  .truth { display: flex; gap: 14px; align-items: center; margin-top: 8px; background: #0d2530; color: #fff6df; border-radius: 14px; padding: 7px 14px; }
+  .truth svg { background: #fbf6ea; border-radius: 10px; }
+  .truth h3 { font-size: 19px; line-height: 1.1; margin: 0 0 3px; font-weight: 800; } .truth p { font-size: 14.2px; line-height: 1.2; }
+  .p4 .chart svg { max-height: 146px; } .p4 .chart p { font-size: 13px; } .p4 h2 { margin: 6px 0 3px; } .p4 .limits { padding: 5px 12px; } .p4 .where { padding: 7px 14px; } .p4 .where .big { font-size: 23px; }
+  .found ul { margin: 6px 0 0; padding-left: 18px; } .found li { margin-bottom: 1px; }
+  .p2 .strip, .p3 .strip { gap: 8px 14px; }
+  .p2 .cell p, .p3 .cell p { font-size: 14.4px; line-height: 1.2; margin-top: 3px; }
+  .p2 .cell p { font-size: 14.6px; line-height: 1.2; }
+  .cell.many { background: #fff; border: 3px solid #0d2530; border-radius: 12px; padding: 8px 12px; box-sizing: border-box; }
+  .cell.many h3 { font-size: 19px; line-height: 1.1; margin: 0 0 4px; font-weight: 800; }
+  .cell.many p { margin: 0 0 5px; font-size: 14.6px; line-height: 1.2; }
+  .p3 .steps { margin-top: 2px; }
+  .p4 .limits li, .p4 .found li { font-size: 14.2px; line-height: 1.19; margin-bottom: 0; }
+  .where { background: #0d2530; color: #fff6df; border-radius: 14px; padding: 9px 14px; }
+  .where p { font-size: 15.4px; line-height: 1.3; } .where .big { font-size: 25px; font-weight: 800; line-height: 1.15; }
+  @media print { html, body { background: #fbf6ea; } .page { margin: 0; } }
+</style>
+
+<div id="doc"></div>
+<script src="characters.js"></script>
+<script src="scenes.js"></script>
+<script>
+  const lang = new URLSearchParams(location.search).get("lang") || "tr", T = TS;
+  document.documentElement.lang = lang;
+  const X = {
+    tr: {
+      doc: "Tesseract: küçük dijital varlıkların dünyası (dört sayfalık özet)", title: "Tesseract", sub: "Küçük dijital varlıkların dünyası",
+      whatH: "Tesseract nedir?",
+      what: ["Bir araştırma projesi. İçinde küçük dijital varlıklar var: her biri, <b>küçük bir beyni olan küçük bir program</b>.", "Beslenirler, dinlenirler, çocukları olur. <b>Çocuklar ebeveynlerinden biraz farklıdır.</b>", "Soruları yanıtlayarak beslenirler. Besinleri bir fraktalın, yani sonsuz kıvrımlı bir şeklin kıyısından gelir."],
+      note: "Canlı değiller, hiçbir şey hissetmezler; yalnızca çalıştırıldıkları bilgisayarda dururlar.",
+      storyH: "Bir kovanın hikâyesi", storyS: "Gerçek bir kayıt: 400 gün, 373 varlık, 13 kuşak.",
+      legend: ["Renk ve sayı = kuşak:", "", ""],
+      cells: [
+        "<b>Fırtınada saldırılar gelir.</b> İçgüdü “nöbet tut” der. Ama bu kovanda nöbet tutmak işe yaramaz.",
+        "<b>Oysa burada ders çalışan üç gün korunur:</b> 10 saldırıdan 9’u giremez. Bunu kimse söylemez.",
+        "<b>Pelin meraktan ders çalışır,</b> fırtınanın ortasında. Beş saldırı gelir, hiçbiri giremez.",
+        "<b>Alarmı, ne yaptığını kovana anlatır.</b> Güneş duyar, her seferinde biraz daha inanır.",
+        "<b>94. gün Güneş’in tek çocuğu Asya doğar,</b> Güneş’in inandığına inanarak. Bilgi, on kuşak boyunca çocuktan çocuğa geçer. <b>Yıldız</b> hayatı boyunca hiç fırtına görmez, yine de bilgiyi çocuğuna verir. <b>Nehir</b> (11. kuşak) hayatının ilk fırtınasında doğruca ders çalışır; o gün gelen ilk saldırı giremez.",
+      ],
+      moreH: "İki gerçek hikâye daha", moreS: "Başka iki kovanın kaydından.",
+      more: [
+        "<b>Bir yalan.</b> Deney, 105. gün Nil’e sessizce yanlış bir inanç verir: “ders çalışmak dinlendirir”. Bunu Nil’e kimse söylemez. Aynı gün çocuğu Elif doğar; yalan ona da geçer. İkisi de yoruldukça ders çalışır, yorgunluk artar.",
+        "<b>Kendine bakmak.</b> 112. gün Nil şüphelenir ve kendine bakar: kendisinin olmayan inancı bulur, atar. Elif 115. gün bakar, yabancı bir şey bulamaz: yalanla doğmuştur. Kendisine verilen bütün inançları bırakır, baştan başlar; ertesi gün dinlenir. 70 gün yaşar, üç çocuğu olur.",
+        "<b>Bir hikâye.</b> Üçüncü bir kovanda büyük bir açlık 120–150 günde bir geri gelir; o zaman öncekini görenlerin hepsi ölmüştür. İlk açlıktan sonra Tan sayar: nöbet tutan 11 varlığın 11’i sağ. Ölmeden önce gençleri toplar ve anlatır. Dinleyenlerden Su da son gününde gençlere anlatır.",
+        "<b>Kimsenin görmediği.</b> 210. gün gökyüzü kızarır: bu, açlığın işaretidir. Öncekini gören kimse hayatta değildir. İpek’e anlatılmıştı; nöbet tutar. Açlık bittiğinde nöbet tutan 14 varlığın 14’ü sağdır.",
+        "<b>Dünya değişince.</b> Üçüncü açlıktan önce kural değişir: artık yiyecek biriktirmek kurtarır. Kimse bilmez; hikâye hâlâ “nöbet tut” der. Nöbet tutan 12 varlıktan 1’i (Emir) sağ kalır. Başka bir Asya şans eseri yiyecek biriktirmeyi dener ve sağ kalır; yeni hikâye ondan çıkar. Dördüncü açlıkta yiyecek biriktiren 23 varlığın 23’ü sağdır.",
+      ],
+      manyH: "Peki çok kovanda?",
+      many: ["<b>200 yeni kovan</b> (plan, ilk çalıştırmadan önce yazıldı): şüphe edince kendine bakan varlıkların kovanları, hiç bakmayanlarınkinden <b>%8,9 daha çok gün</b> yaşadı; 200 kovanın 167’sinde.", "<b>300 yeni kovan:</b> yalnızca doğumla aktarılan bilgi, unutan kovanlara göre <b>%24,8 daha çok gün</b> getirdi. Ağızdan ağıza hikâyeler %4,8 daha, yazılı bir kitap hikâyelerden %11,5 daha ekledi.", "<b>Ama dünya değişince</b> en çok, en iyi hatırlayan zarar gördü: sonraki altmış günde kitaplı kovanlar hikâyeli kovanlardan %23,6, unutan kovanlardan %42,9 daha az gün yaşadı."],
+      trueH: "Gerçek olan ne, çizim olan ne?", true: "Adlar, günler ve sayılar gerçek çalıştırmaların kaydından gelir: bir program üç kovanı yeniden yaşattı ve hepsini tek tek denetledi. Yüzler, başlarındaki süsler ve arka plan çizimdir. “Şüphelenir”, “yorulur”, “dener” gibi sözler, programın tuttuğu sayıların ve attığı adımların gündelik dildeki adlarıdır.",
+      homeH: "Evde bir kovan", homeS: "Sahibinin bilgisayarında yaşayan bir kovan neler yapabiliyor?",
+      home: [
+        "<b>Onlarla konuşulur.</b> Bir kovan, sahibinin kendi bilgisayarında yaşayabilir. Sahibi bir varlığı adıyla çağırıp ne yaptığını ve nedenini sorabilir. Yanıtlar varlığın kendi kaydından, yazılı kurallarla kurulur ve Türkçedir. “Yorgundum” sözü, programın ölçtüğü bir sayının adıdır. <b>Resimdeki yazışma uydurma bir örnektir.</b>",
+        "<b>Geri gelir.</b> Kovan silinirse, küçük ve kilitli bir dosyadan hayatını yeniden, son basamağına kadar aynı yaşar; başka bir bilgisayarda da. Dosya kovanı değil, onu yaşatanları tutar (150 KB kadar). Kilidi, yalnızca sahibinde duran yedi kelime açar. Altı kovan birer yıl yaşatıldı: başka iki hesaplama düzeninde her gün aynı çıktı.",
+        "<b>Geceleri program yazmayı öğrenir.</b> Bilmece: 4 9 2 → 9, 7 3 → 7; arada ne oldu? Kovan bulur: “sırala, ters çevir, ilkini al”. 354 bilmece var; bir gecede 400 milyondan çok program denenir. Sahibi de bilmece sorabilir. Kovan, yeni kuralları da geceleri kendi kopyalarında dener; bulduğu hiçbir şey, sahibi “evet” demeden yaşayan kovana girmez.",
+        "<b>Bilgisayarını tanır.</b> Bilgisayarın ne kadar meşgul olduğunu dakikada bir okur, her saati önceden tahmin eder, işini sakin saatlerde yapar. Kimin oturduğunu, hangi programların açık olduğunu görmez: yalnızca birkaç sayı. Sekiz sunucunun kaydında, çalıştığı 100 saatin 85’i günün en sakin saatlerindeydi (sabit gece saatleriyle 75). Çizimdeki çubuklar bir kayıt değil, çizimdir.",
+      ],
+      howH: "Buraya nasıl gelindi?",
+      steps: [
+        "<b>1. Farklılaşan kopyalar.</b> İlk organizmalar, kendini küçük değişikliklerle kopyalayan dosyalardı. Her biri küçük bir beyin taşıyordu. Çocuğun beyni, ebeveyninin bildiğini unutmadan yeni bir katman edinebiliyordu.",
+        "<b>2. Paylaşılan savunma.</b> Karşılarında gittikçe güçlenen bir saldırgan vardı. Savunmasını akrabası olmayan komşularına da aktaranlara saldırıların %52’si girdi; savunmayı yalnızca ebeveyninden devralanlara %79’u. Ama 20 çalıştırmanın 10’unda bir sahtekâr bu paylaşım yolunu zehirledi ve savunma çöktü.",
+        "<b>3. Seçen varlıklar.</b> İlk sayfadaki kovan. Her gün her varlık yedi işten birini kendi seçer: beslen, ders çalış, nöbet tut, kendini onar, yardım et, çocuk yap, dinlen.",
+        "<b>4. Sonrası.</b> Varlıklar kendilerine bakmayı, kovan hatırlamayı öğrendi (2. sayfa). Sonra bir kovan sahibinin bilgisayarına yerleşti: konuşur, geri gelir, geceleri program yazmayı öğrenir, bilgisayarını tanır (bu sayfa).",
+      ],
+      foundH: "Ne bulundu?",
+      c1: ["İlk hikâyedeki kovan öğrendi", "Her 100 saldırıdan kaçı geçti (50’şer günlük dilimler)", "gün", ["fırtına", "yok"]],
+      c2: ["100 yeni kovanda da denendi", "<b>Sayılan:</b> bir çalıştırmanın ikinci yarısındaki yaşam günleri. Çubuklar, öğrenen kovanların yalnız içgüdüyle yaşayan aynı varlıklardan yüzde kaç fazla gün yaşadığını gösterir.", [["içgüdü yanlışken", "50 kovanın 49’unda"], ["içgüdü doğruyken", "50 kovanın 38’inde"]], "fazla"],
+      found: [
+        "<b>Öğrenmek.</b> Deney önceden planlandı: 100 kovan, 1100 çalıştırma. Yalnız kendi günlerinden öğrenen varlıklar sığınağı pek bulamadı; bilginin çoğu, başkalarının anlattıklarından geldi.",
+        "<b>Geri gelmek.</b> Altı kovanın birer yıllık hayatında 6.352 kontrolün hepsi tuttu.",
+        "<b>Program yazmak.</b> Bir iki gecede öğrendikleriyle kovan, hiç görmediği bilmecelerde, hiç öğrenmemiş birinden %15–27 daha çok bilmece çözdü (aynı emekle). Kendi işlerinden biri için de bir program buldu: onunla kopyalardaki varlıklar 600 günde %5,2 daha çok gün yaşadı.",
+        "<b>Kendi kuralları.</b> Dört kovanda, kopyalarda kanıtlanan kurallarla 600 günde %38–52 daha çok yaşam günü; çoğu tek bir kural çiftinden geldi.",
+      ],
+      notH: "Ne tutmadı?",
+      not: [
+        "<b>Programlarla oyun:</b> aynı emekle 67–68 bilmece; oyunsuz 67.",
+        "<b>Kovanın kendi uydurduğu bilmeceler:</b> aynı emekle on iki sınavda bir bilmece bile fazla değil.",
+        "<b>Kovanın kendi uydurduğu kelimeler:</b> bir kovanda 3,5 bilmece fazla, öbür ikisinde hiç; bırakıldı.",
+        "<b>Öğrenilmiş bir “sezgi”</b> (nereye bakacağını kestiren küçük bir ağ): 48 bilmecede 32; sezgisiz 33.",
+        "<b>Çözdüklerinin çoğu aramaktan gelir.</b> Öğrendiğinin beşte bir fazla getirmesi istenmişti; üç kovanda %15, %27 ve %15 getirdi.",
+        "<b>Şüphe en iyi yol değil:</b> elle yazılmış iki satırlık bir kural %2,1 daha iyi sonuç verdi.",
+        "<b>Hatırlamanın bedeli:</b> dünya değişince kitaplı 300 kovanın 147’si 600. güne kadar yok oldu; unutan kovanların 70’i.",
+        "<b>Disk:</b> dolacağı günü iki hafta önceden 10 diskin 8’inde bilmesi istendi; 7’sinde bildi.",
+      ],
+      limH: "Neyi göstermiyor?",
+      lim: [
+        "Varlıklar canlı değildir, hiçbir şey hissetmez. “Yorgunum”, “merak ettim” gibi sözler, programın tuttuğu sayıların adıdır.",
+        "Bu dünyalar, öğrenilecek bir şey olsun diye kuruldu; sonuçların yönü çoğu kez kuruluştan gelir. İlk deneyde elle yazılmış basit bir kural da varlıklar kadar iyi sonuç verdi.",
+        "Tek bir kovanın hikâyesi kanıt değildir. İlk hikâyedeki kovanı yalnızca o bilginin kurtardığı kayıttan çıkmıyor; Asya’nın başka bir şey denemesi de, bunun doğru çıkması da şanstı.",
+        "Evdeki kovanla konuşmanın varlıklara bir yararı olup olmadığı bilinmiyor. Denemelerdeki “sahipler” ve sunucular insan değil, program ve kayıttı.",
+        "Öğrenmenin sürüp gittiği gösterilmedi: iki deneme kovanı sekiz gece yaşadı, sınav sonucu ilk bir iki geceden sonra yerinde saydı.",
+        "Geri gelebilmek için sayılar kısa yazılır. Bedeli büyük olasılıkla günlerin yüzde yarımı kadardır; 600 günde %9,5’e kadarı dışlanamadı.",
+      ],
+      whereH: "Nereye bakmalı?",
+      where: ["Makale (5. sürüm), veriler ve ilk sürümlerin kodu burada. Tüm hakları saklıdır.", "Bütün sürümlerin DOI’si: 10.5281/zenodo.23831806", "Yazar: Muhsin Murat Yaşlıoğlu, İstanbul Üniversitesi İşletme Fakültesi"],
+    },
+    en: {
+      doc: "Tesseract: a world of small digital beings (four-page summary)", title: "Tesseract", sub: "A world of small digital beings",
+      whatH: "What is Tesseract?",
+      what: ["A research project. In it are small digital beings: each is <b>a little program with a little brain</b>.", "They feed, rest and have children. <b>The children differ a little from their parents.</b>", "They feed by answering questions. Their food comes from the edge of a fractal, a shape with endless curls."],
+      note: "They are not alive and feel nothing. They stay on the computer that runs them.",
+      storyH: "The story of one hive", storyS: "A real record: 400 days, 373 beings, 13 generations.",
+      legend: ["Colour and number = generation:", "", ""],
+      cells: [
+        "<b>In a storm, attacks come.</b> Instinct says: stand guard. In this hive guarding does nothing.",
+        "<b>Yet here, studying shelters for three days:</b> 9 attacks in 10 are kept out. Nobody tells them.",
+        "<b>Pelin studies out of curiosity,</b> in the middle of a storm. Five attacks come. Not one gets in.",
+        "<b>Its alarm tells the hive what it had done.</b> Güneş hears, and believes a little more each time.",
+        "<b>On day 94 Güneş’s only child, Asya, is born,</b> believing what Güneş believed. The knowledge goes from child to child through ten generations. <b>Yıldız</b> never sees a storm, and still hands it down. <b>Nehir</b> (11th generation) goes straight to study in its first storm; the first attack, that day, does not get in.",
+      ],
+      moreH: "Two more true stories", moreS: "From the records of two other hives.",
+      more: [
+        "<b>A lie.</b> On day 105 the experiment quietly gives Nil a false belief: “studying rests you”. Nobody tells Nil. The same day its child Elif is born, and the lie goes over to it. Both study when they are tired, and grow more tired.",
+        "<b>Looking at oneself.</b> On day 112 Nil doubts and looks at itself: it finds the belief that is not its own and throws it out. Elif looks on day 115 and finds nothing foreign: it was born with the lie. It puts aside all it was given and begins again; the next day it rests. It lives 70 days and has three children.",
+        "<b>A story.</b> In a third hive a great hunger comes back every 120 to 150 days, when all who saw the last one are dead. After the first, Tan counts: of 11 that stood guard, 11 are alive. Before it dies it gathers the young and tells them. One of them, Su, tells the young too, on its last day.",
+        "<b>What nobody alive has seen.</b> On day 210 the sky turns red: the sign of the hunger. Nobody alive has seen one. İpek was told, and stands guard. When the hunger is over, all 14 that stood guard are alive.",
+        "<b>When the world changes.</b> Before the third hunger the rule changes: now storing food is what helps. Nobody knows; the story still says “stand guard”. Of 12 that stood guard, 1 (Emir) stays alive. Another Asya, by chance, tries storing food and lives; the new story comes from it. In the fourth hunger all 23 that stored food stay alive.",
+      ],
+      manyH: "And in many hives?",
+      many: ["<b>200 fresh hives</b> (the plan was written before the first run): hives whose beings look at themselves when they doubt had <b>8.9% more days of life</b> than hives whose beings never look; so in 167 of 200.", "<b>300 fresh hives:</b> what is handed on by birth alone brought <b>24.8% more days</b> than forgetting. Stories from mouth to mouth added 4.8%, and a written book 11.5% more than stories.", "<b>But when the world changed,</b> those that remembered best lost most: in the sixty days after, hives with a book had 23.6% fewer days than hives with stories, 42.9% fewer than hives that forget."],
+      trueH: "What is true, and what is drawn?", true: "Names, days and numbers come from the records of real runs: a program lived the three hives once more and checked each of them. The faces, what they wear on their heads and the background are drawings. Words such as “doubts”, “grows tired” or “tries” are everyday names for numbers the program keeps and steps it takes.",
+      homeH: "A hive at home", homeS: "What can a hive do that lives on its owner’s computer?",
+      home: [
+        "<b>One can talk with them.</b> A hive can live on its owner’s own computer. The owner can call a being by its name and ask what it did, and why. The answers are built from the being’s own record by written rules, and they are in Turkish. “I was tired” is the name of a number the program measures. <b>The chat in the picture is a made-up example.</b>",
+        "<b>It comes back.</b> If the hive is deleted, it lives its life again from one small locked file, the same to the last digit; on another computer too. The file does not hold the hive but what it is lived by (some 150 KB). Seven words that only the owner has open the lock. Six hives were lived for a year each: on two other kinds of arithmetic every day came out the same.",
+        "<b>At night it learns to write programs.</b> A riddle: 4 9 2 gives 9, 7 3 gives 7; what happens in between? The hive finds: “put in order, turn round, take the first”. There are 354 riddles; more than 400 million programs are tried in a night. The owner can ask riddles too. The hive also tries new rules at night on copies of itself; nothing it finds enters the living hive before the owner says yes.",
+        "<b>It knows its computer.</b> It reads how busy the computer is once a minute, says beforehand what each hour will be, and does its work in the calm hours. It does not see who sits there or which programs are open: a few numbers only. On the records of eight servers, 85 of 100 of its working hours were among the day’s calmest (with fixed night hours: 75). The bars in the drawing are a drawing, not a record.",
+      ],
+      howH: "How did it get here?",
+      steps: [
+        "<b>1. Copies that differ.</b> The first organisms were files that copied themselves with small changes. Each carried a small brain. A child’s brain could grow a new layer without forgetting what its parent knew.",
+        "<b>2. A defence that is shared.</b> They faced an attacker that kept growing stronger. Organisms that also passed their defence to neighbours that are not kin were breached by 52% of attacks; those that only inherited it, by 79%. But in 10 of 20 runs a forger poisoned this channel and the defence collapsed.",
+        "<b>3. Beings that choose.</b> The hive on the first page. Every day each being chooses one of seven works: feed, study, guard, repair, help, have a child, rest.",
+        "<b>4. What came after.</b> The beings learned to look at themselves, and the hive to remember (page 2). Then a hive moved onto its owner’s computer: it talks, comes back, learns at night to write programs, and knows its computer (this page).",
+      ],
+      foundH: "What was found?",
+      c1: ["The hive of the first story learned", "Out of every 100 attacks, how many got through (blocks of 50 days)", "day", ["no", "storm"]],
+      c2: ["Tried in 100 fresh hives too", "<b>Counted:</b> days of life in the second half of a run. The bars show how many more of them hives that learn had than the same beings by instinct alone.", [["instinct is wrong", "in 49 of 50 hives"], ["instinct is right", "in 38 of 50 hives"]], "more"],
+      found: [
+        "<b>Learning.</b> The study was planned beforehand: 100 hives, 1100 runs. Beings that learned only from their own days hardly found the shelter; most of it came from what others told.",
+        "<b>Coming back.</b> In a year of life of each of six hives, every one of 6,352 checks held.",
+        "<b>Writing programs.</b> With what it had learned in a night or two, a hive solved 15 to 27% more riddles it had never seen than one that had learned nothing (same effort). It also found a program for one of its own works: with it the beings in copies lived 5.2% more days over 600 days.",
+        "<b>Rules of its own.</b> In four hives, with the rules that were proven on copies: 38 to 52% more days of life over 600 days; most of it from one pair of rules.",
+      ],
+      notH: "What did not work?",
+      not: [
+        "<b>Play with programs:</b> 67–68 riddles with the same effort; 67 without play.",
+        "<b>Riddles of the hive’s own making:</b> in twelve exams at equal effort, not one riddle more.",
+        "<b>Words of the hive’s own making:</b> 3.5 riddles more in one hive, none in the other two; left out.",
+        "<b>A learned “sense”</b> (a small net that guesses where to look): 32 of 48 riddles; 33 without it.",
+        "<b>Most of what it solves comes from searching.</b> What it learned was asked to be worth a fifth more than nothing; in three hives it was worth 15%, 27% and 15%.",
+        "<b>Doubt is not the best way:</b> a rule of two lines, written by hand, did 2.1% better.",
+        "<b>The price of remembering:</b> when the world changed, 147 of 300 hives with a book had died out by day 600; of those that forget, 70.",
+        "<b>The disk:</b> it was asked to say two weeks ahead the day a disk is full, for 8 disks of 10; it did for 7.",
+      ],
+      limH: "What does it not show?",
+      lim: [
+        "The beings are not alive and feel nothing. Words such as “I am tired” or “I was curious” name numbers that the program keeps.",
+        "These worlds were built so that there is something to learn; the direction of most results follows from how they were built. In the first study a simple rule written by hand did as well as the beings.",
+        "The story of one hive proves nothing. The record does not show that this knowledge alone saved the hive of the first story; and it was chance that Asya tried another thing, and chance that it was right.",
+        "Whether talking with the hive at home is worth anything to the beings is not known. The “owners” and the servers in the trials were programs and records, not people.",
+        "It is not shown that learning goes on: two bench hives lived eight nights, and after the first or second the exam stood still.",
+        "To be able to come back, the beings write their numbers short. That likely costs about half of one per cent of a hive’s days; up to 9.5% over 600 days is not excluded.",
+      ],
+      whereH: "Where to look?",
+      where: ["The paper (5th version), the data and the first versions’ code are here. All rights reserved.", "DOI of all versions: 10.5281/zenodo.23831806", "Author: Muhsin Murat Yaşlıoğlu, Istanbul University, School of Business"],
+    },
+  }[lang];
+  document.title = X.doc;
+  const sc = (id, t, extra = {}) => { const s = FILM.byId(id), vb = extra.vb || "0 165 1920 765"; return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" role="img">${s.draw(t == null ? s.still : t, Object.assign({ lang, chips: false, hold: true, print: true }, extra))}</svg>`; };
+  const svg = (vb, inner, style = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" style="${style}" role="img">${inner}</svg>`;
+
+  // ---------- page 1: what it is, and the first story ----------
+  const trio = svg("0 0 520 200", T.cast("pelin", { x: 80, y: 168, size: 104, pose: "study", expr: "curious", look: [0, 1], labelSize: 26 }) + T.cast("gunes", { x: 215, y: 168, size: 104, pose: "listen", side: -1, look: [-1, 0], patched: true, labelSize: 26 }) + T.cast("yildiz", { x: 345, y: 168, size: 96, expr: "calm", belief: true, labelSize: 27 }) + T.cast("nehir", { x: 462, y: 168, size: 104, pose: "wave", side: 1, expr: "happy", belief: true, labelSize: 26 }), "width:262px;display:block;overflow:visible;margin:0 0 2px");
+  const fr = svg("0 0 400 350", T.fractal({ x: 0, y: 0, w: 400 }) + T.question({ x: 330, y: 60, s: 54 }) + T.question({ x: 368, y: 130, s: 44, rot: 12 }) + T.question({ x: 345, y: 300, s: 50, answered: true }), "width:106px;flex:none;display:block");
+  const pn = n => `<span class="pn">${n} / 4</span>`;
+  let p1 = `<section class="page p1"><div class="bar"></div><div class="head"><div><h1>${X.title}</h1><p class="sub">${X.sub}</p><div class="legend">${X.legend[0]} <span>1</span><i></i><span>13</span></div></div>${trio}</div>
+    <div class="what" aria-label="${X.whatH}">${fr}<div><ul>${X.what.map(w => `<li>${w}</li>`).join("")}</ul><div class="note">${X.note}</div></div></div>
+    <h2>${X.storyH}<small>${X.storyS}</small></h2>
+    <div class="strip">
+      <div class="cell">${sc("storm", null, { vb: "0 200 1920 700" })}<span class="n">1</span><p>${X.cells[0]}</p></div>
+      <div class="cell">${sc("secret", null, { vb: "0 200 1920 700" })}<span class="n">2</span><p>${X.cells[1]}</p></div>
+      <div class="cell">${sc("pelin")}<span class="n">3</span><p>${X.cells[2]}</p></div>
+      <div class="cell">${sc("alarm")}<span class="n">4</span><p>${X.cells[3]}</p></div>
+      <div class="cell wide">${sc("line", 1, { vb: "0 0 1920 890", finale: true })}<span class="n">5</span><p>${X.cells[4]}</p></div>
+    </div>
+    ${pn(1)}</section>`;
+
+  // ---------- page 2: the two later stories, and what their studies found ----------
+  const cell = (pic, n, words) => `<div class="cell">${pic}<span class="n">${n}</span><p>${words}</p></div>`;
+  let p2 = `<section class="page p2"><div class="bar"></div>
+    <h2 style="margin-top:4px">${X.moreH}<small>${X.moreS}</small></h2>
+    <div class="strip">
+      ${cell(sc("lie", null, { vb: "0 120 1920 790" }), 6, X.more[0])}
+      ${cell(sc("doubt", null, { vb: "0 90 1920 790" }), 7, X.more[1])}
+      ${cell(sc("tan", null, { vb: "0 120 1920 790" }), 8, X.more[2])}
+      ${cell(sc("ipek", null, { vb: "0 120 1920 790" }), 9, X.more[3])}
+      ${cell(sc("changed", null, { vb: "0 120 1920 790" }), 10, X.more[4])}
+      <div class="cell many"><h3>${X.manyH}</h3>${X.many.map(m => `<p>${m}</p>`).join("")}</div>
+    </div>
+    <div class="truth">${svg("0 0 1010 205", ["nil", "elif", "tan", "su4", "ipek", "asya11", "emir"].map((who, i) => T.cast(who, { x: 75 + i * 143, y: 160, size: 92, labelSize: 30, expr: "happy", look: [i < 3 ? 0.5 : i > 3 ? -0.5 : 0, 0] })).join(""), "width:330px;flex:none;display:block")}<div><h3>${X.trueH}</h3><p>${X.true}</p></div></div>
+    ${pn(2)}</section>`;
+
+  // ---------- page 3: the hive at home, and how it got here ----------
+  const st1 = svg("0 0 300 190", T.being({ x: 80, y: 170, size: 92, gen: 1, badge: false, halo: false }) + T.arrow({ x1: 140, y1: 100, x2: 178, y2: 100, w: 7, head: 14 }) + T.being({ x: 228, y: 170, size: 80, gen: 3, variant: 1, badge: false, halo: false, expr: "happy" }));
+  const st2 = svg("0 0 300 190", T.being({ x: 70, y: 170, size: 84, gen: 5, badge: false, halo: false, look: [1, 0], pose: "give", giveCard: false }) + T.shield({ x: 152, y: 78, h: 70 }) + T.being({ x: 236, y: 170, size: 84, gen: 5, badge: false, halo: false, look: [-1, 0], variant: 0.6 }) + T.attack({ x1: 280, y1: 4, x2: 250, y2: 48, w: 16 }));
+  const st3 = svg("0 0 300 190", T.shelter({ x: 150, y: 176, r: 138, color: T.PAL.ink }) + T.being({ x: 150, y: 176, size: 80, gen: 11, pose: "study", look: [0, 1], halo: false, badge: false }));
+  const st4 = svg("0 0 300 190", T.being({ x: 78, y: 172, size: 88, gen: 12, badge: false, halo: false, look: [1, 0], expr: "curious" }) + `<g transform="translate(160 86)"><ellipse rx="34" ry="52" fill="#d6eef2" stroke="${T.PAL.ink}" stroke-width="5"/><path d="M0 52V70M-22 72H22" stroke="${T.PAL.ink}" stroke-width="5" stroke-linecap="round"/></g>` + T.being({ x: 160, y: 112, size: 38, gen: 12, badge: false, arms: false, halo: false, look: [-1, 0], expr: "curious" }) + T.moon({ x: 252, y: 52, r: 30 }) + T.tiles({ x: 248, y: 138, nums: [4, 9, 2], s: 26 }));
+  let p3 = `<section class="page p3"><div class="bar"></div>
+    <h2 style="margin-top:4px">${X.homeH}<small>${X.homeS}</small></h2>
+    <div class="strip">
+      ${cell(sc("talk", null, { vb: "0 70 1920 790" }), 11, X.home[0])}
+      ${cell(sc("back", null, { vb: "0 70 1920 790" }), 12, X.home[1])}
+      ${cell(sc("riddles", null, { vb: "0 70 1920 790" }), 13, X.home[2])}
+      ${cell(sc("machine", null, { vb: "0 70 1920 790" }), 14, X.home[3])}
+    </div>
+    <h2>${X.howH}</h2><div class="steps">${[st1, st2, st3, st4].map((s, i) => `${s}<p>${X.steps[i]}</p>`).join("")}</div>
+    ${pn(3)}</section>`;
+
+  // ---------- page 4: what was found, what did not work, what it does not show ----------
+  const vals = [86, 72, 61, 58, 65, 47, null, 41], labs = ["1", "51", "101", "151", "201", "251", "301", "351"];
+  const ch1 = svg("0 30 900 470", T.bars({ x: 30, y: 80, w: 840, h: 310, labelSize: 36, valueSize: 48, data: vals.map((v, i) => ({ value: v, label: labs[i], text: v == null ? "" : String(v), note: X.c1[3] })), colors: vals.map((v, i) => T.genColor(1 + i * 12 / 7)) }) + T.text(450, 486, X.c1[2] + "  →", { size: 36, weight: 700 }));
+  const pc = v => lang === "en" ? v + "% " + X.c2[3] : "%" + v + " " + X.c2[3];
+  const ch2 = svg("0 20 780 400", T.bars({ x: 40, y: 70, w: 700, h: 240, max: 34, gap: 0.55, labelSize: 38, valueSize: 54, data: [{ value: 29, label: X.c2[2][0], text: pc(29) }, { value: 5, label: X.c2[2][1], text: pc(5) }], colors: [T.PAL.gold, T.PAL.teal] }));
+  const list = (cls, items) => `<div class="${cls}"><ul>${items.map(l => `<li>${l}</li>`).join("")}</ul></div>`;
+  let p4 = `<section class="page p4"><div class="bar"></div>
+    <h2 style="margin-top:4px">${X.foundH}</h2><div class="charts"><div class="chart"><h3>${X.c1[0]}</h3><p>${X.c1[1]}</p>${ch1}</div><div class="chart"><h3>${X.c2[0]}</h3><p>${X.c2[1]}</p>${ch2}</div></div>
+    ${list("found", X.found)}
+    <h2>${X.notH}</h2>${list("limits not", X.not)}
+    <h2>${X.limH}</h2>${list("limits", X.lim)}
+    <h2>${X.whereH}</h2><div class="where"><p class="big">github.com/myaslioglu/tesseract</p>${X.where.map(w => `<p>${w}</p>`).join("")}</div>
+    ${pn(4)}</section>`;
+  document.getElementById("doc").innerHTML = p1 + p2 + p3 + p4;
+  // room left at the foot of each page, in px (negative = something goes past the 10 mm line)
+  window.__room = [...document.querySelectorAll(".page")].map(p => { const r = p.getBoundingClientRect(), mm = r.height / 297; return Math.round(r.bottom - 10 * mm - Math.max(...[...p.children].filter(c => c.className !== "pn").map(c => c.getBoundingClientRect().bottom))); });
+  document.body.dataset.room = __room.join(",");
+</script>
+</html>

@@ -1,0 +1,20 @@
+{
+ "gens": 30,
+ "K": 12,
+ "steps": 800,
+ "seed": 107,
+ "control": "train",
+ "eras": [
+  3,
+  12,
+  15
+ ],
+ "momentum": 0.9,
+ "arch_mu": 0.3,
+ "max_layers": 6,
+ "rank": "energy",
+ "founder_layers": 3,
+ "kin": 2,
+ "foreign": 0.1,
+ "net": false
+}
